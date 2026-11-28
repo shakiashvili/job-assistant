@@ -502,6 +502,29 @@ const MESSAGE_HANDLERS = {
       requiresAuth: true,
     }),
 
+  UPDATE_TRACKER_STAGE: (message) => {
+    const appId = encodeURIComponent(String(message.applicationId || "").trim());
+    if (!appId) return Promise.resolve({ ok: false, error: "Missing applicationId" });
+    return apiRequest(`/api/applications/${appId}`, {
+      method: "PATCH",
+      body: { status: message.status || "Applied" },
+      requiresAuth: true,
+    });
+  },
+
+  OPEN_WEB_TRACKER: async () => {
+    const cfg = await getConfig();
+    const targetUrl = cfg.webAppUrl || "http://127.0.0.1:5173/";
+    const tabs = await chrome.tabs.query({});
+    const existing = tabs.find((t) => t.url && (t.url.startsWith("http://127.0.0.1:5173") || t.url.startsWith("http://localhost:5173")));
+    if (existing?.id) {
+      await chrome.tabs.update(existing.id, { active: true });
+      return { ok: true, focused: true };
+    }
+    await chrome.tabs.create({ url: targetUrl });
+    return { ok: true, opened: true };
+  },
+
   SYNC_FROM_OPEN_WEB_TAB: () => syncFromOpenWebTab(),
 };
 

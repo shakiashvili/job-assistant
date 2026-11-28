@@ -598,3 +598,70 @@ def test_discovery_and_tracker_deduplication_and_email_detection():
     assert c1.json()["id"] == c2.json()["id"]
     apps = client.get("/api/applications", headers=headers).json()
     assert len([a for a in apps if "liberty" in a["company"].lower()]) == 1
+
+
+def test_extension_already_applied_blocks_duplicate_cv_generation():
+    headers, _ = _register_and_upload("procredit_lock")
+    job_url_ge = f"https://jobs.ge/ge/?view=jobs&id=777{uuid.uuid4().hex[:5]}"
+    job_url_en = job_url_ge.replace("/ge/", "/en/")
+
+    # Log that candidate already uploaded/sent CV to ProCredit Bank
+    log_r = client.post(
+        "/api/extension/log-application",
+        headers=headers,
+        json={
+            "company_name": "ProCredit Bank Georgia",
+            "job_title": "Junior QA Specialist",
+            "job_url": job_url_ge,
+            "portal": "jobs.ge",
+            "status": "APPLIED",
+        },
+    )
+    assert log_r.status_code == 200, log_r.text
+
+    # Opening /en/ URL or same employer with legal suffix detects already_applied=True
+    chk = client.get(
+        "/api/extension/check-url",
+        params={"url": job_url_en, "company": "ProCredit Bank", "title": "Junior QA Specialist"},
+        headers=headers,
+    )
+    assert chk.status_code == 200
+    assert chk.json()["already_tracked"] is True
+    assert chk.json()["already_applied"] is True
+
+    # Calling prepare-application does NOT generate a new duplicate CV
+    prep = client.post(
+        "/api/extension/prepare-application",
+        headers=headers,
+        json={
+            "url": job_url_en,
+            "portal": "jobs.ge",
+            "job_title": "Junior QA Specialist",
+            "company_name": "ProCredit Bank",
+            "job_description": "Playwright SQL manual testing",
+            "fields": [],
+        },
+    )
+    assert prep.status_code == 200, prep.text
+    body = prep.json()
+    assert body["status"] == "already_applied"
+    assert body["already_applied"] is True
+    assert body["tailored_cv"] == {}
+
+    # Explicit force_regenerate=True still works if candidate explicitly overrides
+    prep_force = client.post(
+        "/api/extension/prepare-application",
+        headers=headers,
+        json={
+            "url": job_url_en,
+            "portal": "jobs.ge",
+            "job_title": "Junior QA Specialist",
+            "company_name": "ProCredit Bank",
+            "job_description": "Playwright SQL manual testing",
+            "fields": [],
+            "force_regenerate": True,
+        },
+    )
+    assert prep_force.status_code == 200, prep_force.text
+    assert prep_force.json()["already_applied"] is False
+    assert prep_force.json()["tailored_cv"].get("pdf_filename")
