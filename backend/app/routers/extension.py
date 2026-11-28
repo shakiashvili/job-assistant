@@ -19,7 +19,7 @@ from ..services.cv_generator_service import cv_generator_service
 from ..services.gemini_service import gemini_service
 from ..services.gmail_service import gmail_service
 from ..services.matcher_service import matcher_service
-from ..services.matching.gates import run_gate_pipeline
+from ..services.matching.gates import build_vacancy_gaps, run_gate_pipeline
 from ..services.salary_service import salary_service
 from ..db.profile_repository import ground_truth_store
 
@@ -147,6 +147,7 @@ class PrepareApplicationResponse(BaseModel):
     seniority_blocked: bool = False
     matched_skills: List[str] = Field(default_factory=list)
     missing_skills: List[str] = Field(default_factory=list)
+    gaps: List[Dict[str, str]] = Field(default_factory=list)
     match_explanation: List[Dict[str, Any]] = Field(default_factory=list)
     salary_info: Dict[str, Any]
     company_intel: Dict[str, Any]
@@ -643,6 +644,14 @@ def prepare_application(
         }
         for g in gate_results
     ]
+    cand_years_raw = parsed_skills.get("years_experience")
+    vacancy_gaps = build_vacancy_gaps(
+        gate_results=gate_results,
+        missing_skills=missing_skills,
+        candidate_years=float(cand_years_raw) if cand_years_raw is not None else None,
+        spoken_languages=list(parsed_skills.get("spoken_languages") or []) or None,
+        match_tier=match_tier,
+    )
 
     return PrepareApplicationResponse(
         status="warning_seniority" if seniority_blocked else "ready",
@@ -656,6 +665,7 @@ def prepare_application(
         seniority_blocked=seniority_blocked,
         matched_skills=matched_skills,
         missing_skills=missing_skills,
+        gaps=vacancy_gaps,
         match_explanation=match_explanation,
         salary_info=salary_info,
         company_intel=company_intel,

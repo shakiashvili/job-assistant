@@ -25,6 +25,8 @@ from ..db.profile_repository import ground_truth_store
 from .gmail_service import gmail_service
 from .job_query_service import POST_DISCOVERED_MATCH_STATUSES, PRE_APPLIED_TRACKER_STATUSES
 from .matcher_service import matcher_service, skills_match_token
+from .matching.gates import build_vacancy_gaps, run_gate_pipeline
+from .scrapers.base_scraper import classify_georgia_b2b_suitability
 
 logger = logging.getLogger(__name__)
 
@@ -103,11 +105,44 @@ def _serialize_digest_job(
     u_match: UserJobMatch,
     cand_skills: List[str],
     cand_blob: str,
+    parsed_profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     score = round(float(u_match.suitability_score or 0.0), 1)
     mismatch_pct = round(max(0.0, 100.0 - score), 1)
     matched, missing = _extract_skill_gaps(job, u_match, cand_skills, cand_blob)
     tier = str(u_match.match_tier or ("PUBLIC_INTERNSHIP" if job.portal == "hr.gov.ge" else "DIRECT"))
+    gate_results = (
+        run_gate_pipeline(
+            title=job.title or "",
+            description=job.description_raw or "",
+            parsed_skills=parsed_profile,
+            portal=job.portal or "generic",
+            company=job.company or "",
+        )
+        if parsed_profile
+        else []
+    )
+    geo_info = classify_georgia_b2b_suitability(
+        title=str(job.title or ""),
+        description=str(job.description_raw or ""),
+        location_text=str(job.market or ""),
+        portal=str(job.portal or ""),
+        market=str(job.market or ""),
+        salary_currency=job.salary_currency,
+    )
+    cand_years = parsed_profile.get("years_experience") if parsed_profile else None
+    spoken_langs = list(parsed_profile.get("spoken_languages") or []) if parsed_profile else None
+    gaps = build_vacancy_gaps(
+        gate_results=gate_results,
+        missing_skills=missing,
+        experience_min_years=job.experience_min_years,
+        candidate_years=float(cand_years) if cand_years is not None else None,
+        language_requirements=list(job.language_requirements or []),
+        spoken_languages=spoken_langs,
+        eligibility_note=str(geo_info.get("eligibility_note") or ""),
+        georgia_eligible=geo_info.get("georgia_eligible"),
+        match_tier=tier,
+    )
     return {
         "job_id": job.id,
         "title": job.title,
@@ -119,20 +154,26 @@ def _serialize_digest_job(
         "tier": tier,
         "matched_skills": matched,
         "missing_skills": missing,
+        "gaps": gaps,
     }
 
 
-def _load_candidate_skill_context(user_id: int) -> Tuple[List[str], str]:
+def _load_candidate_skill_context(user_id: int) -> Tuple[List[str], str, Optional[Dict[str, Any]]]:
     profile = ground_truth_store.get_profile_record(user_id=user_id)
     if profile is None:
-        return [], ""
-    ps = profile.parsed_skills if isinstance(profile.parsed_skills, dict) else {}
+        return [], "", None
+    ps: Dict[str, Any] = dict(profile.parsed_skills) if isinstance(profile.parsed_skills, dict) else {}
     raw_skills = list(ps.get("all_skills") or ps.get("verified_skills") or [])
     if not raw_skills and (profile.raw_markdown or "").strip():
         parsed = matcher_service.parse_skills_markdown(profile.raw_markdown)
+        ps.update(parsed)
         raw_skills = list(parsed.get("all_skills") or [])
+    if profile.experience_years is not None:
+        ps.setdefault("years_experience", profile.experience_years)
+        ps.setdefault("experience_years", profile.experience_years)
     cleaned = [str(s).strip() for s in raw_skills if str(s).strip()]
-    return cleaned, " ".join(cleaned)
+    ps.setdefault("all_skills", cleaned)
+    return cleaned, " ".join(cleaned), ps or None
 
 
 def _norm_url(url: Optional[str]) -> str:
@@ -248,6 +289,7 @@ def _group_all_vacancies(
     limit_per_group: int,
     cand_skills: List[str],
     cand_blob: str,
+    parsed_profile: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], int, List[int]]:
     """Groups every new non-sent vacancy across Direct, Adjacent, and Public Sector tiers."""
     by_tier: Dict[str, List[Dict[str, Any]]] = {
@@ -261,7 +303,7 @@ def _group_all_vacancies(
             continue
         if float(u_match.suitability_score or 0.0) < floor:
             continue
-        item = _serialize_digest_job(job, u_match, cand_skills, cand_blob)
+        item = _serialize_digest_job(job, u_match, cand_skills, cand_blob, parsed_profile)
         tier_key = item["tier"] if item["tier"] in by_tier else "DIRECT"
         if len(by_tier[tier_key]) < limit_per_group:
             by_tier[tier_key].append(item)
@@ -289,6 +331,7 @@ def _group_saved_searches(
     limit_per_search: int,
     cand_skills: List[str],
     cand_blob: str,
+    parsed_profile: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], int, List[int]]:
     groups: List[Dict[str, Any]] = []
     seen_in_digest: Set[int] = set()
@@ -301,7 +344,7 @@ def _group_saved_searches(
             if job.id is None or job.id in sent_job_ids or job.id in seen_in_digest:
                 continue
             if _job_matches_saved_filter(job, u_match, filters, floor):
-                matched_jobs.append(_serialize_digest_job(job, u_match, cand_skills, cand_blob))
+                matched_jobs.append(_serialize_digest_job(job, u_match, cand_skills, cand_blob, parsed_profile))
                 seen_in_digest.add(int(job.id))
                 new_job_ids.append(int(job.id))
                 if len(matched_jobs) >= limit_per_search:
@@ -328,12 +371,12 @@ def collect_saved_search_digest(
 ) -> Dict[str, Any]:
     """
     Collects ONLY new (never previously sent) vacancies across ALL tiers (or saved searches),
-    computes Match % / Mismatch % + missing skills for each, and attaches yesterday's reminder.
+    computes Match % / Mismatch %, missing skills, and structural gaps, and attaches yesterday's reminder.
     """
     init_db()
     today_date = digest_date or get_local_digest_date()
     floor = float(min_score_override) if min_score_override is not None else 0.0
-    cand_skills, cand_blob = _load_candidate_skill_context(user_id)
+    cand_skills, cand_blob, parsed_profile = _load_candidate_skill_context(user_id)
 
     with Session(engine) as session:
         searches = list(
@@ -373,12 +416,12 @@ def collect_saved_search_digest(
 
         if include_all_vacancies:
             groups, total_matches, new_job_ids = _group_all_vacancies(
-                rows, sent_job_ids, floor, limit_per_search, cand_skills, cand_blob
+                rows, sent_job_ids, floor, limit_per_search, cand_skills, cand_blob, parsed_profile
             )
             mode = "all_vacancies"
         elif searches:
             groups, total_matches, new_job_ids = _group_saved_searches(
-                session, searches, rows, sent_job_ids, floor, limit_per_search, cand_skills, cand_blob
+                session, searches, rows, sent_job_ids, floor, limit_per_search, cand_skills, cand_blob, parsed_profile
             )
             mode = "saved_searches"
         else:
@@ -425,13 +468,20 @@ def format_digest_text(digest: Dict[str, Any]) -> str:
             for m in grp["matches"]:
                 miss_list = m.get("missing_skills") or []
                 match_list = m.get("matched_skills") or []
+                gaps_list = m.get("gaps") or []
                 miss_txt = ", ".join(miss_list[:5]) if miss_list else "None detected"
                 match_txt = ", ".join(match_list[:4]) if match_list else "Profile fit"
+                non_skill_gaps = [
+                    f"{g.get('category', 'Gap')}: {g.get('detail', '')}"
+                    for g in gaps_list
+                    if str(g.get("category", "")).lower() != "skills" and g.get("detail")
+                ]
+                gaps_line = f"\n  Gaps: {' ; '.join(non_skill_gaps[:3])}" if non_skill_gaps else ""
                 lines.append(
                     f"• {m['title']} @ {m['company']} ({m['portal']})\n"
                     f"  Match: {m['score']}% | Mismatch/Gap: {m['mismatch_pct']}%\n"
                     f"  Matched: {match_txt}\n"
-                    f"  Missing skills: {miss_txt}\n"
+                    f"  Missing skills: {miss_txt}{gaps_line}\n"
                     f"  Link: {m['url']}"
                 )
 

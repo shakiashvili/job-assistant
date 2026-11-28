@@ -1421,13 +1421,15 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   <span>{job.match_rationale}</span>
                 </div>
 
-                {/* Explainable Match Gates & 1-Click Skill-Gap Action Chips */}
+                {/* Explainable Match Gates, Gaps & 1-Click Skill-Gap Action Chips */}
                 {(() => {
                   const matchedList = (job.matched_skills?.length ? job.matched_skills : job.recommendation_breakdown?.matched_skills) || [];
                   const missingList = (job.missing_skills?.length ? job.missing_skills : job.recommendation_breakdown?.missing_skills) || [];
                   const gates = job.match_explanation || [];
+                  const allGaps = job.gaps || [];
+                  const structuralGaps = allGaps.filter((gp) => gp.category.toLowerCase() !== 'skills');
                   const isExpanded = expandedExplainId === job.id;
-                  if (!matchedList.length && !missingList.length && !gates.length) return null;
+                  if (!matchedList.length && !missingList.length && !gates.length && !allGaps.length) return null;
                   return (
                     <div className="pt-1.5 space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -1497,13 +1499,31 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                         </div>
                       )}
 
+                      {structuralGaps.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {structuralGaps.slice(0, isExpanded ? 6 : 2).map((gp, idx) => (
+                            <span
+                              key={`${gp.category}-${idx}`}
+                              title={gp.detail}
+                              className={`text-[9px] px-1.5 py-0.5 rounded border font-medium truncate max-w-full ${
+                                gp.severity === 'high'
+                                  ? 'bg-rose-950/60 border-rose-800/70 text-rose-200'
+                                  : 'bg-amber-950/50 border-amber-800/60 text-amber-200'
+                              }`}
+                            >
+                              ⚠ {gp.category}: {gp.detail}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
                       {isExpanded && (
                         <div
                           onClick={(e) => e.stopPropagation()}
                           className="p-2 rounded-lg bg-slate-900/90 border border-slate-700/80 space-y-1 text-[10px] text-slate-300"
                         >
                           <div className="font-bold text-white">
-                            Explainable Match ({Math.round(job.suitability_score)}% {tier})
+                            Explainable Match ({Math.round(job.suitability_score)}% {tier} · {Math.round(100 - job.suitability_score)}% gap)
                           </div>
                           {gates.map((g) => (
                             <div key={g.gate} className="flex items-start justify-between gap-2">
@@ -1515,6 +1535,16 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                               </span>
                             </div>
                           ))}
+                          {allGaps.length > 0 && (
+                            <div className="pt-1 border-t border-slate-800 space-y-0.5">
+                              <div className="font-semibold text-amber-300">Identified Gaps:</div>
+                              {allGaps.map((gp, idx) => (
+                                <div key={`gap-d-${idx}`} className="text-slate-300">
+                                  • <strong>{gp.category}:</strong> {gp.detail}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                           {job.recommendation_breakdown?.language_compatibility && (
                             <div className="text-slate-400">
                               Languages: <strong className="text-slate-200">{job.recommendation_breakdown.language_compatibility}</strong>

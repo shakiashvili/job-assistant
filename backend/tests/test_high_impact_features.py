@@ -341,6 +341,8 @@ def test_discovery_feed_returns_explainable_gates_and_skill_gaps():
     assert "Kubernetes" in hit["missing_skills"]
     assert len(hit["match_explanation"]) >= 3
     assert {g["gate"] for g in hit["match_explanation"]} >= {"seniority_gate", "discipline_gate", "language_gate"}
+    assert isinstance(hit.get("gaps"), list) and len(hit["gaps"]) >= 1
+    assert any(gp["category"] in ("Role Alignment", "Skills") for gp in hit["gaps"])
 
 
 def test_daily_digest_all_tiers_dedup_mismatch_missing_skills_yesterday_reminder_and_9am_scheduler(monkeypatch):
@@ -441,6 +443,7 @@ def test_daily_digest_all_tiers_dedup_mismatch_missing_skills_yesterday_reminder
     assert "Missing skills: Kubernetes, Docker" in day1["preview_text"]
     assert "Mismatch/Gap: 28.0%" in day1["preview_text"]
     assert "Missing skills: Linux" in day1["preview_text"]
+    assert "Gaps: Role Alignment:" in day1["preview_text"]
 
     # Day 2 (no new vacancies): Does NOT resend Day 1 vacancies, sends "No new matching vacancies" notice + compact Yesterday Reminder!
     day2 = dispatch_saved_search_digest(

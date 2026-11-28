@@ -11,7 +11,7 @@ from ..db.database import engine, init_db
 from ..db.models import ApplicationRecord, ApplicationTracker, JobPosting, SavedJob, User, UserJobMatch, utc_now
 from ..db.profile_repository import ground_truth_store
 from .matcher_service import matcher_service, skills_match_token
-from .matching.gates import run_gate_pipeline
+from .matching.gates import build_vacancy_gaps, run_gate_pipeline
 from .salary_service import salary_service
 from .scrapers.base_scraper import classify_georgia_b2b_suitability, sanitize_company_name
 from .scrapers.scraper_orchestrator import scraper_orchestrator
@@ -325,7 +325,7 @@ def _compute_explainability(
     dumped: Dict[str, Any],
     um: Any,
     parsed_skills: Optional[Dict[str, Any]],
-) -> Tuple[List[str], List[str], List[Dict[str, Any]]]:
+) -> Tuple[List[str], List[str], List[Dict[str, Any]], List[Dict[str, str]]]:
     matched = list(um.matched_skills or [])[:12] if um is not None else []
     missing = list(um.missing_skills or [])[:10] if um is not None else []
     title = str(dumped.get("title") or "")
@@ -340,26 +340,41 @@ def _compute_explainability(
                     matched.append(req)
             elif req not in missing:
                 missing.append(req)
-    gate_expl: List[Dict[str, Any]] = []
-    if parsed_skills:
-        gates = run_gate_pipeline(
+    gate_results = (
+        run_gate_pipeline(
             title=title,
             description=desc,
             parsed_skills=parsed_skills,
             portal=str(dumped.get("portal") or "generic"),
             company=str(dumped.get("company") or ""),
         )
-        gate_expl = [
-            {
-                "gate": g.gate_name,
-                "passed": g.passed,
-                "reason": g.reason,
-                "penalty": g.penalty,
-                "metadata": g.metadata or {},
-            }
-            for g in gates
-        ]
-    return matched[:12], missing[:10], gate_expl
+        if parsed_skills
+        else []
+    )
+    gate_expl = [
+        {
+            "gate": g.gate_name,
+            "passed": g.passed,
+            "reason": g.reason,
+            "penalty": g.penalty,
+            "metadata": g.metadata or {},
+        }
+        for g in gate_results
+    ]
+    cand_years = parsed_skills.get("years_experience") if parsed_skills else None
+    spoken_langs = list(parsed_skills.get("spoken_languages") or []) if parsed_skills else None
+    gaps = build_vacancy_gaps(
+        gate_results=gate_results,
+        missing_skills=missing[:10],
+        experience_min_years=dumped.get("experience_min_years"),
+        candidate_years=float(cand_years) if cand_years is not None else None,
+        language_requirements=list(dumped.get("language_requirements") or []),
+        spoken_languages=spoken_langs,
+        eligibility_note=str(dumped.get("eligibility_note") or ""),
+        georgia_eligible=dumped.get("georgia_eligible"),
+        match_tier=str(dumped.get("match_tier") or ""),
+    )
+    return matched[:12], missing[:10], gate_expl, gaps
 
 
 def _serialize_job_row(
@@ -396,12 +411,13 @@ def _serialize_job_row(
 
     mb = dict(um.match_breakdown or {}) if um is not None and isinstance(um.match_breakdown, dict) else {}
     desc_len = len(str(dumped.get("description_raw") or ""))
-    matched_sk, missing_sk, gate_expl = _compute_explainability(dumped, um, parsed_skills)
+    matched_sk, missing_sk, gate_expl, gaps = _compute_explainability(dumped, um, parsed_skills)
     dumped["is_ignored"] = bool(um.is_ignored) if um is not None else False
     dumped["dismiss_reason"] = mb.get("dismiss_reason")
     dumped["matched_skills"] = matched_sk
     dumped["missing_skills"] = missing_sk
     dumped["match_explanation"] = gate_expl
+    dumped["gaps"] = gaps
     dumped["recommendation_breakdown"] = {
         "overall_relevance_score": round(float(dumped.get("suitability_score") or 0.0), 1),
         "score_disclaimer": "Heuristic profile-to-vacancy fit score (not a hiring probability).",

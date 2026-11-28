@@ -285,7 +285,8 @@
 
     const matchedSkills = data.matched_skills || [];
     const missingSkills = data.missing_skills || [];
-    if ((matchedSkills.length > 0 || missingSkills.length > 0 || gateItems.length > 0) && el("matched-skills-box")) {
+    const gapItems = Array.isArray(data.gaps) ? data.gaps : [];
+    if ((matchedSkills.length > 0 || missingSkills.length > 0 || gateItems.length > 0 || gapItems.length > 0) && el("matched-skills-box")) {
       el("matched-skills-section")?.classList.remove("hidden");
       const box = el("matched-skills-box");
       box.innerHTML = "";
@@ -324,6 +325,18 @@
         });
         box.appendChild(chip);
       });
+      gapItems
+        .filter((g) => String(g.category || "").toLowerCase() !== "skills")
+        .slice(0, 4)
+        .forEach((g) => {
+          const pill = document.createElement("span");
+          pill.className = "skill-chip";
+          pill.style.borderColor = g.severity === "high" ? "#f43f5e" : "#f59e0b";
+          pill.style.color = g.severity === "high" ? "#fda4af" : "#fde68a";
+          pill.textContent = `⚠ ${g.category}: ${g.detail}`;
+          pill.title = g.detail || "";
+          box.appendChild(pill);
+        });
     }
 
     if (data.applicant_summary && el("applicant-summary-preview")) {

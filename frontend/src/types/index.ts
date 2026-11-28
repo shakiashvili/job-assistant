@@ -197,6 +197,12 @@ export interface MatchGateExplanation {
   metadata?: Record<string, any>;
 }
 
+export interface VacancyGapItem {
+  category: string;
+  severity: 'high' | 'moderate' | 'low' | string;
+  detail: string;
+}
+
 export interface DbJobPosting {
   id: number;
   portal: string;
@@ -219,6 +225,7 @@ export interface DbJobPosting {
   also_on_portals?: string[];
   matched_skills?: string[];
   missing_skills?: string[];
+  gaps?: VacancyGapItem[];
   match_explanation?: MatchGateExplanation[];
   match_rationale: string;
   match_tier?: 'DIRECT' | 'ADJACENT' | 'PUBLIC_INTERNSHIP' | string;
