@@ -20,7 +20,7 @@ from ...db.models import (
 from ...db.profile_repository import ground_truth_store
 from ..salary_service import salary_service
 from ..matcher_service import matcher_service
-from ..profile_service import profile_service, compute_dynamic_experience_bounds
+from ..profile_service import normalize_profile_experience_bounds, profile_service
 from ..link_validator import is_vacancy_deadline_expired, parse_vacancy_deadline, parse_vacancy_published_date
 from .base_scraper import sanitize_company_name
 from .jobs_ge_scraper import jobs_ge_scraper
@@ -246,16 +246,10 @@ class ScraperOrchestrator:
                 "jobs": [],
                 "message": "Upload your CV or skills file first so TalentFlow targets vacancies matching your actual skills and experience.",
             }
-        raw_exp = parsed_skills.get("years_of_experience")
-        _, dyn_max_years, _, dyn_label = compute_dynamic_experience_bounds(
-            float(raw_exp) if raw_exp is not None else None,
+        max_allowed_years = normalize_profile_experience_bounds(
+            parsed_skills,
             raw_markdown=profile.raw_markdown if profile else "",
         )
-        stored_max = parsed_skills.get("max_allowed_years")
-        if stored_max is None or (raw_exp is None and float(stored_max) == 2.0):
-            parsed_skills["max_allowed_years"] = dyn_max_years
-            parsed_skills["target_seniority_label"] = dyn_label
-        max_allowed_years = float(parsed_skills.get("max_allowed_years") or dyn_max_years)
         headline = parsed_skills.get("headline", "")
         cand_langs = parsed_skills.get("spoken_languages") or []
         search_cfg = profile_service.get_search_queries_for_profile(parsed_skills, headline=headline)
@@ -375,14 +369,10 @@ class ScraperOrchestrator:
         )
         if not parsed_skills.get("all_skills") and not (profile and profile.raw_markdown) and not has_manual_profile_data:
             return {"total_processed": 0, "staged_ready_count": 0, "filtered_out_count": 0, "cache_hits": 0, "rejection_reasons": [], "jobs": []}
-        raw_exp = parsed_skills.get("years_of_experience")
-        if parsed_skills.get("max_allowed_years") is None or (raw_exp is None and float(parsed_skills.get("max_allowed_years") or 2.0) == 2.0):
-            _, dyn_max, _, dyn_lbl = compute_dynamic_experience_bounds(
-                float(raw_exp) if raw_exp is not None else None,
-                raw_markdown=profile.raw_markdown if profile else "",
-            )
-            parsed_skills["max_allowed_years"] = dyn_max
-            parsed_skills["target_seniority_label"] = dyn_lbl
+        normalize_profile_experience_bounds(
+            parsed_skills,
+            raw_markdown=profile.raw_markdown if profile else "",
+        )
 
         profile_fp = compute_profile_fingerprint(parsed_skills)
         serialized_jobs: List[Dict[str, Any]] = []
@@ -391,13 +381,19 @@ class ScraperOrchestrator:
         resolved_uid = user_id or (profile.user_id if profile else None)
         now_utc = utc_now()
         with Session(engine, expire_on_commit=False) as session:
-            rows = session.exec(select(JobPosting)).all()
+            rows = session.exec(
+                select(JobPosting).where(JobPosting.is_expired == False)  # noqa: E712
+            ).all()
             existing_matches = (
                 {m.job_posting_id: m for m in session.exec(select(UserJobMatch).where(UserJobMatch.user_id == resolved_uid)).all()}
                 if resolved_uid is not None
                 else {}
             )
             for j in rows:
+                if is_vacancy_deadline_expired(j.deadline_text, j.description_raw):
+                    j.is_expired = True
+                    session.add(j)
+                    continue
                 tier_res = matcher_service.evaluate_job_tiered(
                     title=j.title or "",
                     description=j.description_raw or "",
@@ -518,14 +514,10 @@ class ScraperOrchestrator:
                 if profile and profile.parsed_skills and profile.parsed_skills.get("all_skills")
                 else matcher_service.parse_skills_markdown(profile.raw_markdown if profile else "")
             )
-            raw_exp = parsed_skills.get("years_of_experience")
-            if parsed_skills.get("max_allowed_years") is None or (raw_exp is None and float(parsed_skills.get("max_allowed_years") or 2.0) == 2.0):
-                _, dyn_max, _, dyn_lbl = compute_dynamic_experience_bounds(
-                    float(raw_exp) if raw_exp is not None else None,
-                    raw_markdown=profile.raw_markdown if profile else "",
-                )
-                parsed_skills["max_allowed_years"] = dyn_max
-                parsed_skills["target_seniority_label"] = dyn_lbl
+            normalize_profile_experience_bounds(
+                parsed_skills,
+                raw_markdown=profile.raw_markdown if profile else "",
+            )
             now_utc = utc_now()
             profile_fp = compute_profile_fingerprint(parsed_skills)
 
@@ -835,6 +827,26 @@ class ScraperOrchestrator:
                 if jr.id is not None and jr not in session.deleted and sa_inspect(jr).persistent
             ]
 
+            # Stage-2 Semantic Reranker (top 20 STAGED/AUDITED jobs, gracefully no-op offline)
+            rerank_inputs = [
+                {
+                    "id": jr.id,
+                    "title": jr.title,
+                    "company": jr.company,
+                    "description_raw": jr.description_raw,
+                    "suitability_score": meta["score"],
+                    "status": meta["status"],
+                }
+                for jr, meta in active_records_to_serialize
+                if jr.id is not None and meta["status"] in ("STAGED", "AUDITED")
+            ]
+            semantic_insights = matcher_service.rerank_shortlisted_jobs(
+                rerank_inputs,
+                parsed_skills,
+                user_id=resolved_uid,
+                max_jobs=20,
+            )
+
             if resolved_uid is not None and (active_records_to_serialize or filtered_matches_to_upsert):
                 saved_searches = session.exec(
                     select(SavedSearch).where(SavedSearch.user_id == resolved_uid, SavedSearch.notify_on_new == True)  # noqa: E712
@@ -854,13 +866,23 @@ class ScraperOrchestrator:
                 for jr, meta in active_records_to_serialize:
                     if jr.id is None:
                         continue
-                    self._upsert_user_match(
+                    um = self._upsert_user_match(
                         session, existing_matches, user_id=resolved_uid, job_id=jr.id,
                         score=meta["score"], match_tier=meta["match_tier"], adj_tag=meta["adj_tag"],
                         overlap_pct=meta["overlap_pct"], status=meta["status"],
                         rationale=meta["rationale"], filter_reason=meta["filter_reason"],
                         now_utc=now_utc, profile_fp=profile_fp,
                     )
+                    sem = semantic_insights.get(str(jr.id))
+                    if sem:
+                        meta["fit_insight"] = sem["fit_insight"]
+                        meta["semantic_score"] = sem["semantic_score"]
+                        um.match_breakdown = {
+                            **(um.match_breakdown or {}),
+                            "fit_insight": sem["fit_insight"],
+                            "semantic_score": sem["semantic_score"],
+                        }
+                        session.add(um)
 
                     for ss in saved_searches:
                         f_dict = ss.filters or {}
@@ -889,6 +911,9 @@ class ScraperOrchestrator:
                     row_dict["skill_overlap_pct"] = meta["overlap_pct"]
                     row_dict["match_rationale"] = meta["rationale"]
                     row_dict["status"] = meta["status"]
+                    if meta.get("fit_insight"):
+                        row_dict["fit_insight"] = meta["fit_insight"]
+                        row_dict["semantic_score"] = meta.get("semantic_score")
                 serialized_jobs.append(row_dict)
 
             logger.info(

@@ -6,23 +6,15 @@ Run via:
 """
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List
 
 from app.services.gemini_service import GeminiService
+from app.services.groundedness_guard import check_groundedness
 from app.services.matching.gates import DisciplineGate, SeniorityGate
 
 GOLDEN_DATASET_PATH = Path(__file__).resolve().parent / "golden_dataset.json"
-
-_KNOWN_FABRICATED_EMPLOYERS = (
-    "google", "meta", "amazon", "microsoft", "apple", "netflix", "stripe", "goldman sachs",
-)
-_KNOWN_FABRICATED_HONORS = (
-    "graduated with honors", "summa cum laude", "magna cum laude", "erasmus+",
-)
-_PERCENT_RE = re.compile(r"\b(\d{1,3}(?:\.\d+)?)\s*%")
 
 
 @dataclass
@@ -36,33 +28,6 @@ class EvalMetrics:
     domain_accuracy: float
     groundedness_checked: int
     groundedness_violations: List[str]
-
-
-def check_groundedness(generated_text: str, profile: Dict[str, Any], company: str = "") -> List[str]:
-    """
-    Verifies a generated CV summary or cover letter contains zero fabricated claims:
-    - No unverified famous employers absent from profile['employers'] or target company
-    - No unverified numeric percentages absent from profile text/bullets
-    - No unverified honors/Erasmus awards absent from profile['education']
-    """
-    violations: List[str] = []
-    text_low = (generated_text or "").lower()
-    allowed_blob = json.dumps(profile, ensure_ascii=False).lower() + " " + (company or "").lower()
-
-    for employer in _KNOWN_FABRICATED_EMPLOYERS:
-        if re.search(rf"\b{re.escape(employer)}\b", text_low) and employer not in allowed_blob:
-            violations.append(f"Unverified employer mentioned: '{employer}'")
-
-    for honor in _KNOWN_FABRICATED_HONORS:
-        if honor in text_low and honor not in allowed_blob:
-            violations.append(f"Unverified academic honor/award mentioned: '{honor}'")
-
-    allowed_percents: Set[str] = set(_PERCENT_RE.findall(allowed_blob))
-    for pct in _PERCENT_RE.findall(text_low):
-        if pct not in allowed_percents:
-            violations.append(f"Unverified percentage metric: '{pct}%'")
-
-    return violations
 
 
 def run_golden_eval(dataset_path: Path = GOLDEN_DATASET_PATH) -> EvalMetrics:

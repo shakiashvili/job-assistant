@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import defer
 from sqlmodel import Session, select, delete
+from starlette.concurrency import run_in_threadpool
 
 from ..db.document_repository import (  # noqa: F401 - re-exported for backward compatibility
     record_candidate_document,
@@ -406,37 +407,42 @@ async def upload_skills_md_file(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     filename = file.filename or "candidate_skills.md"
     try:
-        md_text = cv_parser_service.extract_text_from_bytes(raw_bytes, filename=filename)
+        md_text = await run_in_threadpool(cv_parser_service.extract_text_from_bytes, raw_bytes, filename=filename)
     except ValueError as parse_err:
         raise HTTPException(status_code=400, detail=str(parse_err))
     try:
         from ..services.scrapers.scraper_orchestrator import scraper_orchestrator
+        from ..services.cv_generator_service import cv_generator_service
+
         owner = current_user.email if not _is_guest(current_user) else None
         uid = current_user.id if not _is_guest(current_user) else None
-        updated_gt = ground_truth_store.save_skills_md(
-            md_text,
-            owner_email=owner,
-            user_id=uid,
-        )
-        scraper_orchestrator.rescore_existing_jobs(owner_email=owner, user_id=uid)
-        from ..services.cv_generator_service import cv_generator_service
-        synced_cv_versions = cv_generator_service.sync_user_cv_versions(
-            user_id=current_user.id,
-            owner_email=current_user.email,
-        )
-        extracted = ground_truth_store.extract_skills_from_md(md_text)
-        completeness_score, missing_fields = cv_parser_service.compute_missing_fields(updated_gt)
-        return {
-            "status": "success",
-            "filename": filename,
-            "content": md_text,
-            "extracted_skills": extracted,
-            "synced_cv_versions": synced_cv_versions,
-            "completeness_score": completeness_score,
-            "missing_fields": missing_fields,
-            "ground_truth": updated_gt,
-            "message": f"Uploaded {filename} and synced {len(extracted)} skills!",
-        }
+
+        def _sync_ingest_skills() -> Dict[str, Any]:
+            updated_gt = ground_truth_store.save_skills_md(
+                md_text,
+                owner_email=owner,
+                user_id=uid,
+            )
+            scraper_orchestrator.rescore_existing_jobs(owner_email=owner, user_id=uid)
+            synced_cv_versions = cv_generator_service.sync_user_cv_versions(
+                user_id=current_user.id,
+                owner_email=current_user.email,
+            )
+            extracted = ground_truth_store.extract_skills_from_md(md_text)
+            completeness_score, missing_fields = cv_parser_service.compute_missing_fields(updated_gt)
+            return {
+                "status": "success",
+                "filename": filename,
+                "content": md_text,
+                "extracted_skills": extracted,
+                "synced_cv_versions": synced_cv_versions,
+                "completeness_score": completeness_score,
+                "missing_fields": missing_fields,
+                "ground_truth": updated_gt,
+                "message": f"Uploaded {filename} and synced {len(extracted)} skills!",
+            }
+
+        return await run_in_threadpool(_sync_ingest_skills)
     except Exception as e:
         logger.error(f"Error uploading skills/CV file: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to process uploaded CV file.")
@@ -517,58 +523,61 @@ async def upload_personal_cv(
     if ext == ".docx" and not content.startswith(b"PK"):
         raise HTTPException(status_code=400, detail="Invalid DOCX file header.")
 
-    parsed_summary: Optional[Dict[str, Any]] = None
-    if parse_into_profile:
-        try:
-            extracted_md = cv_parser_service.extract_text_from_bytes(content, filename=safe_name)
-            owner = current_user.email if not _is_guest(current_user) else None
-            uid = current_user.id if not _is_guest(current_user) else None
-            updated_gt = ground_truth_store.save_skills_md(
-                extracted_md,
-                owner_email=owner,
-                user_id=uid,
-            )
-            from ..services.cv_generator_service import cv_generator_service
-            synced_cv_versions = cv_generator_service.sync_user_cv_versions(
-                user_id=current_user.id,
-                owner_email=current_user.email,
-            )
-            completeness_score, missing_fields = cv_parser_service.compute_missing_fields(updated_gt)
-            parsed_summary = {
-                "completeness_score": completeness_score,
-                "missing_fields": missing_fields,
-                "extracted_skills_count": len((updated_gt.get("skills") or {}).get("core") or []),
-                "synced_cv_versions": synced_cv_versions,
-            }
-        except ValueError as parse_err:
-            parsed_summary = {
-                "completeness_score": None,
-                "missing_fields": [],
-                "parse_warning": str(parse_err),
-            }
+    def _sync_save_personal_cv() -> Dict[str, Any]:
+        parsed_summary: Optional[Dict[str, Any]] = None
+        if parse_into_profile:
+            try:
+                extracted_md = cv_parser_service.extract_text_from_bytes(content, filename=safe_name)
+                owner = current_user.email if not _is_guest(current_user) else None
+                uid = current_user.id if not _is_guest(current_user) else None
+                updated_gt = ground_truth_store.save_skills_md(
+                    extracted_md,
+                    owner_email=owner,
+                    user_id=uid,
+                )
+                from ..services.cv_generator_service import cv_generator_service
+                synced_cv_versions = cv_generator_service.sync_user_cv_versions(
+                    user_id=current_user.id,
+                    owner_email=current_user.email,
+                )
+                completeness_score, missing_fields = cv_parser_service.compute_missing_fields(updated_gt)
+                parsed_summary = {
+                    "completeness_score": completeness_score,
+                    "missing_fields": missing_fields,
+                    "extracted_skills_count": len((updated_gt.get("skills") or {}).get("core") or []),
+                    "synced_cv_versions": synced_cv_versions,
+                }
+            except ValueError as parse_err:
+                parsed_summary = {
+                    "completeness_score": None,
+                    "missing_fields": [],
+                    "parse_warning": str(parse_err),
+                }
 
-    user_dir = _user_cv_dir(current_user.id)
-    dest = (user_dir / safe_name).resolve()
-    if not dest.is_relative_to(user_dir.resolve()):
-        raise HTTPException(status_code=400, detail="Invalid upload path.")
-    dest.write_bytes(content)
+        user_dir = _user_cv_dir(current_user.id)
+        dest = (user_dir / safe_name).resolve()
+        if not dest.is_relative_to(user_dir.resolve()):
+            raise HTTPException(status_code=400, detail="Invalid upload path.")
+        dest.write_bytes(content)
 
-    record_candidate_document(
-        user_id=current_user.id,
-        filename=safe_name,
-        file_path=dest,
-        doc_type="uploaded_cv",
-        original_filename=Path(file.filename or safe_name).name,
-    )
+        record_candidate_document(
+            user_id=current_user.id,
+            filename=safe_name,
+            file_path=dest,
+            doc_type="uploaded_cv",
+            original_filename=Path(file.filename or safe_name).name,
+        )
 
-    return {
-        "status": "ok",
-        "filename": safe_name,
-        "url": f"/api/resumes/user/{safe_name}",
-        "ext": ext.lstrip("."),
-        "size_kb": round(len(content) / 1024, 1),
-        "parsed_profile": parsed_summary,
-    }
+        return {
+            "status": "ok",
+            "filename": safe_name,
+            "url": f"/api/resumes/user/{safe_name}",
+            "ext": ext.lstrip("."),
+            "size_kb": round(len(content) / 1024, 1),
+            "parsed_profile": parsed_summary,
+        }
+
+    return await run_in_threadpool(_sync_save_personal_cv)
 
 
 def _resolve_user_uploaded_cv(filename: str, current_user: User) -> tuple[Path, Optional[int]]:
@@ -733,8 +742,13 @@ async def generate_cv_edition(
     from ..services.audit_service import audit_service, validate_safe_external_url
     from ..services.portal_detector import detect_portal_from_html
 
-    live = load_live_candidate_profile(current_user.email, user_id=current_user.id)
-    gt = ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id)
+    def _load_profile_ctx() -> tuple[Dict[str, Any], Dict[str, Any]]:
+        return (
+            load_live_candidate_profile(current_user.email, user_id=current_user.id),
+            ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id),
+        )
+
+    live, gt = await run_in_threadpool(_load_profile_ctx)
     cand = gt.get("candidate", {})
     default_role = live.get("primary_role") or live.get("headline") or cand.get("headline") or "Specialist"
     role = (req.target_role or "").strip() or default_role
@@ -767,58 +781,62 @@ async def generate_cv_edition(
             logger.debug("Optional URL description fetch skipped for %s: %s", clean_url, fetch_err)
             url_fetch_warning = "Could not fetch job URL automatically; paste the job description for full tailoring."
 
-    pkg = cv_generator_service.prepare_email_application_package(
-        job_title=role,
-        company=company,
-        description=desc,
-        skills_md_override=live.get("skills_markdown") or None,
-        owner_email=current_user.email,
-        user_id=current_user.id,
-        cv_language=req.cv_language or "en",
-        cv_style=req.edition or "ats",
-    )
-    _record_generated_cv_files(
-        current_user.id,
-        [pkg.get("pdf_filename"), pkg.get("docx_filename"), pkg.get("cv_filename")],
-        doc_type=f"generated_{req.edition}_cv",
-        target_company=company,
-        target_role=role,
-    )
+    def _build_and_persist_edition() -> tuple[Dict[str, Any], Optional[int], str, Optional[str]]:
+        pkg_inner = cv_generator_service.prepare_email_application_package(
+            job_title=role,
+            company=company,
+            description=desc,
+            skills_md_override=live.get("skills_markdown") or None,
+            owner_email=current_user.email,
+            user_id=current_user.id,
+            cv_language=req.cv_language or "en",
+            cv_style=req.edition or "ats",
+        )
+        _record_generated_cv_files(
+            current_user.id,
+            [pkg_inner.get("pdf_filename"), pkg_inner.get("docx_filename"), pkg_inner.get("cv_filename")],
+            doc_type=f"generated_{req.edition}_cv",
+            target_company=company,
+            target_role=role,
+        )
 
-    cv_version_id: Optional[int] = None
-    persistence_status = "saved"
-    persistence_error: Optional[str] = None
-    try:
-        with Session(engine) as session:
-            cv_sections = dict(pkg.get("cv_sections") or {})
-            cv_sections["template_name"] = req.edition or "ats"
-            if desc:
-                cv_sections["job_description_snapshot"] = desc[:6000]
-            if req.job_url:
-                cv_sections["job_url"] = req.job_url.strip()
-            cv_ver = CVVersion(
-                user_id=current_user.id,
-                title=f"{role} — {company} ({req.edition.upper()})",
-                target_company=company,
-                target_role=role,
-                edition=req.edition or "ats",
-                cv_language=pkg.get("cv_language") or req.cv_language or "en",
-                structured_content=cv_sections,
-                rendered_html=pkg.get("rendered_html") or "",
-                cover_letter=str(pkg.get("cover_letter") or ""),
-                motivational_letter=str(pkg.get("motivational_letter") or ""),
-                pdf_filename=pkg.get("pdf_filename"),
-                docx_filename=pkg.get("docx_filename"),
-                version_number=1,
-            )
-            session.add(cv_ver)
-            session.commit()
-            session.refresh(cv_ver)
-            cv_version_id = cv_ver.id
-    except Exception as ver_err:
-        persistence_status = "partial_failure"
-        persistence_error = str(ver_err)[:200]
-        logger.error("Failed to persist CVVersion snapshot for user=%s: %s", current_user.id, ver_err, exc_info=True)
+        ver_id: Optional[int] = None
+        p_status = "saved"
+        p_error: Optional[str] = None
+        try:
+            with Session(engine) as session:
+                cv_sections = dict(pkg_inner.get("cv_sections") or {})
+                cv_sections["template_name"] = req.edition or "ats"
+                if desc:
+                    cv_sections["job_description_snapshot"] = desc[:6000]
+                if req.job_url:
+                    cv_sections["job_url"] = req.job_url.strip()
+                cv_ver = CVVersion(
+                    user_id=current_user.id,
+                    title=f"{role} — {company} ({req.edition.upper()})",
+                    target_company=company,
+                    target_role=role,
+                    edition=req.edition or "ats",
+                    cv_language=pkg_inner.get("cv_language") or req.cv_language or "en",
+                    structured_content=cv_sections,
+                    rendered_html=pkg_inner.get("rendered_html") or "",
+                    cover_letter=str(pkg_inner.get("cover_letter") or ""),
+                    motivational_letter=str(pkg_inner.get("motivational_letter") or ""),
+                    pdf_filename=pkg_inner.get("pdf_filename"),
+                    docx_filename=pkg_inner.get("docx_filename"),
+                    version_number=1,
+                )
+                session.add(cv_ver)
+                session.commit()
+                session.refresh(cv_ver)
+                ver_id = cv_ver.id
+        except Exception as ver_err:
+            p_status = "partial_failure"
+            p_error = str(ver_err)[:200]
+            logger.error("Failed to persist CVVersion snapshot for user=%s: %s", current_user.id, ver_err, exc_info=True)
+        return pkg_inner, ver_id, p_status, p_error
+
+    pkg, cv_version_id, persistence_status, persistence_error = await run_in_threadpool(_build_and_persist_edition)
 
     return {
         "status": "ok" if persistence_status == "saved" else "partial_success",

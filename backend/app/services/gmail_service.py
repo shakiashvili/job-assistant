@@ -174,6 +174,24 @@ class GmailService:
             logger.debug(f"IMAP LIST fallback: {e}")
         return '"[Gmail]/Drafts"'
 
+    def _build_gmail_api_client(self, user: Optional[User]):
+        """Builds an authenticated Google Gmail API v1 client if the user has a live OAuth token."""
+        if not (user and user.gmail_oauth_token and not user.gmail_oauth_token.get("simulated") and self.is_configured()):
+            return None
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+
+        td = user.gmail_oauth_token
+        creds = Credentials(
+            token=td.get("access_token"),
+            refresh_token=td.get("refresh_token"),
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=GOOGLE_CLIENT_ID,
+            client_secret=GOOGLE_CLIENT_SECRET,
+            scopes=GMAIL_SCOPES,
+        )
+        return build("gmail", "v1", credentials=creds)
+
     def create_gmail_draft(
         self,
         recipient_email: str,
@@ -198,37 +216,26 @@ class GmailService:
         # Path 1: Connected Google OAuth API
         if user and user.gmail_oauth_token and not user.gmail_oauth_token.get("simulated") and self.is_configured():
             try:
-                from google.oauth2.credentials import Credentials
-                from googleapiclient.discovery import build
-
-                td = user.gmail_oauth_token
-                creds = Credentials(
-                    token=td.get("access_token"),
-                    refresh_token=td.get("refresh_token"),
-                    token_uri="https://oauth2.googleapis.com/token",
-                    client_id=GOOGLE_CLIENT_ID,
-                    client_secret=GOOGLE_CLIENT_SECRET,
-                    scopes=GMAIL_SCOPES,
-                )
-                service = build("gmail", "v1", credentials=creds)
-                mime_msg = self.build_mime_message(
-                    sender_email=user.email,
-                    to_email=recipient_email,
-                    subject=subject,
-                    body_text=body_text,
-                    attachment_paths=resolved_files,
-                    user_id=uid,
-                )
-                raw_b64 = base64.urlsafe_b64encode(mime_msg.as_bytes()).decode("utf-8")
-                draft = service.users().drafts().create(userId="me", body={"message": {"raw": raw_b64}}).execute()
-                return {
-                    "draft_created": True,
-                    "draft_id": draft.get("id"),
-                    "attached_files": [Path(x).name for x in resolved_files],
-                    "drafts_url": "https://mail.google.com/mail/u/0/#drafts",
-                    "mode_used": "gmail_oauth_api",
-                    "error": None,
-                }
+                service = self._build_gmail_api_client(user)
+                if service is not None:
+                    mime_msg = self.build_mime_message(
+                        sender_email=user.email,
+                        to_email=recipient_email,
+                        subject=subject,
+                        body_text=body_text,
+                        attachment_paths=resolved_files,
+                        user_id=uid,
+                    )
+                    raw_b64 = base64.urlsafe_b64encode(mime_msg.as_bytes()).decode("utf-8")
+                    draft = service.users().drafts().create(userId="me", body={"message": {"raw": raw_b64}}).execute()
+                    return {
+                        "draft_created": True,
+                        "draft_id": draft.get("id"),
+                        "attached_files": [Path(x).name for x in resolved_files],
+                        "drafts_url": "https://mail.google.com/mail/u/0/#drafts",
+                        "mode_used": "gmail_oauth_api",
+                        "error": None,
+                    }
             except Exception as oe:
                 logger.warning(f"OAuth draft creation fell back to IMAP: {oe}")
 
@@ -324,18 +331,9 @@ class GmailService:
         # If user has a live Google access token and credentials are valid, invoke Google API
         if token_data and not token_data.get("simulated") and self.is_configured():
             try:
-                from google.oauth2.credentials import Credentials
-                from googleapiclient.discovery import build
-
-                creds = Credentials(
-                    token=token_data.get("access_token"),
-                    refresh_token=token_data.get("refresh_token"),
-                    token_uri="https://oauth2.googleapis.com/token",
-                    client_id=GOOGLE_CLIENT_ID,
-                    client_secret=GOOGLE_CLIENT_SECRET,
-                    scopes=GMAIL_SCOPES,
-                )
-                service = build("gmail", "v1", credentials=creds)
+                service = self._build_gmail_api_client(user)
+                if service is None:
+                    raise RuntimeError("OAuth Gmail client unavailable")
 
                 if mode == "send":
                     sent = service.users().messages().send(userId="me", body={"raw": raw_base64}).execute()
@@ -614,40 +612,6 @@ class GmailService:
             "otp_available": True,
             "error": None if ok else detail,
         }
-
-    def send_application_email(
-        self,
-        to_email: str,
-        subject: str,
-        body_text: str,
-        pdf_path: Optional[str] = None,
-        user: Optional[User] = None,
-    ) -> Dict[str, Any]:
-        """Direct email dispatch helper: prefers the user's connected Google OAuth token, falling back to SMTP."""
-        if user and user.gmail_oauth_token and not user.gmail_oauth_token.get("simulated") and self.is_configured():
-            dispatched = self.dispatch_email(
-                user=user,
-                recipient_email=to_email,
-                subject=subject,
-                body_text=body_text,
-                pdf_path=pdf_path,
-                mode="send",
-            )
-            if dispatched.get("channel") == "gmail_oauth":
-                return {
-                    "delivered": True,
-                    "channel": "gmail_oauth",
-                    "smtp_configured": get_smtp_config()["configured"],
-                    "message_id": dispatched.get("message_id"),
-                    "thread_id": dispatched.get("thread_id"),
-                    "error": None,
-                }
-
-        cfg = get_smtp_config()
-        if not cfg["configured"]:
-            return {"delivered": False, "smtp_configured": False, "error": "Neither Google OAuth nor SMTP is configured"}
-        ok, detail = self.send_email_smtp(to_email=to_email, subject=subject, body_text=body_text, pdf_path=pdf_path)
-        return {"delivered": ok, "channel": "smtp", "smtp_configured": True, "error": None if ok else detail}
 
     @staticmethod
     def _parse_interview_window(start_iso: Optional[str], duration_minutes: int = 45):

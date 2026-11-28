@@ -186,10 +186,10 @@ def test_multi_portal_scrapers_and_suitability_promotion():
     from app.services.profile_service import profile_service
 
     # 1. Verify dead fallback mock arrays are completely purged (allow_network=False -> 0 jobs)
-    assert jobs_ge_scraper._fallback_curated_listings() == []
-    assert hr_ge_scraper._fallback_curated_listings() == []
-    assert dou_scraper._fallback_curated_listings() == []
-    assert djinni_scraper._fallback_curated_listings() == []
+    assert not hasattr(jobs_ge_scraper, "_fallback_curated_listings")
+    assert not hasattr(hr_ge_scraper, "_fallback_curated_listings")
+    assert not hasattr(dou_scraper, "_fallback_curated_listings")
+    assert not hasattr(djinni_scraper, "_fallback_curated_listings")
 
     # Unified async job scrape API (duplicate sync /api/jobs/scrape retired in Phase 4)
     assert client.post("/api/jobs/scrape", json={"allow_network": False}).status_code == 404

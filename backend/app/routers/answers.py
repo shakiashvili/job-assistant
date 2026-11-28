@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api", tags=["Screening Answers"])
 
 @router.post("/generate-answers", response_model=GenerateAnswersResponse)
 @router.post("/answers/solve-screening", response_model=GenerateAnswersResponse)
-async def generate_answers_endpoint(
+def generate_answers_endpoint(
     request: GenerateAnswersRequest,
     current_user: User = Depends(get_current_user),
 ):

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import { X, Lock, Mail, User, ShieldCheck, AlertCircle, ArrowRight, KeyRound, Sparkles, CheckCircle2, Settings2 } from 'lucide-react';
 import { loginUser, registerUser, sendOtp, verifyOtp, fetchSmtpStatus, configureSmtp } from '../services/api';
 import { UserProfile } from '../types';
@@ -51,14 +52,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
     };
   }, [isOpen, mode]);
 
-  useEffect(() => {
-    if (!isOpen || isGate) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, isGate, onClose]);
+  useEscapeKey(isOpen && !isGate, onClose);
 
   if (!isOpen) return null;
 

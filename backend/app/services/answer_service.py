@@ -132,6 +132,7 @@ class AnswerService:
             missing_skills=[],
             cv_language=lang,
             candidate_name=cand_name,
+            user_id=user.id if user else None,
         )
 
         formatted_answers: List[ScreeningAnswer] = []

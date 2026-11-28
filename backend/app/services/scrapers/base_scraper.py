@@ -46,6 +46,12 @@ def matches_domain_keywords(text: str, keywords: Optional[List[str]]) -> bool:
     return False
 
 
+def sort_jobs_newest(items: List[Dict[str, Any]], cap: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Sorts scraped vacancy dicts newest-first by published_at timestamp with optional slice cap."""
+    items.sort(key=lambda x: x["published_at"].timestamp() if x.get("published_at") else 0.0, reverse=True)
+    return items[:cap] if cap is not None else items
+
+
 def parse_portal_published_at(raw_val: Any) -> Tuple[Optional[datetime], Optional[str]]:
     """Parses ISO strings, Unix sec/ms epochs, or Slavic/English/Georgian dates into (utc_datetime, YYYY-MM-DD)."""
     if raw_val is None or raw_val == "":
@@ -177,14 +183,145 @@ SLAVIC_LANGUAGE_REQUIREMENT_PATTERNS = [
 ]
 
 
+_BLOCKED_EMAIL_DOMAINS = frozenset({
+    "jobs.ge",
+    "hr.ge",
+    "headhunter.ge",
+    "hr.gov.ge",
+    "djinni.co",
+    "dou.ua",
+    "linkedin.com",
+    "indeed.com",
+    "glassdoor.com",
+    "example.com",
+    "sentry.io",
+    "w3.org",
+    "schema.org",
+    "googleusercontent.com",
+})
+
+_BLOCKED_EMAIL_LOCAL_PREFIXES = (
+    "noreply",
+    "no-reply",
+    "no_reply",
+    "donotreply",
+    "do-not-reply",
+    "privacy",
+    "dpo",
+    "abuse",
+    "postmaster",
+    "webmaster",
+    "mailer-daemon",
+    "support",
+    "helpdesk",
+    "unsubscribe",
+    "feedback",
+    "press",
+)
+
+_BLOCKED_EMAIL_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js", ".ico")
+_RECRUITING_LOCAL_CUES = (
+    "hr",
+    "career",
+    "careers",
+    "recruit",
+    "recruiting",
+    "recruitment",
+    "job",
+    "jobs",
+    "talent",
+    "vacancy",
+    "vacancies",
+    "cv",
+    "hiring",
+    "people",
+    "apply",
+)
+_APPLICATION_CONTEXT_CUES = (
+    "cv",
+    "resume",
+    "apply",
+    "send",
+    "email",
+    "application",
+    "გამოგვიგზავნ",
+    "გადმოგვიგზავნ",
+    "რეზიუმე",
+    "მისამართზე",
+    "ელ-ფოსტ",
+    "ვაკანსი",
+)
+_FOOTER_PENALTY_CUES = (
+    "დისკრიმინაცი",
+    "საჩივარ",
+    "discrimination",
+    "complaint",
+    "privacy",
+    "gdpr",
+    "unsubscribe",
+    "cookie",
+)
+
+
+def _is_valid_employer_email(email_addr: str) -> bool:
+    low = email_addr.strip().lower()
+    if "@" not in low or low.endswith(_BLOCKED_EMAIL_EXTENSIONS):
+        return False
+    local, domain = low.rsplit("@", 1)
+    if not local or "." not in domain:
+        return False
+    if domain in _BLOCKED_EMAIL_DOMAINS or any(domain.endswith(f".{d}") for d in _BLOCKED_EMAIL_DOMAINS):
+        return False
+    if any(local == p or local.startswith(f"{p}.") or local.startswith(f"{p}-") or local.startswith(f"{p}_") for p in _BLOCKED_EMAIL_LOCAL_PREFIXES):
+        return False
+    return True
+
+
 def parse_contact_method_and_email(text: str, html: str = "") -> Tuple[str, Optional[str], Optional[str]]:
     """
     Parses the application submission channel ("WEB_FORM", "EMAIL", "EXTERNAL_LINK"),
-    target email address (e.g. hr@bank.ge), and required email subject line format from job text/HTML.
+    target employer email address (e.g. hr@bank.ge), and required email subject line format
+    while filtering portal/noreply/privacy/support addresses and prioritizing mailto/apply cues.
     """
     combined = f"{text}\n{html}"
-    email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", combined)
-    target_email = email_match.group(0) if email_match else None
+    email_re = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+    mailto_emails = {
+        m.group(1).strip().lower()
+        for m in re.finditer(r"mailto:([\w.+-]+@[\w-]+\.[\w.-]+)", html or "", re.IGNORECASE)
+    }
+
+    candidates: Dict[str, Tuple[int, int, str]] = {}
+    order_idx = 0
+
+    for source_text, base_bonus in ((text or "", 2), (html or "", 0)):
+        low_src = source_text.lower()
+        for m in email_re.finditer(source_text):
+            raw_email = m.group(0).strip(".,;:)>]\"'")
+            low_email = raw_email.lower()
+            if not _is_valid_employer_email(raw_email):
+                continue
+            local = low_email.split("@", 1)[0]
+            ctx = low_src[max(0, m.start() - 180): min(len(low_src), m.end() + 180)]
+
+            score = base_bonus
+            if low_email in mailto_emails:
+                score += 4
+            if any(cue in local for cue in _RECRUITING_LOCAL_CUES):
+                score += 3
+            if any(cue in ctx for cue in _APPLICATION_CONTEXT_CUES):
+                score += 3
+            if any(cue in ctx for cue in _FOOTER_PENALTY_CUES):
+                score -= 4
+
+            prev = candidates.get(low_email)
+            if prev is None or score > prev[0]:
+                candidates[low_email] = (score, order_idx if prev is None else prev[1], raw_email)
+            order_idx += 1
+
+    target_email: Optional[str] = None
+    if candidates:
+        best = max(candidates.values(), key=lambda item: (item[0], -item[1]))
+        target_email = best[2]
 
     subject_line = None
     subj_match = re.search(
@@ -710,10 +847,6 @@ class BasePortalScraper:
 
     def make_soup(self, html: str) -> BeautifulSoup:
         return BeautifulSoup(html, "html.parser")
-
-    def _fallback_curated_listings(self) -> List[Dict[str, Any]]:
-        """No synthetic/hardcoded fallback vacancies; live scraped results only."""
-        return []
 
     async def scrape_and_enrich_urls(
         self,

@@ -352,16 +352,17 @@ class AuditService:
             overall_score = min(overall_score, 45)
 
         # 6. Craft Human-Tone Narratives & Generate Per-Vacancy PDF CV
+        resolved_uid = user_id if user_id is not None else resolve_user_id_by_email(owner_email)
         narratives = gemini_service.craft_human_tone_narratives(
             job_details=details.model_dump(),
             skills_md=skills_md,
             matched_skills=matched,
             missing_skills=missing,
             cv_language=cv_language,
-            candidate_name=candidate.get("full_name", "Candidate")
+            candidate_name=candidate.get("full_name", "Candidate"),
+            user_id=resolved_uid,
         )
 
-        resolved_uid = user_id if user_id is not None else resolve_user_id_by_email(owner_email)
         cv_result_dict = cv_generator_service.generate_vacancy_cv(
             job_title=details.title,
             company=details.company,
@@ -371,6 +372,8 @@ class AuditService:
             human_summary=narratives["human_tone_summary"],
             motivation_statement=narratives["motivation_statement"],
             dou_motivational_letter=narratives["dou_motivational_letter"],
+            cover_letter=narratives.get("cover_letter", ""),
+            tailored_bullets=narratives.get("tailored_bullets") or None,
             skills_md_override=skills_md,
             cv_language=cv_language,
             owner_email=owner_email,

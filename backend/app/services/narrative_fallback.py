@@ -1,0 +1,359 @@
+"""Single consolidated deterministic fallback builder for CV summaries, email pitches, cover letters, and motivational letters."""
+
+from typing import Dict, List, Optional, Tuple
+from .domain_taxonomy import DOMAIN_LETTER_FOCUS, detect_domain_short_code, normalize_domain_key
+from .gemini_utils import GEORGIAN_SKILL_TRANSLATIONS
+
+
+def build_quick_email_pitch(
+    *,
+    company_name: str,
+    job_title: str,
+    candidate_name: str,
+    candidate_email: str = "",
+    language: str = "en",
+) -> str:
+    """Compact human-tone direct-email body used when a caller dispatches without a custom cover letter."""
+    comp = (company_name or "").strip()
+    role = (job_title or "the open role").strip()
+    name = (candidate_name or "Candidate").strip()
+    footer = f"{name}\n{candidate_email.strip()}" if candidate_email.strip() else name
+
+    if language == "ka":
+        salutation = f"მოგესალმებით, {comp}-ის გუნდს," if comp else "მოგესალმებით,"
+        return (
+            f"{salutation}\n\n"
+            f"გიგზავნით ჩემს რეზიუმეს (CV) „{role}“ პოზიციაზე. ჩემი პრაქტიკული გამოცდილება პირდაპირ "
+            f"შეესაბამება პოზიციის ამოცანებს და სიამოვნებით განვიხილავ დეტალებს მოკლე გასაუბრებაზე.\n\n"
+            f"პატივისცემით,\n{footer}"
+        )
+
+    salutation = f"Dear {comp} Hiring Team," if comp else "Dear Hiring Team,"
+    target = f"at {comp}" if comp else "with your team"
+    return (
+        f"{salutation}\n\n"
+        f"Your {role} opening {target} caught my attention—my hands-on background maps directly to the core "
+        f"scope of this role. I have attached my tailored CV and would welcome a brief conversation about how "
+        f"I can help your team deliver reliably.\n\n"
+        f"Best regards,\n{footer}"
+    )
+
+
+def _ka_summary_and_motiv(dom_key: str, cur_company: str, cur_title: str, skills_s: str, exp_ctx: str, edu_sum: str) -> Tuple[str, str]:
+    ka_copy: Dict[str, Tuple[str, str]] = {
+        "rec": (f"სტუმარმასპინძლობისა და Front Desk ოპერაციების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) სტუმრების გამართულ მომსახურებაში."),
+        "sup": (f"ტექნიკური მხარდაჭერისა და მონიტორინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ უნარებს ({skills_s}) ინციდენტების ოპერატიულ გადაჭრაში."),
+        "health": (f"პაციენტთა კოორდინაციისა და სამედიცინო ადმინისტრირების სპეციალისტი ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ში ჩემი უნარები ({skills_s}) უზრუნველყოფს პაციენტთა გამართულ კოორდინაციას."),
+        "cust": (f"მომხმარებელთა მხარდაჭერისა და კლიენტთა მომსახურების სპეციალისტი ({skills_s}){exp_ctx}.{edu_sum}", f"ჩემი გამოცდილება ({skills_s}) დაეხმარება {cur_company}-ის მომხმარებლებს ოპერატიულად."),
+        "fin": (f"ფინანსების, ბუღალტერიისა და ანალიტიკური რეპორტინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) ფინანსური სიზუსტისა და რეპორტინგის გასაძლიერებლად."),
+        "mkt": (f"ციფრული მარკეტინგისა და ზრდის კამპანიების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში ჩემი გამოცდილება ({skills_s}) გაზრდის კამპანიების ეფექტურობას."),
+        "log": (f"ლოჯისტიკისა და მიწოდების ჯაჭვის კოორდინატორი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ უნარებს ({skills_s}) მარაგებისა და ტვირთების ზუსტ მართვაში."),
+        "hr": (f"ადამიანური რესურსებისა და რეკრუტინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) შერჩევისა და HR პროცესების გასამართად."),
+        "sales": (f"გაყიდვებისა და ბიზნესის განვითარების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) კლიენტთა პორტფელისა და შედეგების გასაზრდელად."),
+        "legal": (f"სამართლისა და შესაბამისობის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ ცოდნას ({skills_s}) სამართლებრივი დოკუმენტაციისა და რეგულაციების კონტროლში."),
+        "data": (f"მონაცემთა ანალიტიკოსი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ ანალიტიკურ უნარებს ({skills_s}) ბიზნეს-გადაწყვეტილებების მხარდასაჭერად."),
+        "swe": (f"პროგრამული უზრუნველყოფის ინჟინერი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ ტექნიკურ სტეკს ({skills_s}) საიმედო სისტემების განვითარებაში."),
+        "qa": (f"QA და პროგრამული უზრუნველყოფის ტესტირების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ში ჩემი უნარებით ({skills_s}) გავაძლიერებ პროდუქტის ხარისხს და რელიზების სტაბილურობას."),
+    }
+    return ka_copy.get(
+        dom_key,
+        (
+            f"{cur_title} პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}",
+            f"მინდა ჩემი უნარები ({skills_s}) მივმართო {cur_company}-ის მიზნების მისაღწევად.",
+        ),
+    )
+
+
+def _en_summary_and_motiv(dom_key: str, cur_company: str, cur_title: str, top_skills: str, exp_ctx: str, edu_sum: str) -> Tuple[str, str]:
+    en_copy: Dict[str, Tuple[str, str]] = {
+        "rec": (f"Front Desk and Hospitality Specialist skilled in {top_skills}{exp_ctx}. Delivers accurate guest check-in, reservation coordination, and calm multilingual front-office operations.{edu_sum}", f"My verified background in {top_skills} directly supports {cur_company}'s front-desk operations."),
+        "sup": (f"Technical Support and Monitoring Specialist skilled in {top_skills}{exp_ctx}. Investigates production incidents, validates API/SQL workflows, and resolves escalations cleanly within SLA.{edu_sum}", f"Applying my diagnostic experience with {top_skills}, I can help {cur_company} maintain reliable support operations."),
+        "health": (f"Patient Coordinator and Medical Administration Specialist skilled in {top_skills}{exp_ctx}. Maintains accurate patient registration, scheduling workflows, and insurance verification.{edu_sum}", f"My administrative experience across {top_skills} equips me to support {cur_company}'s patient intake team."),
+        "cust": (f"Customer Service and Client Operations Specialist skilled in {top_skills}{exp_ctx}. Resolves client inquiries accurately across CRM channels while maintaining clear documentation.{edu_sum}", f"Working daily with {top_skills}, I can help {cur_company}'s support team resolve client requests efficiently."),
+        "fin": (f"Finance and Accounting Specialist skilled in {top_skills}{exp_ctx}. Produces accurate financial reconciliations, structured analytical reporting, and audit-ready compliance controls.{edu_sum}", f"My verified financial background in {top_skills} maps directly to {cur_company}'s reporting and controls."),
+        "mkt": (f"Digital Marketing and Growth Specialist skilled in {top_skills}{exp_ctx}. Plans and optimizes measurable acquisition campaigns, content workflows, and conversion analytics.{edu_sum}", f"My hands-on marketing experience in {top_skills} directly supports {cur_company}'s growth goals."),
+        "log": (f"Logistics and Supply Chain Coordinator skilled in {top_skills}{exp_ctx}. Manages shipment coordination, inventory accuracy, vendor schedules, and customs documentation.{edu_sum}", f"My operational background in {top_skills} aligns directly with {cur_company}'s supply chain execution."),
+        "hr": (f"HR and Talent Acquisition Specialist skilled in {top_skills}{exp_ctx}. Runs structured candidate sourcing, interview coordination, onboarding workflows, and people-operations tracking.{edu_sum}", f"My verified recruiting and HR background in {top_skills} directly supports {cur_company}'s hiring goals."),
+        "sales": (f"Sales and Business Development Specialist skilled in {top_skills}{exp_ctx}. Builds disciplined client pipelines, manages consultative negotiations, and sustains long-term account retention.{edu_sum}", f"My verified sales experience in {top_skills} maps directly to {cur_company}'s revenue growth."),
+        "legal": (f"Legal and Compliance Specialist skilled in {top_skills}{exp_ctx}. Supports contract review, regulatory documentation, and structured policy administration with high precision.{edu_sum}", f"My verified legal and compliance skills in {top_skills} align directly with {cur_company}'s governance needs."),
+        "data": (f"Data and Business Intelligence Analyst skilled in {top_skills}{exp_ctx}. Translates raw datasets into accurate SQL queries, executive dashboards, and clear operational insights.{edu_sum}", f"My analytical background in {top_skills} directly supports {cur_company}'s data initiatives."),
+        "swe": (f"Software Engineer skilled in {top_skills}{exp_ctx}. Builds maintainable, well-tested backend and web services with clean architecture and reliable production delivery.{edu_sum}", f"My engineering background in {top_skills} maps directly to {cur_company}'s product roadmap."),
+        "qa": (f"QA Specialist skilled in {top_skills}{exp_ctx}. Delivers structured test design (EP, BVA, Decision Tables), REST API and SQL data validation, defect isolation in Jira, and dependable release quality.{edu_sum}", f"My hands-on QA background in {top_skills} directly supports {cur_company}'s release workflow."),
+    }
+    return en_copy.get(
+        dom_key,
+        (
+            f"{cur_title} skilled in {top_skills}{exp_ctx}. Delivers structured execution, clear documentation, and dependable operational outcomes.{edu_sum}",
+            f"My verified skills in {top_skills} directly support {cur_company}'s core priorities.",
+        ),
+    )
+
+
+def _format_proof_clause_en(proof_bullets: List[Tuple[str, str]], skills_highlight: str, en_action: str) -> str:
+    if not proof_bullets:
+        return (
+            f"Across recent work with {skills_highlight}, I focused on {en_action}—turning business "
+            f"requirements into verifiable, dependable outcomes."
+        )
+    lines: List[str] = []
+    for comp_lbl, b_txt in proof_bullets[:2]:
+        cleaned = b_txt.strip().rstrip(".")
+        if not cleaned:
+            continue
+        if comp_lbl and not cleaned.lower().startswith("i "):
+            body_clause = cleaned[0].lower() + cleaned[1:] if len(cleaned) > 1 and not cleaned[:2].isupper() else cleaned
+            lines.append(f"At {comp_lbl}, I {body_clause}.")
+        else:
+            lines.append(f"{cleaned}.")
+    return f"My verified toolkit spans {skills_highlight}. " + " ".join(lines)
+
+
+def _build_ka_pack(
+    *,
+    dom_code: str,
+    cur_company: str,
+    cur_title: str,
+    top_matched: List[str],
+    top_skills_en: str,
+    req_list: List[str],
+    miss_list: List[str],
+    companies_phrase: str,
+    proof_list: List[Tuple[str, str]],
+    edu_phrase: str,
+    footer: str,
+    is_non_tech: bool,
+    is_bank_or_fin_target: bool,
+    ka_tuple: Tuple[str, str, str],
+) -> Dict[str, str]:
+    skills_ka = ", ".join(GEORGIAN_SKILL_TRANSLATIONS.get(s, s) for s in top_matched) or top_skills_en
+    req_ka = ", ".join(GEORGIAN_SKILL_TRANSLATIONS.get(s, s) for s in req_list[:5]) or skills_ka
+    exp_ctx = f" ({companies_phrase})" if companies_phrase else ""
+    edu_sum = f" აკადემიური საფუძველი: {edu_phrase}." if edu_phrase else ""
+    summary, motiv = _ka_summary_and_motiv(dom_code, cur_company or "თქვენი კომპანია", cur_title, skills_ka, exp_ctx, edu_sum)
+
+    ka_area, ka_action, ka_goal = ka_tuple
+    salutation = f"მოგესალმებით, {cur_company}-ის გუნდს," if cur_company else "მოგესალმებით, გუნდს,"
+    hook_comp = f"{cur_company}-ში" if cur_company else "თქვენს კომპანიაში"
+    cta_comp = f"{cur_company}-ის" if cur_company else "თქვენი გუნდის"
+    sig = f"პატივისცემით,\n{footer}" if footer else "პატივისცემით"
+
+    has_distinct_req = bool(req_list) and {r.lower() for r in req_list[:5]} != {m.lower() for m in top_matched}
+    req_clause = (
+        f"ვაკანსიაში გამოკვეთილი მოთხოვნები ({req_ka}) პირდაპირ ემთხვევა ჩემს პრაქტიკულ გამოცდილებას {ka_area}."
+        if has_distinct_req
+        else f"ჩემი პრაქტიკული გამოცდილება {ka_area} და სისტემური მიდგომა პირდაპირ შეესაბამება პოზიციის ამოცანებს."
+    )
+    exp_origin = f"{companies_phrase}-ში მუშაობისას" if companies_phrase else "პრაქტიკული პროექტების განმავლობაში"
+    if proof_list:
+        b_ka = "; ".join(f"{comp}: {txt}" if comp else txt for comp, txt in proof_list[:2])
+        proof_para = f"{exp_origin} ყოველდღიურად ვიყენებდი {skills_ka} — ვფარავდი {ka_action}. კონკრეტული შედეგებიდან: {b_ka}."
+    else:
+        proof_para = f"{exp_origin} პრაქტიკულად გამოვიყენე {skills_ka}, რაც მოიცავდა {ka_action}."
+
+    has_econ = any(w in edu_phrase.lower() for w in ("economic", "finance", "business", "ეკონომიკ", "ფინანს"))
+    edu_para = ""
+    if edu_phrase:
+        fin_note = " რაც განსაკუთრებით ღირებულია საბანკო და კრიტიკული ბიზნეს-ლოგიკის სისტემების შემოწმებისას." if (is_bank_or_fin_target and has_econ) else "."
+        edu_para = f"აკადემიური საფუძველი ({edu_phrase}) მაძლევს ძლიერ ანალიტიკურ და რაოდენობრივ აზროვნებას{fin_note}"
+    gap_ka = f" რაც შეეხება დამატებით მიმართულებებს ({', '.join(miss_list[:2])}), ჩემი არსებული ტექნიკური ბაზა უზრუნველყოფს სწრაფ ონბორდინგს." if (miss_list and not is_non_tech) else ""
+    third_para = f"{edu_para}{gap_ka}".strip()
+
+    email_body = "\n\n".join([
+        salutation,
+        f"თქვენი „{cur_title}“ ვაკანსია {hook_comp} პირდაპირ ემთხვევა ჩემს პრაქტიკულ გამოცდილებას ({skills_ka}){exp_ctx}. {proof_para}",
+        "თანდართულია ჩემი რეზიუმე (CV) — სიამოვნებით განვიხილავ დეტალებს მოკლე გასაუბრებაზე.",
+        sig,
+    ])
+    cov_paras = [salutation, f"გიგზავნით განაცხადს „{cur_title}“ პოზიციაზე {hook_comp}. {req_clause}", proof_para]
+    if third_para:
+        cov_paras.append(third_para)
+    cov_paras.append(f"თანდართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები შევუერთდე {cta_comp} გუნდს, წვლილი შევიტანო {ka_goal} და გასაუბრებაზე განვიხილო დეტალები.")
+    cov_paras.append(sig)
+
+    motiv_paras = [
+        salutation,
+        f"განსაკუთრებული მოტივაციით გიგზავნით სამოტივაციო წერილს „{cur_title}“ პოზიციაზე {hook_comp}. ჩემთვის მნიშვნელოვანია იმ გუნდში მუშაობა, სადაც სიზუსტე, ხარისხი და პასუხისმგებლობა მთავარი პრიორიტეტია.",
+        proof_para,
+        *([third_para] if third_para else []),
+        f"დარწმუნებული ვარ, ჩემი გამოცდილება ({skills_ka}) და სწრაფი ადაპტაციის უნარი რეალურ ღირებულებას შეუქმნის {cta_comp} გუნდს ({ka_goal}). თანდართულია ჩემი CV და მოხარული ვიქნები გასაუბრებაზე შეხვედრით.",
+        sig,
+    ]
+    return {
+        "human_tone_summary": summary,
+        "motivation_statement": motiv,
+        "email_body": email_body,
+        "cover_letter": "\n\n".join(cov_paras),
+        "dou_motivational_letter": "\n\n".join(motiv_paras),
+        "generation_mode": "deterministic_fallback",
+    }
+
+
+def _build_en_pack(
+    *,
+    dom_code: str,
+    cur_company: str,
+    cur_title: str,
+    top_matched: List[str],
+    top_skills_en: str,
+    req_list: List[str],
+    miss_list: List[str],
+    companies_phrase: str,
+    proof_list: List[Tuple[str, str]],
+    edu_phrase: str,
+    footer: str,
+    exp_years: Optional[float],
+    is_non_tech: bool,
+    is_bank_or_fin_target: bool,
+    en_tuple: Tuple[str, str, str],
+) -> Dict[str, str]:
+    en_area, en_action, en_goal = en_tuple
+    exp_ctx_sum = f" with hands-on experience at {companies_phrase}" if companies_phrase else ""
+    edu_sum = f" Backed by formal academic training in {edu_phrase}." if edu_phrase else ""
+    summary, motiv = _en_summary_and_motiv(dom_code, cur_company or "your organization", cur_title, top_skills_en, exp_ctx_sum, edu_sum)
+
+    salutation = f"Dear {cur_company} Hiring Team," if cur_company else "Dear Hiring Team,"
+    target_phrase = f"at {cur_company}" if cur_company else "with your team"
+    cta_team = f"{cur_company}'s" if cur_company else "your team's"
+    sig = f"Best regards,\n{footer}" if footer else "Best regards"
+
+    has_distinct_req = bool(req_list) and {r.lower() for r in req_list[:5]} != {m.lower() for m in top_matched}
+    req_bridge = f"your priorities around {', '.join(req_list[:5])}" if has_distinct_req else f"your team's focus on {en_action}"
+    exp_intro = (
+        f"With {exp_years:g} years of verified experience across {companies_phrase}"
+        if (exp_years is not None and companies_phrase)
+        else (f"Across hands-on roles at {companies_phrase}" if companies_phrase else f"With verified experience in {en_area}")
+    )
+    proof_para = _format_proof_clause_en(proof_list, top_skills_en, en_action)
+
+    has_econ = any(w in edu_phrase.lower() for w in ("economic", "finance", "business", "ეკონომიკ", "ფინანს"))
+    value_parts: List[str] = []
+    if edu_phrase:
+        if is_bank_or_fin_target and has_econ:
+            value_parts.append(
+                f"Alongside core technical work, my academic training ({edu_phrase}) gives me direct financial-domain intuition for validating banking workflows, calculation rules, and data integrity."
+            )
+        else:
+            value_parts.append(
+                f"My academic foundation ({edu_phrase}) pairs with this practical stack through structured analytical reasoning and careful documentation."
+            )
+    if miss_list and not is_non_tech:
+        value_parts.append(
+            f"Where your stack extends into {', '.join(miss_list[:2])}, my verified base in {top_skills_en} gives me a clean ramp path."
+        )
+    value_para = " ".join(value_parts)
+
+    first_proof = ""
+    if proof_list:
+        p_comp, p_txt = proof_list[0]
+        p_clean = p_txt.strip().rstrip(".")
+        first_proof = f" At {p_comp}, I {p_clean[0].lower() + p_clean[1:] if len(p_clean) > 1 and not p_clean[:2].isupper() else p_clean}." if p_comp else f" {p_clean}."
+    email_body = "\n\n".join([
+        salutation,
+        f"Your {cur_title} role {target_phrase} matches the work I do daily around {req_bridge}. {exp_intro}, I have applied {top_skills_en} directly in production and test workflows.{first_proof}",
+        f"I have attached my tailored CV for review and would welcome a brief call to discuss how I can support {cta_team} work on {en_goal}.",
+        sig,
+    ])
+
+    cov_paras = [
+        salutation,
+        f"Your {cur_title} opening {target_phrase} caught my attention because {req_bridge} aligns closely with my practical background. {exp_intro}, I bring structured execution in {en_area}.",
+        proof_para,
+        *([value_para] if value_para else []),
+        f"My tailored CV is attached, and I would be glad to speak with {cta_team} team about contributing directly to {en_goal}.",
+        sig,
+    ]
+    motiv_paras = [
+        salutation,
+        f"What draws me to the {cur_title} role {target_phrase} is the chance to apply my verified background in {en_area} where precision, clarity, and dependable execution directly matter.",
+        proof_para,
+        *([value_para] if value_para else []),
+        f"With my tailored CV attached, I would welcome a conversation with {cta_team} hiring team to explore how I can help strengthen {en_goal}.",
+        sig,
+    ]
+    return {
+        "human_tone_summary": summary,
+        "motivation_statement": motiv,
+        "email_body": email_body,
+        "cover_letter": "\n\n".join(cov_paras),
+        "dou_motivational_letter": "\n\n".join(motiv_paras),
+        "generation_mode": "deterministic_fallback",
+    }
+
+
+def build_deterministic_narrative_pack(
+    *,
+    lang: str,
+    company: str,
+    title: str,
+    industry: str,
+    matched_skills: List[str],
+    required_skills: Optional[List[str]] = None,
+    missing_skills: Optional[List[str]] = None,
+    work_companies: Optional[List[str]] = None,
+    proof_bullets: Optional[List[Tuple[str, str]]] = None,
+    edu_phrase: str = "",
+    contact_footer: str = "",
+    exp_years: Optional[float] = None,
+    is_bank_or_fin_target: bool = False,
+    detected_industry_label: str = "General Professional",
+) -> Dict[str, str]:
+    """
+    Single source of truth for deterministic zero-fabrication narratives across Gemini fallback,
+    CVGeneratorService, Extension, and Tracker.
+    """
+    norm_ind = normalize_domain_key(industry)
+    dom_code = detect_domain_short_code(f"{title} {norm_ind}", norm_ind)
+    cur_company = (company or "").strip()
+    cur_title = (title or "Specialist").strip()
+    req_list = [str(r) for r in (required_skills or []) if str(r).strip()]
+    miss_list = [str(m) for m in (missing_skills or []) if str(m).strip()]
+    top_matched = [str(s) for s in (matched_skills or []) if str(s).strip()][:6]
+    top_skills_en = ", ".join(top_matched) if top_matched else "core domain skills"
+    companies_phrase = ", ".join(c for c in (work_companies or [])[:3] if c)
+    proof_list = proof_bullets or []
+    footer = (contact_footer or "").strip()
+    is_non_tech = norm_ind not in ("qa_tech", "technical_support", "software_engineering", "data_analytics")
+
+    ka_tuple, en_tuple = DOMAIN_LETTER_FOCUS.get(
+        norm_ind,
+        (
+            (f"{detected_industry_label}-ის მიმართულებით", f"სამუშაო პროცესების გამართულ შესრულებას ({top_skills_en})", "გუნდის ოპერაციულ ეფექტიანობაში"),
+            (detected_industry_label, f"executing day-to-day workflows reliably using {top_skills_en}", "your team's operational quality and goals"),
+        ),
+    )
+
+    if lang == "ka":
+        return _build_ka_pack(
+            dom_code=dom_code,
+            cur_company=cur_company,
+            cur_title=cur_title,
+            top_matched=top_matched,
+            top_skills_en=top_skills_en,
+            req_list=req_list,
+            miss_list=miss_list,
+            companies_phrase=companies_phrase,
+            proof_list=proof_list,
+            edu_phrase=edu_phrase,
+            footer=footer,
+            is_non_tech=is_non_tech,
+            is_bank_or_fin_target=is_bank_or_fin_target,
+            ka_tuple=ka_tuple,
+        )
+
+    return _build_en_pack(
+        dom_code=dom_code,
+        cur_company=cur_company,
+        cur_title=cur_title,
+        top_matched=top_matched,
+        top_skills_en=top_skills_en,
+        req_list=req_list,
+        miss_list=miss_list,
+        companies_phrase=companies_phrase,
+        proof_list=proof_list,
+        edu_phrase=edu_phrase,
+        footer=footer,
+        exp_years=exp_years,
+        is_non_tech=is_non_tech,
+        is_bank_or_fin_target=is_bank_or_fin_target,
+        en_tuple=en_tuple,
+    )

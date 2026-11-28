@@ -99,7 +99,7 @@ def test_foreign_script_stripping_and_georgian_sylfaen_docx_pdf(tmp_path):
         cv_language="en",
         candidate_name="Giorgi Shakiashvili",
     )
-    combined_nar = " ".join(narratives.values())
+    combined_nar = " ".join(v for v in narratives.values() if isinstance(v, str))
     assert "Разработка" not in combined_nar
     assert "tailored for" not in combined_nar.lower()
     assert "one week" not in combined_nar.lower()
