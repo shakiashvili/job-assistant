@@ -10,6 +10,7 @@ from sqlmodel import Session, and_, col, or_, select
 from ..db.database import engine, init_db
 from ..db.models import ApplicationRecord, ApplicationTracker, JobPosting, SavedJob, User, UserJobMatch, utc_now
 from ..db.profile_repository import ground_truth_store
+from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
 from .salary_service import salary_service
@@ -456,9 +457,19 @@ def _query_geo_eligible(
     stmt: Any = select(JobPosting, UserJobMatch).join(UserJobMatch, join_cond) if use_user_matches else select(JobPosting)
     if base_conds:
         stmt = stmt.where(*base_conds)
-    items_geo = [d for e in session.exec(stmt.order_by(*order_clauses)).all() if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")]
+    items_geo = [
+        d
+        for e in session.exec(stmt.order_by(*order_clauses)).all()
+        if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")
+        and not is_vacancy_deadline_expired(d.get("deadline_text"))
+    ]
     if use_user_matches and not items_geo and not f.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
-        items_geo = [d for e in session.exec(stmt.order_by(*order_clauses)).all() if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")]
+        items_geo = [
+            d
+            for e in session.exec(stmt.order_by(*order_clauses)).all()
+            if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")
+            and not is_vacancy_deadline_expired(d.get("deadline_text"))
+        ]
 
     tier_counts = {
         "ALL": len(items_geo),
@@ -609,8 +620,13 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
 
         stmt: Any = select(JobPosting, UserJobMatch).join(UserJobMatch, join_cond) if use_um else select(JobPosting)
         rows = session.exec(stmt.where(*conditions).order_by(*order_clauses).offset((filters.page - 1) * filters.limit).limit(filters.limit)).all()
+        active_serialized = [
+            d
+            for e in rows
+            if not is_vacancy_deadline_expired((d := _serialize_job_row(e, use_um, parsed_skills)).get("deadline_text"))
+        ]
         return {
-            "items": cluster_cross_portal_jobs([_serialize_job_row(e, use_um, parsed_skills) for e in rows]),
+            "items": cluster_cross_portal_jobs(active_serialized),
             "total": total,
             "page": filters.page,
             "limit": filters.limit,

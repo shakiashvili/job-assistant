@@ -53,19 +53,72 @@ def _resolve_month_number(token: str) -> Optional[int]:
     return ENGLISH_MONTHS.get(cleaned) or GEORGIAN_MONTHS.get(cleaned)
 
 
-def parse_vacancy_deadline(text: str) -> Tuple[Optional[datetime], Optional[str], bool]:
+def _infer_year_for_deadline(day: int, month: int, today: date) -> Optional[Tuple[datetime, int]]:
+    """Infers the calendar year for a year-less deadline like '25 დეკემბერი' or '15 იანვარი'."""
+    year = today.year
+    if today.month >= 11 and month <= 2:
+        year = today.year + 1
+    elif today.month <= 2 and month >= 11:
+        year = today.year - 1
+    try:
+        return datetime(year, month, day, 23, 59, 59, tzinfo=UTC), year
+    except ValueError:
+        return None
+
+
+def parse_vacancy_deadline(
+    text: str,
+    *,
+    standalone: bool = False,
+    reference_date: Optional[date] = None,
+) -> Tuple[Optional[datetime], Optional[str], bool]:
     """
-    Parses application deadline dates from vacancy text (English, Georgian, and ISO formats).
+    Parses application deadline dates from vacancy text or standalone deadline cells
+    (English, Georgian, DD.MM.YYYY, and ISO formats).
     Returns (deadline_datetime, deadline_display_string, is_expired).
     If no deadline is explicitly mentioned, returns (None, None, False).
     """
     if not text:
         return None, None, False
 
-    today = datetime.now(UTC).date()
+    today = reference_date or datetime.now(UTC).date()
+    raw = text.strip()
+
+    if standalone:
+        # Standalone ISO YYYY-MM-DD
+        m_iso = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", raw)
+        if m_iso:
+            res = _build_deadline_tuple(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)), m_iso.group(0), today)
+            if res:
+                return res
+        # Standalone numeric DD.MM.YYYY / DD/MM/YYYY
+        m_num = re.search(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\b", raw)
+        if m_num:
+            d_n, m_n, y_n = int(m_num.group(1)), int(m_num.group(2)), int(m_num.group(3))
+            if y_n < 100:
+                y_n += 2000
+            res = _build_deadline_tuple(y_n, m_n, d_n, f"{d_n:02d}.{m_n:02d}.{y_n}", today)
+            if res:
+                return res
+        # Standalone day + named month with optional year (e.g. "26 ნოემბერი", "25 დეკემბერი 2026", "15 Nov 2026")
+        m_dm = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?[\s,.-]+({_MONTH_WORD_PATTERN})(?:[\s,.-]+(\d{{4}}))?\b", raw, re.I)
+        if m_dm:
+            d_n = int(m_dm.group(1))
+            m_word = m_dm.group(2)
+            m_n = _resolve_month_number(m_word)
+            if m_n:
+                if m_dm.group(3):
+                    res = _build_deadline_tuple(int(m_dm.group(3)), m_n, d_n, raw, today)
+                    if res:
+                        return res
+                else:
+                    inferred = _infer_year_for_deadline(d_n, m_n, today)
+                    if inferred:
+                        dl_dt, _ = inferred
+                        return dl_dt, raw, dl_dt.date() < today
 
     # Pattern 1: Georgian numeric "ბოლო ვადა: DD.MM.YYYY" or "DD/MM/YYYY" or "DD-MM-YYYY"
-    for m1 in re.finditer(r"(?:ბოლო\s*ვადა|განცხადების\s*ვადა|ვადა)\s*[:—–-]?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})", text, re.I):
+    for m1 in re.finditer(r"(?:ბოლო\s*ვადა|განცხადების\s*ვადა|ვადა)\s*[:—–-]?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})", raw, re.I):
         day, month, year = int(m1.group(1)), int(m1.group(2)), int(m1.group(3))
         if year < 100:
             year += 2000
@@ -76,7 +129,7 @@ def parse_vacancy_deadline(text: str) -> Tuple[Optional[datetime], Optional[str]
     # Pattern 2: English "Deadline: DD.MM.YYYY" or "Valid until: YYYY-MM-DD"
     for m2 in re.finditer(
         r"(?:deadline|valid\s+until|closing\s+date|apply\s+before|apply\s+by|submit\s+before|submit\s+by|due\s+date|expires?(?:\s+on)?)\s*(?:is|[:—–-])?\s*(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})",
-        text,
+        raw,
         re.I,
     ):
         p1, p2, p3 = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
@@ -92,12 +145,12 @@ def parse_vacancy_deadline(text: str) -> Tuple[Optional[datetime], Optional[str]
         if res:
             return res
 
-    # Pattern 3a: Day-first named months e.g. "Apply before 15 January 2024" or "ბოლო ვადა: 25 ნოემბერი 2026"
+    # Pattern 3a: Day-first named months with year e.g. "Apply before 15 January 2024" or "ბოლო ვადა: 25 ნოემბერი 2026"
     day_first_re = (
         rf"{_DEADLINE_KW_PATTERN}\s*(?:is|[:—–-])?\s*"
         rf"(\d{{1,2}})(?:st|nd|rd|th)?[\s,.-]+({_MONTH_WORD_PATTERN})[\s,.-]+(\d{{4}})\b"
     )
-    for m3a in re.finditer(day_first_re, text, re.I):
+    for m3a in re.finditer(day_first_re, raw, re.I):
         day = int(m3a.group(1))
         month_raw = m3a.group(2)
         year = int(m3a.group(3))
@@ -112,7 +165,7 @@ def parse_vacancy_deadline(text: str) -> Tuple[Optional[datetime], Optional[str]
         rf"{_DEADLINE_KW_PATTERN}\s*(?:is|[:—–-])?\s*"
         rf"({_MONTH_WORD_PATTERN})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,|\s)+\s*(\d{{4}})\b"
     )
-    for m3b in re.finditer(month_first_re, text, re.I):
+    for m3b in re.finditer(month_first_re, raw, re.I):
         month_raw = m3b.group(1)
         day = int(m3b.group(2))
         year = int(m3b.group(3))
@@ -122,7 +175,40 @@ def parse_vacancy_deadline(text: str) -> Tuple[Optional[datetime], Optional[str]
             if res:
                 return res
 
+    # Pattern 3c: Year-less Georgian/English labeled deadlines e.g. "ბოლო ვადა: 25 დეკემბერი" or "Deadline: 26 Nov"
+    day_month_no_yr_re = (
+        rf"{_DEADLINE_KW_PATTERN}\s*(?:is|[:—–-])?\s*"
+        rf"(\d{{1,2}})(?:st|nd|rd|th)?[\s,.-]+({_MONTH_WORD_PATTERN})\b"
+    )
+    for m3c in re.finditer(day_month_no_yr_re, raw, re.I):
+        day = int(m3c.group(1))
+        month_raw = m3c.group(2)
+        month = _resolve_month_number(month_raw)
+        if month:
+            inferred = _infer_year_for_deadline(day, month, today)
+            if inferred:
+                dl_dt, _ = inferred
+                return dl_dt, f"{day} {month_raw}", dl_dt.date() < today
+
     return None, None, False
+
+
+def is_vacancy_deadline_expired(
+    deadline_text: Optional[str],
+    description_raw: Optional[str] = None,
+    *,
+    reference_date: Optional[date] = None,
+) -> bool:
+    """Returns True if a vacancy's explicit deadline (standalone cell or description) is strictly before today."""
+    if deadline_text and deadline_text.strip():
+        _, _, exp = parse_vacancy_deadline(deadline_text, standalone=True, reference_date=reference_date)
+        if exp:
+            return True
+    if description_raw:
+        _, _, exp_desc = parse_vacancy_deadline(description_raw, standalone=False, reference_date=reference_date)
+        if exp_desc:
+            return True
+    return False
 
 
 _PUBLISHED_KW_PATTERN = r"(?:გამოქვეყნდა|თარიღი|published(?:\s+on)?|posted(?:\s+on)?|date\s+posted)"

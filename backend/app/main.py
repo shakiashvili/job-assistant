@@ -52,6 +52,10 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.debug("Startup orphan tracker reconciliation skipped: %s", exc)
     try:
+        scraper_orchestrator.expire_past_deadline_jobs()
+    except Exception as exc:
+        logger.debug("Startup expired-deadline sweep skipped: %s", exc)
+    try:
         from .services.auth_service import purge_expired_rate_limits
         purge_expired_rate_limits()
     except Exception as exc:

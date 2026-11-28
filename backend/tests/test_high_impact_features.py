@@ -668,3 +668,93 @@ def test_extension_already_applied_blocks_duplicate_cv_generation():
     assert prep_force.status_code == 200, prep_force.text
     assert prep_force.json()["already_applied"] is False
     assert prep_force.json()["tailored_cv"].get("pdf_filename")
+
+
+def test_scraper_url_unique_collision_and_expired_deadline_filtering():
+    from datetime import date
+    from app.services.link_validator import is_vacancy_deadline_expired
+    from app.services.scrapers.scraper_orchestrator import scraper_orchestrator
+
+    # 1. Exact deadline parsing across Georgian, DD.MM.YYYY, and ISO formats relative to 2026-11-28
+    ref = date(2026, 11, 28)
+    assert is_vacancy_deadline_expired("15.11.2026", reference_date=ref) is True
+    assert is_vacancy_deadline_expired("25.11.2026", reference_date=ref) is True
+    assert is_vacancy_deadline_expired("2026-11-26", reference_date=ref) is True
+    assert is_vacancy_deadline_expired("26 ნოემბერი", reference_date=ref) is True
+    assert is_vacancy_deadline_expired("29.11.2026", reference_date=ref) is False
+    assert is_vacancy_deadline_expired("25 დეკემბერი", reference_date=ref) is False
+    assert is_vacancy_deadline_expired("10 იანვარი", reference_date=ref) is False
+
+    # 2. Exact reproduction of UNIQUE(job_postings.url) collision between canonical & www. ext-* rows
+    headers, user_id = _register_and_upload("uniq_url")
+    tok = uuid.uuid4().hex[:6]
+    canon_url = f"https://jobs.ge/ge/?view=jobs&id=990{tok}"
+    www_url = f"https://www.jobs.ge/ge/?view=jobs&id=990{tok}"
+    with Session(engine) as session:
+        j_canon = JobPosting(
+            portal="jobs.ge", external_id=f"jobsge-990{tok}", title="Junior QA",
+            company="ProCredit Bank", url=canon_url, market="GE", is_remote=False,
+            language_requirements=["English", "Georgian"], description_raw="Playwright SQL",
+            suitability_score=85.0, match_score=85.0, status="STAGED",
+        )
+        j_ext = JobPosting(
+            portal="jobs.ge", external_id=f"ext-99-{tok}", title="Junior QA",
+            company="ProCredit Bank", url=www_url, market="GE", is_remote=False,
+            language_requirements=["English", "Georgian"], description_raw="",
+            suitability_score=0.0, match_score=0.0, status="STAGED",
+        )
+        j_expired = JobPosting(
+            portal="hr.gov.ge", external_id=f"exp-{tok}", title="QA Intern",
+            company="Expired Agency", url=f"https://hr.gov.ge/JobProvider/UserOrgVaks/Details/99{tok}",
+            market="GE_PUBLIC", is_remote=False, language_requirements=["Georgian"],
+            description_raw="QA internship", deadline_text="15.11.2026",
+            suitability_score=76.0, match_score=76.0, status="STAGED", is_expired=False,
+        )
+        session.add_all([j_canon, j_ext, j_expired])
+        session.commit()
+        session.refresh(j_expired)
+        session.add(
+            UserJobMatch(
+                user_id=user_id, job_posting_id=j_expired.id, suitability_score=76.0,
+                match_tier="PUBLIC_INTERNSHIP", status="STAGED", is_ignored=False,
+            )
+        )
+        session.commit()
+
+    # Ingesting the canonical URL must NOT throw IntegrityError and must skip expired scraped jobs
+    res = scraper_orchestrator.ingest_scraped_jobs(
+        raw_jobs=[
+            {
+                "portal": "jobs.ge",
+                "external_id": f"jobsge-990{tok}",
+                "title": "Junior QA Specialist",
+                "company": "ProCredit Bank",
+                "url": canon_url,
+                "market": "GE_DOMESTIC",
+                "is_remote": False,
+                "description_raw": "Playwright SQL Postman REST API. ბოლო ვადა: 25 დეკემბერი",
+                "deadline_text": "25 დეკემბერი",
+            },
+            {
+                "portal": "hr.gov.ge",
+                "external_id": f"exp2-{tok}",
+                "title": "Expired Intern",
+                "company": "Old Ministry",
+                "url": f"https://hr.gov.ge/JobProvider/UserOrgVaks/Details/88{tok}",
+                "market": "GE_PUBLIC",
+                "is_remote": False,
+                "description_raw": "Internship",
+                "deadline_text": "15.11.2026",
+            },
+        ],
+        user_id=user_id,
+    )
+    assert res["total_processed"] >= 1
+    assert res["filtered_out_count"] >= 1
+
+    # Expired job must NOT appear in GET /api/jobs
+    feed = client.get("/api/jobs", params={"limit": 50}, headers=headers)
+    assert feed.status_code == 200
+    feed_companies = {it["company"] for it in feed.json()["items"]}
+    assert "Expired Agency" not in feed_companies
+    assert "Old Ministry" not in feed_companies

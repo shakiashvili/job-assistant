@@ -24,6 +24,7 @@ from ..db.models import (
 from ..db.profile_repository import ground_truth_store
 from .gmail_service import gmail_service
 from .job_query_service import POST_DISCOVERED_MATCH_STATUSES, PRE_APPLIED_TRACKER_STATUSES
+from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
 from .scrapers.base_scraper import classify_georgia_b2b_suitability
@@ -278,6 +279,7 @@ def _load_previously_sent_and_yesterday(
         }
         for jp, um in yest_rows
         if not _is_progressed(jp, progressed_ids, progressed_urls)
+        and not is_vacancy_deadline_expired(jp.deadline_text, jp.description_raw)
     ][:10]
     return sent_job_ids, reminders
 
@@ -412,7 +414,12 @@ def collect_saved_search_digest(
                 .limit(250)
             ).all()
         )
-        rows = [(jp, um) for jp, um in raw_rows if not _is_progressed(jp, progressed_ids, progressed_urls)]
+        rows = [
+            (jp, um)
+            for jp, um in raw_rows
+            if not _is_progressed(jp, progressed_ids, progressed_urls)
+            and not is_vacancy_deadline_expired(jp.deadline_text, jp.description_raw)
+        ]
 
         if include_all_vacancies:
             groups, total_matches, new_job_ids = _group_all_vacancies(

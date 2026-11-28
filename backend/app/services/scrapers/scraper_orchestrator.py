@@ -21,7 +21,7 @@ from ...db.profile_repository import ground_truth_store
 from ..salary_service import salary_service
 from ..matcher_service import matcher_service
 from ..profile_service import profile_service, compute_dynamic_experience_bounds
-from ..link_validator import parse_vacancy_deadline, parse_vacancy_published_date
+from ..link_validator import is_vacancy_deadline_expired, parse_vacancy_deadline, parse_vacancy_published_date
 from .base_scraper import sanitize_company_name
 from .jobs_ge_scraper import jobs_ge_scraper
 from .hr_ge_scraper import hr_ge_scraper
@@ -464,6 +464,24 @@ class ScraperOrchestrator:
             "jobs": serialized_jobs,
         }
 
+    def expire_past_deadline_jobs(self) -> int:
+        """Marks any JobPosting whose explicit deadline has already passed as is_expired=True."""
+        init_db()
+        expired_count = 0
+        with Session(engine) as session:
+            active_rows = session.exec(
+                select(JobPosting).where(JobPosting.is_expired == False)  # noqa: E712
+            ).all()
+            for row in active_rows:
+                if is_vacancy_deadline_expired(row.deadline_text, row.description_raw):
+                    row.is_expired = True
+                    session.add(row)
+                    expired_count += 1
+            if expired_count:
+                session.commit()
+                logger.info("[EXPIRATION SWEEP] Marked %d past-deadline vacancies as expired.", expired_count)
+        return expired_count
+
     def ingest_scraped_jobs(
         self,
         raw_jobs: List[Dict[str, Any]],
@@ -513,6 +531,12 @@ class ScraperOrchestrator:
 
             # Pre-fetch all existing JobPostings and this user's UserJobMatch records in ONE pass
             all_existing = session.exec(select(JobPosting)).all()
+            # Sweep already-expired deadlines in the same pass (0 extra queries!)
+            for j in all_existing:
+                if not j.is_expired and is_vacancy_deadline_expired(j.deadline_text, j.description_raw):
+                    j.is_expired = True
+                    session.add(j)
+
             existing_matches: Dict[int, UserJobMatch] = (
                 {
                     m.job_posting_id: m
@@ -521,12 +545,18 @@ class ScraperOrchestrator:
                 if resolved_uid is not None
                 else {}
             )
+            by_raw_url: Dict[str, JobPosting] = {}
             by_url: Dict[str, JobPosting] = {}
             by_portal_ext: Dict[Tuple[str, str], JobPosting] = {}
             by_title_company: Dict[Tuple[str, str], JobPosting] = {}
             for j in all_existing:
                 if j.url:
-                    by_url[normalize_job_url(j.url)] = j
+                    by_raw_url[j.url] = j
+                    norm_j = normalize_job_url(j.url)
+                    # Prefer canonical scraped rows over legacy ext-* rows when both share a normalized URL
+                    prev_norm = by_url.get(norm_j)
+                    if prev_norm is None or (str(prev_norm.external_id or "").startswith("ext-") and not str(j.external_id or "").startswith("ext-")):
+                        by_url[norm_j] = j
                 if j.portal and j.external_id:
                     by_portal_ext[(j.portal, j.external_id)] = j
                 tc_key = canonical_title_company(j.title or "", j.company or "")
@@ -540,7 +570,7 @@ class ScraperOrchestrator:
             for item in raw_jobs:
                 portal = str(item.get("portal") or "custom")
                 ext_id = str(item.get("external_id") or "")
-                url = str(item.get("url") or "")
+                url = str(item.get("url") or "").strip()
                 norm_url = normalize_job_url(url)
                 title = str(item.get("title") or "Specialist")
                 company = sanitize_company_name(
@@ -554,7 +584,10 @@ class ScraperOrchestrator:
                 initial_rationale = item.get("filter_out_reason") or item.get("match_rationale") or ""
                 tc_key = canonical_title_company(title, company)
 
-                existing = by_url.get(norm_url) if norm_url else None
+                # Lookup exact DB unique URL FIRST so we never collide on UNIQUE(job_postings.url)!
+                existing = by_raw_url.get(url) if url else None
+                if not existing and norm_url:
+                    existing = by_url.get(norm_url)
                 if not existing and ext_id:
                     existing = by_portal_ext.get((portal, ext_id))
                 # Only cross-portal deduplicate by (title, company); never collapse two distinct external_ids on the same portal
@@ -633,11 +666,18 @@ class ScraperOrchestrator:
                     description=desc,
                 )
 
-                # 2. Check application deadline, expiration & publication date
-                dl_date, dl_str, is_expired = parse_vacancy_deadline(desc)
+                # 2. Check application deadline (standalone cell + description), expiration & publication date
+                raw_dl_cell = str(item.get("deadline_text") or "").strip()
+                dl_date, dl_str, is_expired = (
+                    parse_vacancy_deadline(raw_dl_cell, standalone=True)
+                    if raw_dl_cell
+                    else (None, None, False)
+                )
+                if dl_date is None:
+                    dl_date, dl_str, is_expired = parse_vacancy_deadline(desc, standalone=False)
                 if is_expired:
                     initial_status = "FILTERED_OUT"
-                    initial_rationale = f"Vacancy expired on {dl_str}"
+                    initial_rationale = f"Vacancy expired on {dl_str or raw_dl_cell}"
                 pub_dt = item.get("published_at")
                 pub_str = item.get("posting_date")
                 if pub_dt is None:
@@ -703,10 +743,19 @@ class ScraperOrchestrator:
                 langs = item.get("detected_languages") or item.get("language_requirements") or ["English"]
                 is_est = bool(sal_info["salary_estimated_by_ai"])
                 is_rem = bool(item.get("is_remote", True))
+                # Guard against UNIQUE(job_postings.url) collisions when updating an existing row
+                safe_url = url or (existing.url if existing else "")
+                if existing:
+                    url_owner = by_raw_url.get(safe_url) if safe_url else None
+                    if url_owner is not None and url_owner is not existing:
+                        safe_url = existing.url or safe_url
+                elif safe_url and safe_url in by_raw_url:
+                    existing = by_raw_url[safe_url]
+
                 job_fields = {
                     "title": title,
                     "company": company,
-                    "url": url or (existing.url if existing else ""),
+                    "url": safe_url,
                     "market": market,
                     "is_remote": is_rem,
                     "remote_type": "REMOTE" if is_rem else "ONSITE",
@@ -750,6 +799,8 @@ class ScraperOrchestrator:
                     if (resolved_uid is None or existing.user_id in (None, resolved_uid)) and existing.status not in ("APPLIED", "REJECTED"):
                         existing.status = final_status
                     session.add(existing)
+                    if existing.url:
+                        by_raw_url[existing.url] = existing
                     job_record = existing
                 else:
                     job_record = JobPosting(
@@ -762,6 +813,8 @@ class ScraperOrchestrator:
                         **job_fields,
                     )
                     session.add(job_record)
+                    if job_record.url:
+                        by_raw_url[job_record.url] = job_record
                     if norm_url:
                         by_url[norm_url] = job_record
                     if ext_id:
