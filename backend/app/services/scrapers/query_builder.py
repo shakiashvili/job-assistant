@@ -2,7 +2,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from urllib.parse import quote_plus
 from pydantic import BaseModel, Field
-from ..domain_taxonomy import DOMAIN_QUERY_TEMPLATES
+from ..domain_taxonomy import DOMAIN_QUERY_TEMPLATES, normalize_domain_key
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def build_search_queries(
     dynamically for ANY uploaded candidate profile (Tech, Logistics, Finance, Marketing, Public, etc.).
     """
     skills = parsed_skills or {}
-    target_industry = str(skills.get("target_industry") or "general_professional").lower()
+    target_industry = normalize_domain_key(str(skills.get("target_industry") or "general_professional"))
     detected_ind = str(skills.get("detected_industry") or target_industry)
     primary_role = str(skills.get("primary_role") or headline or skills.get("headline") or "Specialist").strip()
     adj_roles = [str(r) for r in (skills.get("adjacent_roles") or []) if r]

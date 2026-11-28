@@ -47,73 +47,62 @@ def safe_parse_json(text: str) -> Optional[Any]:
     return None
 
 
-# Multi-industry skill dictionary (Domain-Agnostic: Tech, Logistics, Finance, Marketing, Sales, HR, Legal/Public, Support, Hospitality, Healthcare)
+# Multi-industry skill dictionary (Domain-Agnostic: Tech, IT Support, Logistics, Finance, Marketing, Sales, HR, Legal/Public, Support, Hospitality, Healthcare)
 MULTI_INDUSTRY_SKILLS: Dict[str, list[str]] = {
     "qa_tech": [
         "playwright", "cypress", "selenium", "python", "typescript", "javascript",
         "pytest", "jest", "postman", "rest api", "graphql", "docker", "ci/cd",
-        "github actions", "gitlab ci", "sql", "aws", "kubernetes", "k6", "jira", "xray", "bdd"
+        "github actions", "gitlab ci", "sql", "aws", "kubernetes", "k6", "jira", "xray", "bdd",
     ],
     "software_data": [
         "fastapi", "django", "flask", "react", "node.js", "postgresql", "mysql", "mongodb",
-        "redis", "linux", "git", "power bi", "tableau", "looker", "pandas", "excel", "etl", "data quality"
+        "redis", "linux", "git", "power bi", "tableau", "looker", "pandas", "excel", "etl", "data quality",
+    ],
+    "technical_support": [
+        "it support", "technical support", "helpdesk", "service desk", "active directory",
+        "windows server", "office 365", "microsoft 365", "intune", "tcp/ip", "dns", "dhcp",
+        "vpn", "network troubleshooting", "hardware troubleshooting", "remote desktop", "rdp",
+        "powershell", "bash", "itil", "servicenow", "jira service management", "zabbix",
+        "grafana", "mikrotik", "cisco", "backup", "virtualization", "vmware", "hyper-v",
+        "incident management", "system administration", "sysadmin", "l1 support", "l2 support",
     ],
     "logistics_supply_chain": [
         "logistics", "supply chain", "procurement", "warehouse", "wms", "erp", "sap",
-        "incoterms", "customs", "freight", "dispatch", "inventory", "fleet", "1c", "import", "export", "forwarding"
+        "incoterms", "customs", "freight", "dispatch", "inventory", "fleet", "1c", "import",
+        "export", "forwarding", "vendor management", "bill of lading", "route planning", "supply planning",
     ],
     "finance_accounting": [
-        "accounting", "financial analysis", "bookkeeping", "ifrs", "oris", "1c accounting", "excel",
-        "financial modeling", "audit", "tax", "rs.ge", "budgeting", "accounts payable", "accounts receivable", "reconciliation"
+        "accounting", "financial analysis", "bookkeeping", "ifrs", "gaap", "oris", "1c accounting", "excel",
+        "financial modeling", "audit", "tax", "rs.ge", "budgeting", "accounts payable", "accounts receivable",
+        "reconciliation", "payroll", "treasury", "cash flow", "vat", "financial reporting", "quickbooks",
     ],
     "marketing_sales": [
         "digital marketing", "seo", "sem", "google ads", "meta ads", "google analytics", "ga4",
-        "smm", "copywriting", "content marketing", "hubspot", "crm", "b2b sales", "lead generation", "figma", "canva"
+        "smm", "copywriting", "content marketing", "hubspot", "crm", "b2b sales", "lead generation",
+        "figma", "canva", "email marketing", "conversion optimization", "negotiation", "account management",
+        "cold outreach", "pipeline management",
     ],
     "hr_legal_public": [
         "recruiting", "talent acquisition", "human resources", "hris", "onboarding", "public administration",
-        "legal research", "compliance", "contract drafting", "procurement law", "project management", "agile", "scrum", "notion"
+        "legal research", "compliance", "contract drafting", "procurement law", "project management", "agile",
+        "scrum", "notion", "labor law", "gdpr", "employee relations", "performance management", "interviewing",
     ],
     "hospitality_reception": [
         "front desk", "receptionist", "opera pms", "fidelio", "guest relations",
         "check-in", "check-out", "booking.com", "expedia", "reservations", "concierge",
-        "hospitality", "vip protocol", "pos", "phone etiquette", "night audit", "billing"
+        "hospitality", "vip protocol", "pos", "phone etiquette", "night audit", "billing",
     ],
     "customer_service": [
         "customer service", "customer support", "client care", "zendesk", "intercom",
         "salesforce", "crm", "live chat", "inbound", "outbound", "conflict resolution",
-        "de-escalation", "csat", "sla", "ticketing", "email support", "call center", "kyc", "technical support"
+        "de-escalation", "csat", "sla", "ticketing", "email support", "call center", "kyc",
+        "freshdesk", "complaint handling", "retention", "omnichannel", "order management",
     ],
     "healthcare_hospital": [
         "patient coordinator", "medical receptionist", "hospital", "clinic", "emr", "ehr",
         "patient intake", "patient registration", "triage", "appointment scheduling",
-        "health insurance", "medical billing", "icd-10", "patient care", "clinical"
-    ]
+        "health insurance", "medical billing", "icd-10", "patient care", "clinical", "medical records",
+    ],
 }
 
-GEORGIAN_SKILL_TRANSLATIONS: Dict[str, str] = {
-    "Front Desk": "მიმღების (Front Desk) მართვა",
-    "Receptionist": "ადმინისტრატორი / რეცეფციონისტი",
-    "Opera PMS": "Opera PMS სისტემები",
-    "Fidelio": "Fidelio სასტუმროს პროგრამა",
-    "Guest Relations": "სტუმრებთან ურთიერთობა (Guest Relations)",
-    "Check-In": "სტუმრების რეგისტრაცია (Check-in / Check-out)",
-    "Reservations": "ჯავშნების მართვა (Booking / Expedia)",
-    "Hospitality": "სტუმარმასპინძლობის სტანდარტები",
-    "Customer Service": "მომხმარებელთა მომსახურება",
-    "Customer Support": "მომხმარებელთა მხარდაჭერა",
-    "Zendesk": "Zendesk / CRM სისტემები",
-    "CRM": "CRM ბაზებთან მუშაობა",
-    "Live Chat": "ონლაინ ჩატი და სატელეფონო კომუნიკაცია",
-    "Conflict Resolution": "კონფლიქტური სიტუაციების მართვა",
-    "Patient Coordinator": "პაციენტთა კოორდინაცია",
-    "Medical Receptionist": "სამედიცინო რეგისტრატორი",
-    "EMR": "ელექტრონული სამედიცინო ისტორიები (EMR/EHR)",
-    "Health Insurance": "სამედიცინო დაზღვევასთან მუშაობა",
-    "Appointment Scheduling": "ექიმთან ვიზიტების დაგეგმვა",
-    "Playwright": "Playwright ტესტირების ავტომატიზაცია",
-    "Python": "Python პროგრამირება",
-    "TypeScript": "TypeScript / JavaScript",
-    "REST API": "REST API ტესტირება",
-    "Docker": "Docker & CI/CD ინფრასტრუქტურა",
-}
+from .georgian_utils import GEORGIAN_SKILL_TRANSLATIONS  # noqa: E402, F401

@@ -34,6 +34,7 @@ from ..prompts import PROMPT_VERSION, render_prompt_template
 from .ai_schemas import (
     CompanyResearchSchema,
     CoverLetterCraftSchema,
+    CVLocalizationKaSchema,
     CVTailorSchema,
     ExtractedJobDetailsSchema,
     ScreeningAnswerListSchema,
@@ -1352,6 +1353,7 @@ class GeminiService:
             "education": job_details.get("education") or [],
         }
 
+        fallback_reason: Optional[str] = None
         if self.is_available:
             try:
                 cv_out = self._run_guarded_cv_tailor(
@@ -1392,9 +1394,14 @@ class GeminiService:
                         "cover_letter": ltr_out["cover_letter"],
                         "dou_motivational_letter": ltr_out["dou_motivational_letter"],
                         "generation_mode": "llm",
+                        "fallback_reason": None,
                     }
+                fallback_reason = "llm_guard_or_incomplete_output"
             except Exception as e:
                 logger.warning(f"Gemini narrative generation fallback: {e}")
+                fallback_reason = f"llm_error: {type(e).__name__}"
+        else:
+            fallback_reason = "no_api_key_configured"
 
         # Zero-fabrication deterministic fallbacks via single consolidated narrative_fallback module
         from .narrative_fallback import build_deterministic_narrative_pack
@@ -1448,7 +1455,161 @@ class GeminiService:
             "cover_letter": ltr_pack["cover_letter"],
             "dou_motivational_letter": ltr_pack["dou_motivational_letter"],
             "generation_mode": "deterministic_fallback",
+            "fallback_reason": fallback_reason,
         }
+
+    def localize_cv_to_georgian(
+        self,
+        *,
+        headline: str,
+        skills: List[str],
+        work_history: List[Dict[str, Any]],
+        education: List[Dict[str, Any]],
+        projects: List[Dict[str, Any]],
+        industry: str = "general_professional",
+        user_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Single-pass Georgian CV localization (headline, role titles, bullets, degrees, projects, skills).
+        Preserves universal Latin acronyms (SQL, Jira, Active Directory, CRM, Excel, TCP/IP) while localizing
+        titles, responsibilities, and degrees into natural Georgian — with deterministic offline fallback.
+        """
+        from .georgian_utils import localize_degree_ka, localize_role_title_ka, localize_skill_ka
+
+        det_headline = localize_role_title_ka(headline)
+        det_skills = [localize_skill_ka(s) for s in skills]
+        det_work = [
+            {
+                **job,
+                "role": localize_role_title_ka(str(job.get("role") or "")),
+            }
+            for job in work_history
+        ]
+        det_edu = [
+            {
+                **ed,
+                "degree": localize_degree_ka(str(ed.get("degree") or "")),
+            }
+            for ed in education
+        ]
+        det_projects = [dict(p) for p in projects]
+
+        if not self.is_available:
+            return {
+                "headline": det_headline,
+                "skills": det_skills,
+                "work_history": det_work,
+                "education": det_edu,
+                "projects": det_projects,
+            }
+
+        payload = {
+            "headline": headline,
+            "skills": skills[:30],
+            "work_history": [
+                {
+                    "role": str(j.get("role") or ""),
+                    "highlights": [str(b) for b in (j.get("highlights") or [])[:8]],
+                }
+                for j in work_history
+            ],
+            "education": [{"degree": str(e.get("degree") or "")} for e in education],
+            "projects": [
+                {
+                    "name": str(p.get("name") or ""),
+                    "description": str(p.get("description") or ""),
+                }
+                for p in projects
+            ],
+        }
+        try:
+            cv_tag, wrapped_cv = wrap_untrusted_input("cv_payload", json.dumps(payload, ensure_ascii=False), max_chars=9000)
+            prompt, p_ver = render_prompt_template(
+                "cv_localize_ka",
+                cv_tag=cv_tag,
+                industry=industry,
+                wrapped_cv=wrapped_cv,
+            )
+            validated = self.generate_json(
+                prompt,
+                task_type="cv_localize_ka",
+                model_tier="fast",
+                response_schema=CVLocalizationKaSchema,
+                system_instruction="You are a native Georgian Executive Career Editor. Never fabricate facts or mix Cyrillic.",
+                user_id=user_id,
+                ttl_seconds=3600,
+                prompt_version=p_ver,
+            )
+            parsed = (
+                validated.model_dump(mode="json")
+                if hasattr(validated, "model_dump")
+                else (validated if isinstance(validated, dict) else None)
+            )
+            if not isinstance(parsed, dict):
+                raise ValueError("Invalid localization payload")
+
+            out_headline = self._clean_foreign_script(str(parsed.get("headline") or ""), "ka") or det_headline
+            raw_sk = parsed.get("skills") or []
+            out_skills = [
+                self._clean_foreign_script(str(raw_sk[i]), "ka") if i < len(raw_sk) and str(raw_sk[i]).strip() else det_skills[i]
+                for i in range(len(det_skills))
+            ]
+            raw_wh = parsed.get("work_history") or []
+            out_work: List[Dict[str, Any]] = []
+            for idx, job in enumerate(det_work):
+                j_copy = dict(job)
+                if idx < len(raw_wh) and isinstance(raw_wh[idx], dict):
+                    loc_role = self._clean_foreign_script(str(raw_wh[idx].get("role") or ""), "ka")
+                    if loc_role:
+                        j_copy["role"] = loc_role
+                    orig_b = list(j_copy.get("highlights") or [])
+                    loc_b = raw_wh[idx].get("highlights") or []
+                    if isinstance(loc_b, list) and len(loc_b) == len(orig_b):
+                        j_copy["highlights"] = [
+                            self._clean_foreign_script(str(b), "ka") or orig_b[bi]
+                            for bi, b in enumerate(loc_b)
+                        ]
+                out_work.append(j_copy)
+
+            raw_edu = parsed.get("education") or []
+            out_edu: List[Dict[str, Any]] = []
+            for idx, ed in enumerate(det_edu):
+                e_copy = dict(ed)
+                if idx < len(raw_edu) and isinstance(raw_edu[idx], dict):
+                    loc_deg = self._clean_foreign_script(str(raw_edu[idx].get("degree") or ""), "ka")
+                    if loc_deg:
+                        e_copy["degree"] = loc_deg
+                out_edu.append(e_copy)
+
+            raw_proj = parsed.get("projects") or []
+            out_proj: List[Dict[str, Any]] = []
+            for idx, pr in enumerate(det_projects):
+                p_copy = dict(pr)
+                if idx < len(raw_proj) and isinstance(raw_proj[idx], dict):
+                    loc_name = self._clean_foreign_script(str(raw_proj[idx].get("name") or ""), "ka")
+                    loc_desc = self._clean_foreign_script(str(raw_proj[idx].get("description") or ""), "ka")
+                    if loc_name:
+                        p_copy["name"] = loc_name
+                    if loc_desc:
+                        p_copy["description"] = loc_desc
+                out_proj.append(p_copy)
+
+            return {
+                "headline": out_headline,
+                "skills": out_skills,
+                "work_history": out_work,
+                "education": out_edu,
+                "projects": out_proj,
+            }
+        except Exception as err:
+            logger.debug("Georgian CV localization fell back to deterministic glossary: %s", err)
+            return {
+                "headline": det_headline,
+                "skills": det_skills,
+                "work_history": det_work,
+                "education": det_edu,
+                "projects": det_projects,
+            }
 
     def translate_bullets_to_georgian(self, bullets: List[str]) -> List[str]:
         """Translates non-Georgian resume bullets to Georgian when AI is available, preserving originals verbatim offline."""

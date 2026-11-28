@@ -2,7 +2,11 @@
 
 from typing import Dict, List, Optional, Tuple
 from .domain_taxonomy import DOMAIN_LETTER_FOCUS, detect_domain_short_code, normalize_domain_key
-from .gemini_utils import GEORGIAN_SKILL_TRANSLATIONS
+from .georgian_utils import (
+    inflect_georgian_genitive,
+    inflect_georgian_in,
+    localize_skill_ka,
+)
 
 
 def build_quick_email_pitch(
@@ -20,7 +24,7 @@ def build_quick_email_pitch(
     footer = f"{name}\n{candidate_email.strip()}" if candidate_email.strip() else name
 
     if language == "ka":
-        salutation = f"მოგესალმებით, {comp}-ის გუნდს," if comp else "მოგესალმებით,"
+        salutation = f"მოგესალმებით, {inflect_georgian_genitive(comp)} გუნდს," if comp else "მოგესალმებით,"
         return (
             f"{salutation}\n\n"
             f"გიგზავნით ჩემს რეზიუმეს (CV) „{role}“ პოზიციაზე. ჩემი პრაქტიკული გამოცდილება პირდაპირ "
@@ -40,26 +44,28 @@ def build_quick_email_pitch(
 
 
 def _ka_summary_and_motiv(dom_key: str, cur_company: str, cur_title: str, skills_s: str, exp_ctx: str, edu_sum: str) -> Tuple[str, str]:
+    comp_gen = inflect_georgian_genitive(cur_company) if cur_company else "თქვენი კომპანიის"
+    comp_in = inflect_georgian_in(cur_company) if cur_company else "თქვენს კომპანიაში"
     ka_copy: Dict[str, Tuple[str, str]] = {
-        "rec": (f"სტუმარმასპინძლობისა და Front Desk ოპერაციების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) სტუმრების გამართულ მომსახურებაში."),
-        "sup": (f"ტექნიკური მხარდაჭერისა და მონიტორინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ უნარებს ({skills_s}) ინციდენტების ოპერატიულ გადაჭრაში."),
-        "health": (f"პაციენტთა კოორდინაციისა და სამედიცინო ადმინისტრირების სპეციალისტი ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ში ჩემი უნარები ({skills_s}) უზრუნველყოფს პაციენტთა გამართულ კოორდინაციას."),
-        "cust": (f"მომხმარებელთა მხარდაჭერისა და კლიენტთა მომსახურების სპეციალისტი ({skills_s}){exp_ctx}.{edu_sum}", f"ჩემი გამოცდილება ({skills_s}) დაეხმარება {cur_company}-ის მომხმარებლებს ოპერატიულად."),
-        "fin": (f"ფინანსების, ბუღალტერიისა და ანალიტიკური რეპორტინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) ფინანსური სიზუსტისა და რეპორტინგის გასაძლიერებლად."),
-        "mkt": (f"ციფრული მარკეტინგისა და ზრდის კამპანიების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში ჩემი გამოცდილება ({skills_s}) გაზრდის კამპანიების ეფექტურობას."),
-        "log": (f"ლოჯისტიკისა და მიწოდების ჯაჭვის კოორდინატორი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ უნარებს ({skills_s}) მარაგებისა და ტვირთების ზუსტ მართვაში."),
-        "hr": (f"ადამიანური რესურსებისა და რეკრუტინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) შერჩევისა და HR პროცესების გასამართად."),
-        "sales": (f"გაყიდვებისა და ბიზნესის განვითარების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) კლიენტთა პორტფელისა და შედეგების გასაზრდელად."),
-        "legal": (f"სამართლისა და შესაბამისობის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ ცოდნას ({skills_s}) სამართლებრივი დოკუმენტაციისა და რეგულაციების კონტროლში."),
-        "data": (f"მონაცემთა ანალიტიკოსი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ ანალიტიკურ უნარებს ({skills_s}) ბიზნეს-გადაწყვეტილებების მხარდასაჭერად."),
-        "swe": (f"პროგრამული უზრუნველყოფის ინჟინერი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ის გუნდში გამოვიყენებ ტექნიკურ სტეკს ({skills_s}) საიმედო სისტემების განვითარებაში."),
-        "qa": (f"QA და პროგრამული უზრუნველყოფის ტესტირების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{cur_company}-ში ჩემი უნარებით ({skills_s}) გავაძლიერებ პროდუქტის ხარისხს და რელიზების სტაბილურობას."),
+        "rec": (f"სტუმარმასპინძლობისა და Front Desk ოპერაციების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) სტუმრების გამართულ მომსახურებაში."),
+        "sup": (f"ტექნიკური მხარდაჭერისა და მონიტორინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ უნარებს ({skills_s}) ინციდენტების ოპერატიულ გადაჭრაში."),
+        "health": (f"პაციენტთა კოორდინაციისა და სამედიცინო ადმინისტრირების სპეციალისტი ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_in} ჩემი უნარები ({skills_s}) უზრუნველყოფს პაციენტთა გამართულ კოორდინაციას."),
+        "cust": (f"მომხმარებელთა მხარდაჭერისა და კლიენტთა მომსახურების სპეციალისტი ({skills_s}){exp_ctx}.{edu_sum}", f"ჩემი გამოცდილება ({skills_s}) დაეხმარება {comp_gen} მომხმარებლებს ოპერატიულად."),
+        "fin": (f"ფინანსების, ბუღალტერიისა და ანალიტიკური რეპორტინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) ფინანსური სიზუსტისა და რეპორტინგის გასაძლიერებლად."),
+        "mkt": (f"ციფრული მარკეტინგისა და ზრდის კამპანიების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში ჩემი გამოცდილება ({skills_s}) გაზრდის კამპანიების ეფექტურობას."),
+        "log": (f"ლოჯისტიკისა და მიწოდების ჯაჭვის კოორდინატორი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ უნარებს ({skills_s}) მარაგებისა და ტვირთების ზუსტ მართვაში."),
+        "hr": (f"ადამიანური რესურსებისა და რეკრუტინგის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) შერჩევისა და HR პროცესების გასამართად."),
+        "sales": (f"გაყიდვებისა და ბიზნესის განვითარების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ გამოცდილებას ({skills_s}) კლიენტთა პორტფელისა და შედეგების გასაზრდელად."),
+        "legal": (f"სამართლისა და შესაბამისობის სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ ცოდნას ({skills_s}) სამართლებრივი დოკუმენტაციისა და რეგულაციების კონტროლში."),
+        "data": (f"მონაცემთა ანალიტიკოსი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ ანალიტიკურ უნარებს ({skills_s}) ბიზნეს-გადაწყვეტილებების მხარდასაჭერად."),
+        "swe": (f"პროგრამული უზრუნველყოფის ინჟინერი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_gen} გუნდში გამოვიყენებ ტექნიკურ სტეკს ({skills_s}) საიმედო სისტემების განვითარებაში."),
+        "qa": (f"QA და პროგრამული უზრუნველყოფის ტესტირების სპეციალისტი, პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}", f"{comp_in} ჩემი უნარებით ({skills_s}) გავაძლიერებ პროდუქტის ხარისხს და რელიზების სტაბილურობას."),
     }
     return ka_copy.get(
         dom_key,
         (
             f"{cur_title} პრაქტიკული გამოცდილებით ({skills_s}){exp_ctx}.{edu_sum}",
-            f"მინდა ჩემი უნარები ({skills_s}) მივმართო {cur_company}-ის მიზნების მისაღწევად.",
+            f"მინდა ჩემი უნარები ({skills_s}) მივმართო {comp_gen} მიზნების მისაღწევად.",
         ),
     )
 
@@ -125,16 +131,17 @@ def _build_ka_pack(
     is_bank_or_fin_target: bool,
     ka_tuple: Tuple[str, str, str],
 ) -> Dict[str, str]:
-    skills_ka = ", ".join(GEORGIAN_SKILL_TRANSLATIONS.get(s, s) for s in top_matched) or top_skills_en
-    req_ka = ", ".join(GEORGIAN_SKILL_TRANSLATIONS.get(s, s) for s in req_list[:5]) or skills_ka
+    skills_ka = ", ".join(localize_skill_ka(s) for s in top_matched) or top_skills_en
+    req_ka = ", ".join(localize_skill_ka(s) for s in req_list[:5]) or skills_ka
     exp_ctx = f" ({companies_phrase})" if companies_phrase else ""
     edu_sum = f" აკადემიური საფუძველი: {edu_phrase}." if edu_phrase else ""
     summary, motiv = _ka_summary_and_motiv(dom_code, cur_company or "თქვენი კომპანია", cur_title, skills_ka, exp_ctx, edu_sum)
 
     ka_area, ka_action, ka_goal = ka_tuple
-    salutation = f"მოგესალმებით, {cur_company}-ის გუნდს," if cur_company else "მოგესალმებით, გუნდს,"
-    hook_comp = f"{cur_company}-ში" if cur_company else "თქვენს კომპანიაში"
-    cta_comp = f"{cur_company}-ის" if cur_company else "თქვენი გუნდის"
+    comp_gen = inflect_georgian_genitive(cur_company) if cur_company else ""
+    salutation = f"მოგესალმებით, {comp_gen} გუნდს," if comp_gen else "მოგესალმებით, გუნდს,"
+    hook_comp = inflect_georgian_in(cur_company) if cur_company else "თქვენს კომპანიაში"
+    cta_comp = comp_gen if comp_gen else "თქვენი გუნდის"
     sig = f"პატივისცემით,\n{footer}" if footer else "პატივისცემით"
 
     has_distinct_req = bool(req_list) and {r.lower() for r in req_list[:5]} != {m.lower() for m in top_matched}

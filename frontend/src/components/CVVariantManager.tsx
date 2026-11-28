@@ -56,6 +56,8 @@ export const CVVariantManager: React.FC = () => {
     ats_parse_report?: ATSParseReport;
     matched_skills?: string[];
     missing_skills?: string[];
+    generation_mode?: string;
+    fallback_reason?: string | null;
   } | null>(null);
   const [letterTab, setLetterTab] = useState<'cover' | 'motivational'>('cover');
   const [cvVersions, setCvVersions] = useState<CVVersionItem[]>([]);
@@ -440,7 +442,23 @@ export const CVVariantManager: React.FC = () => {
 
       {downloadBanner && generatedOutput && (
         <div className="p-4 bg-emerald-950/40 border border-emerald-700/60 rounded-xl text-xs text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span>{downloadBanner}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{downloadBanner}</span>
+            {generatedOutput.generation_mode && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  generatedOutput.generation_mode === 'llm'
+                    ? 'bg-indigo-950/70 border-indigo-500/50 text-indigo-200'
+                    : 'bg-amber-950/70 border-amber-500/50 text-amber-200'
+                }`}
+                title={generatedOutput.fallback_reason || undefined}
+              >
+                {generatedOutput.generation_mode === 'llm'
+                  ? 'AI-Tailored'
+                  : 'Verified Template Fallback'}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <a
               href={`${BACKEND_ORIGIN}${generatedOutput.docx_url}`}

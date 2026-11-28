@@ -133,6 +133,13 @@ DOMAIN_PROFILE_CATALOG: List[Dict[str, Any]] = [
         "signals": ["patient coordinator", "medical receptionist", "hospital", "clinic", "ehr", "emr", "სამედიცინო"],
     },
     {
+        "target_industry": "technical_support",
+        "detected_industry": "IT Support & Technical Operations",
+        "primary_role": "IT Support Engineer / Helpdesk Specialist",
+        "adjacent_roles": ["System Administrator (Junior)", "Service Desk & Monitoring Specialist", "Application Support Engineer", "Network & Desktop Support"],
+        "signals": ["it support", "technical support", "helpdesk", "service desk", "sysadmin", "system administrator", "active directory", "windows server", "office 365", "microsoft 365", "intune", "tcp/ip", "vpn", "desktop support", "l1 support", "l2 support", "it specialist", "noc", "ტექნიკური მხარდაჭერ", "სისტემური ადმინისტრატორ", "აიტი სპეციალისტ", "ჰელპდესკ"],
+    },
+    {
         "target_industry": "customer_service",
         "detected_industry": "Customer Support & Client Success",
         "primary_role": "Customer Service & Client Care Specialist",
@@ -168,6 +175,7 @@ DEFAULT_DOMAIN_SIGNALS: Dict[str, List[str]] = {
     "public_admin_legal": ["legal", "lawyer", "counsel", "compliance", "public policy", "procurement", "იურისტ", "საჯარო"],
     "receptionist_hospitality": ["reception", "front desk", "hospitality", "concierge", "hotel", "guest", "მიმღებ", "რეცეფც", "სასტუმრ", "ადმინისტრატორ"],
     "healthcare_hospital": ["medical", "hospital", "clinic", "patient", "nurse", "pharmacy", "სამედიცინო", "კლინიკ", "პაციენტ", "ექთანი", "რეგისტრატორ"],
+    "technical_support": ["it support", "technical support", "helpdesk", "service desk", "sysadmin", "system administrator", "network administrator", "desktop support", "it specialist", "active directory", "noc", "l1", "l2", "ტექნიკური მხარდაჭერ", "სისტემური ადმინისტრატორ", "აიტი სპეციალისტ", "ჰელპდესკ"],
     "customer_service": ["support", "customer", "client", "call center", "helpdesk", "მხარდაჭერ", "ოპერატორ", "ქოლ"],
 }
 
@@ -304,6 +312,18 @@ DOMAIN_QUERY_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "justjoin_cat": None,
         "domain_kw": ["medical", "hospital", "clinic", "patient", "clinical", "nurse", "pharmacy", "სამედიცინო", "კლინიკა", "პაციენტ", "ექთანი", "რეგისტრატორი"],
         "adjacent_kw": ["reception", "coordinator", "administrator", "ადმინისტრატორი"],
+    },
+    "technical_support": {
+        "primary_ge": ["IT Support", "ტექნიკური მხარდაჭერა", "Helpdesk"],
+        "adjacent_ge": ["SysAdmin", "სისტემური ადმინისტრატორი"],
+        "remote_int": ["IT Support", "Technical Support", "Service Desk"],
+        "is_it_category": True,
+        "jobs_ge_cid": 6,
+        "djinni_kw": "Support",
+        "dou_cat": "Support",
+        "justjoin_cat": "support",
+        "domain_kw": ["it support", "technical support", "helpdesk", "service desk", "sysadmin", "system administrator", "network", "active directory", "linux", "windows server", "tcp/ip", "vpn", "desktop support", "it specialist", "ტექნიკური მხარდაჭერ", "სისტემური ადმინისტრატორ", "აიტი სპეციალისტ", "ჰელპდესკ"],
+        "adjacent_kw": ["application support", "monitoring", "noc", "devops", "sql", "jira", "customer support", "მონიტორინგ"],
     },
     "customer_service": {
         "primary_ge": ["Support", "მხარდაჭერა"],

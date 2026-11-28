@@ -64,6 +64,28 @@ class SemanticRerankBatchSchema(BaseModel):
     rankings: List[SemanticRerankItemSchema] = Field(default_factory=list)
 
 
+class CVLocalizedWorkItemSchema(BaseModel):
+    role: str = Field(default="", max_length=200)
+    highlights: List[str] = Field(default_factory=list)
+
+
+class CVLocalizedEduItemSchema(BaseModel):
+    degree: str = Field(default="", max_length=240)
+
+
+class CVLocalizedProjectItemSchema(BaseModel):
+    name: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=600)
+
+
+class CVLocalizationKaSchema(BaseModel):
+    headline: str = Field(default="", max_length=200)
+    skills: List[str] = Field(default_factory=list)
+    work_history: List[CVLocalizedWorkItemSchema] = Field(default_factory=list)
+    education: List[CVLocalizedEduItemSchema] = Field(default_factory=list)
+    projects: List[CVLocalizedProjectItemSchema] = Field(default_factory=list)
+
+
 class ScreeningAnswerItemSchema(BaseModel):
     index: int = Field(..., ge=0)
     answer: str = Field(default="", max_length=2000)

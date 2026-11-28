@@ -19,6 +19,7 @@ from ...db.models import (
 )
 from ...db.profile_repository import ground_truth_store
 from ..salary_service import salary_service
+from ..feedback_learning_service import compute_learning_adjustment, load_user_learning_signals
 from ..matcher_service import matcher_service
 from ..profile_service import normalize_profile_experience_bounds, profile_service
 from ..link_validator import is_vacancy_deadline_expired, parse_vacancy_deadline, parse_vacancy_published_date
@@ -389,6 +390,7 @@ class ScraperOrchestrator:
                 if resolved_uid is not None
                 else {}
             )
+            learning_signals = load_user_learning_signals(session, resolved_uid)
             for j in rows:
                 if is_vacancy_deadline_expired(j.deadline_text, j.description_raw):
                     j.is_expired = True
@@ -409,6 +411,15 @@ class ScraperOrchestrator:
                 overlap_pct = tier_res.get("skill_overlap_pct")
                 rationale = str(tier_res.get("match_rationale") or "")
                 filter_reason = str(tier_res.get("filter_out_reason") or "")
+                learn_delta, learn_reason = (
+                    compute_learning_adjustment(learning_signals, title=j.title or "", company=j.company or "")
+                    if final_status != "FILTERED_OUT"
+                    else (0.0, None)
+                )
+                if learn_delta != 0.0:
+                    score = round(max(20.0, min(99.0, score + learn_delta)), 1)
+                    if learn_reason:
+                        rationale = f"{rationale} | {learn_reason}" if rationale else learn_reason
 
                 if resolved_uid is not None and j.id is not None:
                     um = self._upsert_user_match(
@@ -537,6 +548,7 @@ class ScraperOrchestrator:
                 if resolved_uid is not None
                 else {}
             )
+            learning_signals = load_user_learning_signals(session, resolved_uid)
             by_raw_url: Dict[str, JobPosting] = {}
             by_url: Dict[str, JobPosting] = {}
             by_portal_ext: Dict[Tuple[str, str], JobPosting] = {}
@@ -697,6 +709,16 @@ class ScraperOrchestrator:
                 match_tier = str(tier_res.get("match_tier") or item.get("match_tier") or "DIRECT")
                 adj_tag = tier_res.get("adjacent_role_tag")
                 overlap_pct = tier_res.get("skill_overlap_pct")
+                if final_status != "FILTERED_OUT":
+                    learn_delta, learn_reason = compute_learning_adjustment(
+                        learning_signals,
+                        title=title,
+                        company=company,
+                    )
+                    if learn_delta != 0.0:
+                        score = round(max(20.0, min(99.0, score + learn_delta)), 1)
+                        if learn_reason:
+                            match_rationale = f"{match_rationale} | {learn_reason}" if match_rationale else learn_reason
 
                 filter_reason = (initial_rationale or match_rationale) if final_status == "FILTERED_OUT" else None
                 if final_status == "FILTERED_OUT":

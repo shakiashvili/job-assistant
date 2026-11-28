@@ -19,7 +19,6 @@ from ..db.profile_repository import (
     sanitize_person_name,
     is_corrupted_education_entry,
 )
-from ..services.gemini_service import GEORGIAN_SKILL_TRANSLATIONS
 from ..services.matcher_service import dedupe_skills_case_insensitive
 from ..services.scrapers.base_scraper import sanitize_company_name
 from .ats_checker import check_pdf_ats_parseability
@@ -629,19 +628,33 @@ class CVGeneratorService:
             j_copy["_source_bullet_meta"] = meta_for_job
             prioritized_wh.append(j_copy)
 
-        # Enforce 100% single-language work history when Georgian CV is explicitly built
-        if cv_language == "ka" and prioritized_wh:
+        # Order genuine skills so matched ATS keywords appear first (NO FABRICATION)
+        matched_lower = {s.lower() for s in matched_skills}
+        prioritized_skills = sorted(
+            core_skills,
+            key=lambda s: (0 if any(m in s.lower() or s.lower() in m for m in matched_lower) else 1),
+        )
+        candidate_headline = resolve_candidate_headline(candidate, core_skills, ps)
+
+        # Enforce 100% single-language Georgian CV localization (headline, skills, roles, bullets, degrees, projects)
+        if cv_language == "ka":
             from .gemini_service import gemini_service as _gs
-            work_history = []
-            for job in prioritized_wh:
-                j_copy = dict(job)
-                clean_b = clean_bullets(j_copy.get("highlights"))
-                j_copy["highlights"] = _gs.translate_bullets_to_georgian(clean_b) if clean_b else []
-                r_txt = str(j_copy.get("role") or "")
-                r_txt = r_txt.replace("Software QA Intern", "Software QA სტაჟიორი").replace("QA Intern", "QA სტაჟიორი")
-                j_copy["role"] = r_txt
-                work_history.append(j_copy)
+            loc_ka = _gs.localize_cv_to_georgian(
+                headline=candidate_headline,
+                skills=prioritized_skills,
+                work_history=prioritized_wh,
+                education=education,
+                projects=projects,
+                industry=str(ps.get("target_industry") or "general_professional"),
+                user_id=resolved_uid,
+            )
+            candidate_headline = loc_ka["headline"] or candidate_headline
+            display_skills = loc_ka["skills"]
+            work_history = loc_ka["work_history"]
+            education = loc_ka["education"]
+            projects = loc_ka["projects"]
         else:
+            display_skills = prioritized_skills
             work_history = prioritized_wh
 
         bullet_diffs: List[Dict[str, Any]] = []
@@ -673,19 +686,6 @@ class CVGeneratorService:
                     "verified_source": src_id in src_by_id,
                 })
 
-        # Order genuine skills so matched ATS keywords appear first (NO FABRICATION)
-        matched_lower = {s.lower() for s in matched_skills}
-        prioritized_skills = sorted(
-            core_skills,
-            key=lambda s: (0 if any(m in s.lower() or s.lower() in m for m in matched_lower) else 1),
-        )
-
-        if cv_language == "ka":
-            display_skills = [GEORGIAN_SKILL_TRANSLATIONS.get(s, s) for s in prioritized_skills]
-        else:
-            display_skills = prioritized_skills
-
-        candidate_headline = resolve_candidate_headline(candidate, core_skills, ps)
         candidate_headline = _clean_foreign_script_text(candidate_headline, cv_language) or candidate_headline
         safe_company = _clean_foreign_script_text(sanitize_company_name(company, fallback=""), cv_language)
         human_summary = clean_summary
@@ -1754,13 +1754,17 @@ class CVGeneratorService:
         exp_years: Optional[float] = float(raw_exp_years) if raw_exp_years is not None else None
 
         def _finalize_ai_letter(raw_text: str) -> str:
+            from .georgian_utils import inflect_georgian_genitive
+
             cleaned = (raw_text or "").strip()
             cand_email = str(candidate.get("email") or "").strip()
             if cand_email:
                 cleaned = cleaned.replace(cand_email, "").strip()
             cleaned = re.sub(r"\n+(?:Best regards|Sincerely|Kind regards|Warm regards|პატივისცემით),?\s*\n+[\s\S]*$", "", cleaned, flags=re.I).strip()
-            if cover_lang == "ka" and real_company and f"მოგესალმებით, {real_company}-ის გუნდს" not in cleaned:
-                cleaned = f"მოგესალმებით, {real_company}-ის გუნდს,\n\n{cleaned}"
+            if cover_lang == "ka" and real_company:
+                ka_sal_prefix = f"მოგესალმებით, {inflect_georgian_genitive(real_company)} გუნდს"
+                if ka_sal_prefix not in cleaned and f"მოგესალმებით, {real_company}" not in cleaned:
+                    cleaned = f"{ka_sal_prefix},\n\n{cleaned}"
             closing = f"პატივისცემით,\n{contact_footer}" if cover_lang == "ka" else f"Best regards,\n{contact_footer}"
             return f"{cleaned}\n\n{closing}".strip()
 
@@ -1814,13 +1818,16 @@ class CVGeneratorService:
         ai_motiv = (narratives.get("dou_motivational_letter") or "").strip()
         ai_email = (narratives.get("email_body") or "").strip()
         generation_mode = str(narratives.get("generation_mode") or "deterministic_fallback")
+        fallback_reason = narratives.get("fallback_reason")
 
         if generation_mode == "llm" and (len(ai_cover) >= 240 or len(ai_motiv) >= 240):
             cover_letter = _finalize_ai_letter(ai_cover if len(ai_cover) >= 240 else ai_motiv)
             motivational_letter = _finalize_ai_letter(ai_motiv if len(ai_motiv) >= 240 else ai_cover)
             email_body = _finalize_ai_letter(ai_email or cover_letter)
+            fallback_reason = None
         else:
             generation_mode = "deterministic_fallback"
+            fallback_reason = fallback_reason or "no_api_key_configured"
             fb_pack = build_deterministic_narrative_pack(
                 lang=cover_lang,
                 company=real_company,
@@ -1856,6 +1863,7 @@ class CVGeneratorService:
             "company": real_company or company,
             "title": job_title,
             "generation_mode": generation_mode,
+            "fallback_reason": fallback_reason,
             "email_body": email_body,
             "recipient_email": target_email or "",
             "subject": clean_subject,
