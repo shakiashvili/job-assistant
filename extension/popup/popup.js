@@ -12,10 +12,93 @@
     pageContext: null,
     scannedFields: [],
     preparedApp: null,
+    existingApp: null,
     isInitializing: false,
     isPreparing: false,
     listenersBound: false,
   };
+
+  function updateLetterStats() {
+    const area = el("cover-letter-preview");
+    const stats = el("letter-stats");
+    if (!area || !stats) return;
+    const txt = (area.value || "").trim();
+    const words = txt ? txt.split(/\s+/).length : 0;
+    stats.textContent = txt ? `${words}w · ${txt.length}c` : "";
+  }
+
+  function renderDuplicateStatus(d) {
+    const dupEl = el("duplicate-app-banner");
+    const dupText = el("duplicate-app-text");
+    const stageRow = el("duplicate-stage-row");
+    const stageSel = el("quick-stage-select");
+    const dlExistingBtn = el("btn-download-existing-cv");
+    const forceBtn = el("btn-force-regen");
+    const prepBtn = el("btn-prepare-fill");
+    const stepBtn = el("btn-fill-step");
+    const gmailBtn = el("btn-open-gmail-draft");
+
+    state.existingApp = d && d.already_tracked ? d : null;
+    if (!dupEl || !d || !d.already_tracked) {
+      dupEl?.classList.add("hidden");
+      stageRow?.classList.add("hidden");
+      dlExistingBtn?.classList.add("hidden");
+      forceBtn?.classList.add("hidden");
+      if (prepBtn && state.profile?.profile_uploaded) {
+        prepBtn.disabled = false;
+        prepBtn.textContent = "⚡ Analyze, Build CV & Auto-Fill";
+      }
+      if (stepBtn && state.profile?.profile_uploaded) stepBtn.disabled = false;
+      if (gmailBtn) gmailBtn.disabled = false;
+      return;
+    }
+
+    const datePart = d.applied_date ? ` on ${d.applied_date}` : "";
+    const isApplied = Boolean(d.already_applied);
+    if (dupText) {
+      dupText.textContent = isApplied
+        ? `✅ Already Applied to ${d.company_name || "this employer"} (${d.status}${datePart}) — CV already sent; duplicate CV creation locked.`
+        : `🔖 Saved on Tracker (${d.status}${datePart} · ${d.portal || "portal"})`;
+    }
+    dupEl.style.borderColor = isApplied ? "#10b981" : "#38bdf8";
+    dupEl.style.background = isApplied ? "#064e3b" : "#0c4a6e";
+    dupEl.style.color = isApplied ? "#a7f3d0" : "#bae6fd";
+    dupEl.classList.remove("hidden");
+
+    if (stageRow && stageSel && d.application_id) {
+      stageRow.classList.remove("hidden");
+      const validOpts = Array.from(stageSel.options).map((o) => o.value);
+      if (validOpts.includes(d.status)) stageSel.value = d.status;
+    }
+
+    if (dlExistingBtn) {
+      if (d.existing_cv_pdf_url) {
+        dlExistingBtn.dataset.fileUrl = d.existing_cv_pdf_url;
+        dlExistingBtn.dataset.filename = d.existing_cv_filename || "Sent_CV.pdf";
+        dlExistingBtn.classList.remove("hidden");
+      } else {
+        dlExistingBtn.classList.add("hidden");
+      }
+    }
+
+    if (isApplied) {
+      forceBtn?.classList.remove("hidden");
+      if (prepBtn) {
+        prepBtn.disabled = true;
+        prepBtn.textContent = "✅ Already Applied — CV Already Sent";
+      }
+      if (stepBtn) stepBtn.disabled = true;
+      if (gmailBtn) gmailBtn.disabled = true;
+    } else {
+      forceBtn?.classList.add("hidden");
+      if (prepBtn && state.profile?.profile_uploaded) {
+        prepBtn.disabled = false;
+        prepBtn.textContent = "⚡ Analyze, Build CV & Auto-Fill";
+      }
+      if (stepBtn && state.profile?.profile_uploaded) stepBtn.disabled = false;
+      if (gmailBtn) gmailBtn.disabled = false;
+    }
+  }
 
   function showStatus(msg, kind = "info") {
     const banner = el("status-banner");
@@ -202,7 +285,8 @@
 
     const matchedSkills = data.matched_skills || [];
     const missingSkills = data.missing_skills || [];
-    if ((matchedSkills.length > 0 || missingSkills.length > 0 || gateItems.length > 0) && el("matched-skills-box")) {
+    const gapItems = Array.isArray(data.gaps) ? data.gaps : [];
+    if ((matchedSkills.length > 0 || missingSkills.length > 0 || gateItems.length > 0 || gapItems.length > 0) && el("matched-skills-box")) {
       el("matched-skills-section")?.classList.remove("hidden");
       const box = el("matched-skills-box");
       box.innerHTML = "";
@@ -241,6 +325,18 @@
         });
         box.appendChild(chip);
       });
+      gapItems
+        .filter((g) => String(g.category || "").toLowerCase() !== "skills")
+        .slice(0, 4)
+        .forEach((g) => {
+          const pill = document.createElement("span");
+          pill.className = "skill-chip";
+          pill.style.borderColor = g.severity === "high" ? "#f43f5e" : "#f59e0b";
+          pill.style.color = g.severity === "high" ? "#fda4af" : "#fde68a";
+          pill.textContent = `⚠ ${g.category}: ${g.detail}`;
+          pill.title = g.detail || "";
+          box.appendChild(pill);
+        });
     }
 
     if (data.applicant_summary && el("applicant-summary-preview")) {
@@ -248,7 +344,11 @@
       el("applicant-summary-preview").textContent = data.applicant_summary;
     }
 
-    el("cover-letter-preview").textContent = data.cover_letter || data.motivational_letter || "";
+    const letterEl = el("cover-letter-preview");
+    if (letterEl) {
+      letterEl.value = data.cover_letter || data.motivational_letter || "";
+      updateLetterStats();
+    }
     el("btn-mark-applied").classList.remove("hidden");
 
     const answersWrap = el("field-answers-wrap");
@@ -352,15 +452,7 @@
                 company: scraped.context.company_name || "",
                 title: scraped.context.job_title || "",
               });
-              const dupEl = el("duplicate-app-banner");
-              if (dupEl && dup?.ok && dup.data?.already_tracked) {
-                const d = dup.data;
-                const datePart = d.applied_date ? ` on ${d.applied_date}` : "";
-                dupEl.textContent = `✅ Already Tracked (${d.status}${datePart} · ${d.portal})`;
-                dupEl.classList.remove("hidden");
-              } else {
-                dupEl?.classList.add("hidden");
-              }
+              renderDuplicateStatus(dup?.ok ? dup.data : null);
             }
           } else {
             el("portal-badge").textContent = "GRANT ACCESS";
@@ -373,8 +465,15 @@
     }
   }
 
-  async function runPrepareAndFill(attachCv) {
+  async function runPrepareAndFill(attachCv, forceRegenerate = false) {
     if (state.isPreparing) return;
+    if (state.existingApp?.already_applied && !forceRegenerate) {
+      showStatus(
+        `Already applied to ${state.existingApp.company_name || "this job"} (${state.existingApp.status}). Skipped creating a duplicate CV.`,
+        "info"
+      );
+      return;
+    }
     if (!state.activeTabId) {
       showStatus("No active browser tab found.", "error");
       return;
@@ -408,6 +507,7 @@
         raw_page_text: scraped.context?.raw_page_text || "",
         cv_language: el("lang-select").value || null,
         fields: scraped.fields || [],
+        force_regenerate: Boolean(forceRegenerate),
       };
 
       const res = await sendBg({ type: "PREPARE_APPLICATION", payload });
@@ -425,6 +525,14 @@
       }
 
       const data = res.data;
+      if (data?.already_applied) {
+        renderDuplicateStatus(data.existing_application);
+        showStatus(
+          data.company_intel?.summary || "You already applied to this vacancy — duplicate CV creation skipped.",
+          "success"
+        );
+        return;
+      }
       renderPreparedResult(data);
 
       const hasFormFields = Array.isArray(scraped.fields) && scraped.fields.length > 0;
@@ -474,8 +582,12 @@
       }
     } finally {
       state.isPreparing = false;
-      btn.disabled = false;
-      btn.textContent = origText;
+      if (state.existingApp?.already_applied) {
+        renderDuplicateStatus(state.existingApp);
+      } else {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
   }
 
@@ -522,10 +634,32 @@
       });
     }
 
+    el("btn-open-tracker")?.addEventListener("click", () => sendBg({ type: "OPEN_WEB_TRACKER" }));
     el("btn-toggle-token")?.addEventListener("click", () => el("token-box")?.classList.toggle("hidden"));
     el("btn-toggle-api")?.addEventListener("click", () => el("api-settings-card")?.classList.toggle("hidden"));
     el("btn-toggle-settings")?.addEventListener("click", () => el("api-settings-card")?.classList.toggle("hidden"));
     el("btn-toggle-upload")?.addEventListener("click", () => el("skills-upload-box")?.classList.toggle("hidden"));
+    el("cover-letter-preview")?.addEventListener("input", updateLetterStats);
+    el("btn-force-regen")?.addEventListener("click", () => runPrepareAndFill(true, true));
+    el("btn-update-stage")?.addEventListener("click", async () => {
+      const appId = state.existingApp?.application_id;
+      const newStage = el("quick-stage-select")?.value;
+      if (!appId || !newStage) return;
+      const btn = el("btn-update-stage");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await sendBg({ type: "UPDATE_TRACKER_STAGE", applicationId: appId, status: newStage });
+        if (res?.ok) {
+          const isAppliedNow = !["Discovered", "Saved"].includes(newStage);
+          renderDuplicateStatus({ ...state.existingApp, status: newStage, already_applied: isAppliedNow });
+          showStatus(`Updated stage to "${newStage}" on your Kanban Tracker!`, "success");
+        } else {
+          showStatus(res?.error || "Could not update stage.", "error");
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     el("btn-upload-skills")?.addEventListener("click", async () => {
       const fileInput = el("skills-file-input");
@@ -708,6 +842,10 @@
       e.preventDefault();
       downloadAuthenticatedCv(el("cv-docx-download-link"));
     });
+    el("btn-download-existing-cv")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      downloadAuthenticatedCv(el("btn-download-existing-cv"));
+    });
     el("btn-copy-email")?.addEventListener("click", async () => {
       const addr = el("contact-email-input")?.value?.trim() || "";
       if (!addr) {
@@ -741,7 +879,7 @@
             job_title: el("job-title-input").value.trim() || app.job_title || "Specialist",
             job_url: jobUrl || `mailto:${recipient}`,
             portal: state.pageContext?.portal || app.portal || "jobs.ge",
-            cover_letter: app.cover_letter || el("cover-letter-preview")?.textContent || "",
+            cover_letter: el("cover-letter-preview")?.value?.trim() || app.cover_letter || "",
             pdf_filename: app.tailored_cv?.pdf_filename || null,
             docx_filename: app.tailored_cv?.docx_filename || null,
             salary_offered: app.salary_info?.display || null,
@@ -768,6 +906,18 @@
           ? `Gmail Draft saved with ${d.attached_filename || "CV"} attached & marked APPLIED on Tracker!`
           : `Opened Gmail Compose + downloaded CV (${app.tailored_cv?.pdf_filename || "PDF"}) & marked APPLIED on Tracker!`;
         showStatus(note, "success");
+        renderDuplicateStatus({
+          already_tracked: true,
+          already_applied: true,
+          application_id: d.tracker?.application_id || state.existingApp?.application_id,
+          status: "Applied",
+          applied_date: new Date().toISOString().slice(0, 10),
+          portal: state.pageContext?.portal || app.portal || "jobs.ge",
+          company_name: el("company-input").value.trim() || app.company_name,
+          job_title: el("job-title-input").value.trim() || app.job_title,
+          existing_cv_filename: app.tailored_cv?.pdf_filename || null,
+          existing_cv_pdf_url: app.tailored_cv?.pdf_url || null,
+        });
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -807,6 +957,18 @@
             `${verb} "${payload.job_title}" at "${payload.company_name}" on your Application Tracker board (${label})!`,
             "success"
           );
+          renderDuplicateStatus({
+            already_tracked: true,
+            already_applied: status !== "SAVED",
+            application_id: res.data?.application_id || state.existingApp?.application_id,
+            status: label === "Saved" ? "Discovered" : "Applied",
+            applied_date: new Date().toISOString().slice(0, 10),
+            portal: payload.portal,
+            company_name: payload.company_name,
+            job_title: payload.job_title,
+            existing_cv_filename: app.tailored_cv?.pdf_filename || null,
+            existing_cv_pdf_url: app.tailored_cv?.pdf_url || null,
+          });
         } else {
           showStatus(res?.error || "Could not save application to Kanban tracker.", "error");
         }
@@ -822,7 +984,7 @@
     el("btn-save-job-later")?.addEventListener("click", () => logApplication("SAVED", el("btn-save-job-later")));
 
     el("btn-copy-letter")?.addEventListener("click", async () => {
-      const txt = el("cover-letter-preview").textContent || "";
+      const txt = el("cover-letter-preview")?.value || "";
       if (!txt) return;
       await navigator.clipboard.writeText(txt);
       showStatus("Copied cover letter to clipboard.", "success");

@@ -19,7 +19,7 @@ from ..services.cv_generator_service import cv_generator_service
 from ..services.gemini_service import gemini_service
 from ..services.gmail_service import gmail_service
 from ..services.matcher_service import matcher_service
-from ..services.matching.gates import run_gate_pipeline
+from ..services.matching.gates import build_vacancy_gaps, run_gate_pipeline
 from ..services.salary_service import salary_service
 from ..db.profile_repository import ground_truth_store
 
@@ -121,6 +121,7 @@ class PrepareApplicationRequest(BaseModel):
     raw_page_text: Optional[str] = ""
     cv_language: Optional[str] = None
     fields: List[FormFieldSchema] = Field(default_factory=list)
+    force_regenerate: bool = False
 
 
 class FieldAnswerItem(BaseModel):
@@ -138,12 +139,15 @@ class PrepareApplicationResponse(BaseModel):
     job_title: str
     company_name: str
     extraction_failed: bool = False
+    already_applied: bool = False
+    existing_application: Optional[Dict[str, Any]] = None
     match_score: float
     match_tier: str
     seniority_warning: Optional[str] = None
     seniority_blocked: bool = False
     matched_skills: List[str] = Field(default_factory=list)
     missing_skills: List[str] = Field(default_factory=list)
+    gaps: List[Dict[str, str]] = Field(default_factory=list)
     match_explanation: List[Dict[str, Any]] = Field(default_factory=list)
     salary_info: Dict[str, Any]
     company_intel: Dict[str, Any]
@@ -364,6 +368,57 @@ def prepare_application(
     else:
         job_title = dom_title
         company_name = dom_company
+
+    # Hard guard: if the candidate ALREADY applied (e.g. CV already uploaded/sent to ProCredit Bank),
+    # do NOT generate a duplicate CV unless force_regenerate=True is explicitly requested.
+    if current_user.id is not None and not req.force_regenerate:
+        existing_app = _find_existing_application_for_user(
+            user_id=current_user.id,
+            url=req.url,
+            company=company_name,
+            title=job_title,
+        )
+        if existing_app and existing_app.get("already_applied"):
+            existing_cv: Dict[str, Any] = {}
+            if existing_app.get("existing_cv_filename"):
+                existing_cv = {
+                    "pdf_filename": existing_app["existing_cv_filename"],
+                    "pdf_url": existing_app.get("existing_cv_pdf_url"),
+                    "docx_filename": None,
+                    "docx_url": None,
+                    "cv_language": "en",
+                }
+            return PrepareApplicationResponse(
+                status="already_applied",
+                portal=existing_app.get("portal") or portal,
+                job_title=existing_app.get("job_title") or job_title or "Tracked Vacancy",
+                company_name=existing_app.get("company_name") or company_name or "Tracked Employer",
+                extraction_failed=False,
+                already_applied=True,
+                existing_application=existing_app,
+                match_score=0.0,
+                match_tier="APPLIED",
+                seniority_warning=None,
+                seniority_blocked=False,
+                matched_skills=[],
+                missing_skills=[],
+                match_explanation=[],
+                salary_info={"display": "Already Applied"},
+                company_intel={
+                    "summary": (
+                        f"You already applied to {existing_app.get('company_name') or company_name} "
+                        f"({existing_app.get('status')})"
+                        + (f" on {existing_app['applied_date']}" if existing_app.get("applied_date") else "")
+                        + ". Skipped duplicate CV generation."
+                    ),
+                    "talking_points": [],
+                },
+                tailored_cv=existing_cv,
+                cover_letter=existing_app.get("cover_letter_text") or "",
+                motivational_letter=existing_app.get("cover_letter_text") or "",
+                applicant_summary="",
+                field_answers=[],
+            )
 
     gt = dict(ground_truth_store.get_data(owner_email=current_user.email))
     skills_md = live_profile.get("skills_markdown") or gt.get("skills_md_raw") or ""
@@ -589,6 +644,14 @@ def prepare_application(
         }
         for g in gate_results
     ]
+    cand_years_raw = parsed_skills.get("years_experience")
+    vacancy_gaps = build_vacancy_gaps(
+        gate_results=gate_results,
+        missing_skills=missing_skills,
+        candidate_years=float(cand_years_raw) if cand_years_raw is not None else None,
+        spoken_languages=list(parsed_skills.get("spoken_languages") or []) or None,
+        match_tier=match_tier,
+    )
 
     return PrepareApplicationResponse(
         status="warning_seniority" if seniority_blocked else "ready",
@@ -602,6 +665,7 @@ def prepare_application(
         seniority_blocked=seniority_blocked,
         matched_skills=matched_skills,
         missing_skills=missing_skills,
+        gaps=vacancy_gaps,
         match_explanation=match_explanation,
         salary_info=salary_info,
         company_intel=company_intel,
@@ -619,8 +683,117 @@ def prepare_application(
     )
 
 
+_PRE_APPLIED_STATUSES = {"DISCOVERED", "SAVED", "STAGED", "AUDITED", "Discovered", "Saved"}
+_LEGAL_SUFFIX_EXT_RE = re.compile(r"\b(?:ltd|llc|jsc|inc|corp|gmbh|georgia|სს|შპს)\b", re.I)
+_JOBS_GE_ID_EXT_RE = re.compile(r"jobs\.ge/(?:ge|en)/?\?.*?\bid=(\d+)", re.I)
+
+
 def _norm_dedup_token(val: Optional[str]) -> str:
-    return re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", str(val or "").lower()).strip()
+    cleaned = _LEGAL_SUFFIX_EXT_RE.sub("", str(val or "").lower())
+    return re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", cleaned).strip()
+
+
+def _canon_ext_url(url: Optional[str]) -> str:
+    raw = str(url or "").strip().lower()
+    if not raw or "portal.local/" in raw:
+        return ""
+    raw = re.sub(r"^https?://(?:www\.)?", "", raw).rstrip("/")
+    m_jge = _JOBS_GE_ID_EXT_RE.search(raw)
+    if m_jge:
+        return f"jobs.ge/id={m_jge.group(1)}"
+    return raw
+
+
+def _companies_match_fuzzy(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if len(a) >= 5 and len(b) >= 5 and (a in b or b in a):
+        return True
+    return False
+
+
+def _titles_match_fuzzy(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a == b or (len(a) >= 6 and len(b) >= 6 and (a in b or b in a)):
+        return True
+    toks_a = {t for t in a.split() if len(t) >= 3}
+    toks_b = {t for t in b.split() if len(t) >= 3}
+    if not toks_a or not toks_b:
+        return False
+    overlap = len(toks_a & toks_b) / max(len(toks_a), len(toks_b))
+    return overlap >= 0.6
+
+
+def _find_existing_application_for_user(
+    *,
+    user_id: int,
+    url: str,
+    company: str = "",
+    title: str = "",
+) -> Optional[Dict[str, Any]]:
+    init_db()
+    canon_url = _canon_ext_url(url)
+    norm_comp = _norm_dedup_token(company)
+    norm_title = _norm_dedup_token(title)
+    bad_comps = {"hiring company", "unknown", "unknown company", "jobs", "company", "employer"}
+
+    with Session(engine) as session:
+        rows = session.exec(
+            select(ApplicationTracker)
+            .where(
+                ApplicationTracker.user_id == user_id,
+                ApplicationTracker.is_deleted == False,
+            )
+            .order_by(ApplicationTracker.updated_at.desc())
+        ).all()
+
+    matched_row: Optional[ApplicationTracker] = None
+    match_reason = ""
+    for row in rows:
+        row_canon_url = _canon_ext_url(row.job_url)
+        if canon_url and row_canon_url and row_canon_url == canon_url:
+            matched_row = row
+            match_reason = "exact_url"
+            break
+        row_comp = _norm_dedup_token(row.company_name)
+        row_title = _norm_dedup_token(row.job_title)
+        if norm_comp and norm_comp not in bad_comps and _companies_match_fuzzy(row_comp, norm_comp):
+            if norm_title and _titles_match_fuzzy(row_title, norm_title):
+                matched_row = row
+                match_reason = "same_company_and_role"
+                break
+            if not norm_title and row.status not in _PRE_APPLIED_STATUSES:
+                matched_row = row
+                match_reason = "same_company_applied"
+
+    if not matched_row:
+        return None
+
+    raw_status = (matched_row.status or "APPLIED").upper()
+    ui_status = DB_TO_UI_STATUS.get(raw_status, raw_status)
+    already_applied = raw_status not in _PRE_APPLIED_STATUSES and ui_status not in _PRE_APPLIED_STATUSES
+    dt = matched_row.applied_at or matched_row.updated_at
+    raw_cv = (matched_row.cv_pdf_path or "").strip()
+    cv_fname = Path(raw_cv).name if raw_cv else None
+    cv_dl_url = f"/api/extension/download-cv/{cv_fname}" if cv_fname else None
+    return {
+        "already_tracked": True,
+        "already_applied": already_applied,
+        "match_reason": match_reason,
+        "application_id": f"app-{matched_row.id}",
+        "status": ui_status,
+        "raw_status": raw_status,
+        "applied_date": dt.strftime("%Y-%m-%d") if dt else None,
+        "portal": matched_row.portal or "custom",
+        "company_name": matched_row.company_name,
+        "job_title": matched_row.job_title,
+        "existing_cv_filename": cv_fname,
+        "existing_cv_pdf_url": cv_dl_url,
+        "cover_letter_text": matched_row.cover_letter_text or "",
+    }
 
 
 @router.get("/check-url")
@@ -630,55 +803,18 @@ def check_extension_duplicate_application(
     title: str = Query(default=""),
     current_user: User = Depends(require_extension_user),
 ) -> Dict[str, Any]:
-    """Checks whether the current user has already saved or applied to this vacancy (by URL or company+title)."""
-    init_db()
-    clean_url = (url or "").strip().rstrip("/")
-    norm_comp = _norm_dedup_token(company)
-    norm_title = _norm_dedup_token(title)
-
-    with Session(engine) as session:
-        rows = session.exec(
-            select(ApplicationTracker).where(
-                ApplicationTracker.user_id == current_user.id,
-                ApplicationTracker.is_deleted == False,
-            )
-        ).all()
-
-    matched_row: Optional[ApplicationTracker] = None
-    match_reason = ""
-    for row in rows:
-        row_url = (row.job_url or "").strip().rstrip("/")
-        if clean_url and row_url and row_url == clean_url:
-            matched_row = row
-            match_reason = "exact_url"
-            break
-        if (
-            norm_comp
-            and norm_title
-            and norm_comp not in ("hiring company", "unknown", "unknown company", "jobs")
-            and _norm_dedup_token(row.company_name) == norm_comp
-            and _norm_dedup_token(row.job_title) == norm_title
-        ):
-            matched_row = row
-            match_reason = "same_company_and_role"
-
-    if not matched_row:
-        return {"already_tracked": False}
-
-    raw_status = (matched_row.status or "APPLIED").upper()
-    ui_status = DB_TO_UI_STATUS.get(raw_status, raw_status)
-    dt = matched_row.applied_at or matched_row.updated_at or matched_row.created_at
-    return {
-        "already_tracked": True,
-        "match_reason": match_reason,
-        "application_id": f"app-{matched_row.id}",
-        "status": ui_status,
-        "raw_status": raw_status,
-        "applied_date": dt.strftime("%Y-%m-%d") if dt else None,
-        "portal": matched_row.portal or "custom",
-        "company_name": matched_row.company_name,
-        "job_title": matched_row.job_title,
-    }
+    """Checks whether the current user has already saved or applied to this vacancy (canonical URL or company+title)."""
+    if current_user.id is None:
+        return {"already_tracked": False, "already_applied": False}
+    found = _find_existing_application_for_user(
+        user_id=current_user.id,
+        url=url,
+        company=company,
+        title=title,
+    )
+    if not found:
+        return {"already_tracked": False, "already_applied": False}
+    return found
 
 
 @router.post("/prepare-gmail-draft")

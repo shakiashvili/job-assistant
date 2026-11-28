@@ -178,3 +178,82 @@ def run_gate_pipeline(
         )
         for gate in active_gates
     ]
+
+
+def build_vacancy_gaps(
+    *,
+    gate_results: List[GateResult],
+    missing_skills: List[str],
+    experience_min_years: Optional[float] = None,
+    candidate_years: Optional[float] = None,
+    language_requirements: Optional[List[str]] = None,
+    spoken_languages: Optional[List[str]] = None,
+    eligibility_note: Optional[str] = None,
+    georgia_eligible: Optional[bool] = None,
+    match_tier: Optional[str] = None,
+) -> List[Dict[str, str]]:
+    """
+    Synthesizes concrete non-skill and skill gaps (experience, language, location/region,
+    role alignment, and missing skills) from gate outcomes and vacancy metadata.
+    """
+    gaps: List[Dict[str, str]] = []
+    seen_categories: set[str] = set()
+
+    for g in gate_results:
+        if not g.passed and g.reason:
+            cat = g.gate_name.replace("_gate", "").replace("_", " ").title()
+            gaps.append({"category": cat, "severity": "high", "detail": g.reason})
+            seen_categories.add(cat.lower())
+
+    if (
+        experience_min_years is not None
+        and candidate_years is not None
+        and float(experience_min_years) > float(candidate_years) + 0.25
+        and "seniority" not in seen_categories
+        and "experience" not in seen_categories
+    ):
+        diff = float(experience_min_years) - float(candidate_years)
+        gaps.append({
+            "category": "Experience",
+            "severity": "high" if diff >= 2.0 else "moderate",
+            "detail": f"Requires {experience_min_years:g}+ yrs (your profile: {candidate_years:g} yrs)",
+        })
+
+    if language_requirements and spoken_languages and "language" not in seen_categories:
+        spoken_low = {str(s).strip().lower() for s in spoken_languages if str(s).strip()}
+        missing_langs = [
+            str(lang).strip()
+            for lang in language_requirements
+            if str(lang).strip()
+            and not any(str(lang).strip().lower() in sp or sp in str(lang).strip().lower() for sp in spoken_low)
+        ]
+        if missing_langs:
+            gaps.append({
+                "category": "Language",
+                "severity": "moderate",
+                "detail": f"Required language(s) not listed in profile: {', '.join(missing_langs[:4])}",
+            })
+
+    if georgia_eligible is False:
+        gaps.append({
+            "category": "Location / Region",
+            "severity": "high",
+            "detail": (eligibility_note or "Region-locked outside Georgia").strip(),
+        })
+
+    if str(match_tier or "").upper() == "ADJACENT" and "discipline" not in seen_categories:
+        gaps.append({
+            "category": "Role Alignment",
+            "severity": "low",
+            "detail": "Adjacent role transition — highlight transferable experience",
+        })
+
+    clean_missing = [str(s).strip() for s in (missing_skills or []) if str(s).strip()]
+    if clean_missing:
+        gaps.append({
+            "category": "Skills",
+            "severity": "moderate" if len(clean_missing) >= 3 else "low",
+            "detail": f"Missing {len(clean_missing)} skill(s): {', '.join(clean_missing[:6])}",
+        })
+
+    return gaps

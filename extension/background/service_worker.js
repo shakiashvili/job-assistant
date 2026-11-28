@@ -152,18 +152,57 @@ async function apiRequest(path, { method = "GET", body = null, requiresAuth = tr
 }
 
 function resolveExtensionCvUrl(apiBaseUrl, rawFileUrl, filenameHint = "") {
+  const cleanBase = String(apiBaseUrl || DEFAULT_API_BASE).trim().replace(/\/+$/, "");
   const raw = String(rawFileUrl || "").trim();
-  const extractedName = (filenameHint || raw.split("/").pop()?.split("?")[0] || "").trim();
-  if (extractedName && (raw.includes("/api/resumes/generated/") || !raw)) {
+  const rawLastSegment = raw ? raw.split("?")[0].split("#")[0].split(/[\\/]/).pop() || "" : "";
+  let candidateName = String(filenameHint || rawLastSegment || "").trim();
+  if (candidateName) {
+    try {
+      candidateName = decodeURIComponent(candidateName);
+    } catch {
+      // Keep original filename if not valid percent-encoding
+    }
+    candidateName = candidateName.split(/[\\/]/).pop()?.trim() || "";
+  }
+
+  // Always route generated CV downloads through the authenticated backend endpoint on apiBaseUrl
+  // (prevents missing-slash bugs on bare filenames and never leaks Bearer JWT to external origins).
+  if (
+    candidateName &&
+    (!raw ||
+      raw.includes("/api/resumes/generated/") ||
+      raw.includes("/api/extension/download-cv/") ||
+      (!raw.startsWith("http://") && !raw.startsWith("https://") && !raw.startsWith("/")))
+  ) {
     return {
-      url: `${apiBaseUrl}/api/extension/download-cv/${encodeURIComponent(extractedName)}`,
-      filename: extractedName,
+      url: `${cleanBase}/api/extension/download-cv/${encodeURIComponent(candidateName)}`,
+      filename: candidateName,
     };
   }
-  const fullUrl = raw.startsWith("http") ? raw : `${apiBaseUrl}${raw}`;
+
+  // Only allow relative backend paths or same-origin URLs when sending Bearer auth
+  if (raw.startsWith("/")) {
+    return {
+      url: `${cleanBase}${raw}`,
+      filename: candidateName || "Tailored_Resume.pdf",
+    };
+  }
+  try {
+    const parsedTarget = new URL(raw);
+    const parsedBase = new URL(cleanBase);
+    if (parsedTarget.origin === parsedBase.origin) {
+      return {
+        url: parsedTarget.toString(),
+        filename: candidateName || "Tailored_Resume.pdf",
+      };
+    }
+  } catch {
+    // Fall through to safe authenticated download route
+  }
+  const fallbackName = candidateName || "Tailored_Resume.pdf";
   return {
-    url: fullUrl,
-    filename: extractedName || "Tailored_Resume.pdf",
+    url: `${cleanBase}/api/extension/download-cv/${encodeURIComponent(fallbackName)}`,
+    filename: fallbackName,
   };
 }
 
@@ -501,6 +540,29 @@ const MESSAGE_HANDLERS = {
       },
       requiresAuth: true,
     }),
+
+  UPDATE_TRACKER_STAGE: (message) => {
+    const appId = encodeURIComponent(String(message.applicationId || "").trim());
+    if (!appId) return Promise.resolve({ ok: false, error: "Missing applicationId" });
+    return apiRequest(`/api/applications/${appId}`, {
+      method: "PATCH",
+      body: { status: message.status || "Applied" },
+      requiresAuth: true,
+    });
+  },
+
+  OPEN_WEB_TRACKER: async () => {
+    const cfg = await getConfig();
+    const targetUrl = cfg.webAppUrl || "http://127.0.0.1:5173/";
+    const tabs = await chrome.tabs.query({});
+    const existing = tabs.find((t) => t.url && (t.url.startsWith("http://127.0.0.1:5173") || t.url.startsWith("http://localhost:5173")));
+    if (existing?.id) {
+      await chrome.tabs.update(existing.id, { active: true });
+      return { ok: true, focused: true };
+    }
+    await chrome.tabs.create({ url: targetUrl });
+    return { ok: true, opened: true };
+  },
 
   SYNC_FROM_OPEN_WEB_TAB: () => syncFromOpenWebTab(),
 };
