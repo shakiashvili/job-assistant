@@ -97,6 +97,8 @@ async def audit_job_endpoint(
         response = await audit_service.audit_job(
             raw_text=request.raw_text,
             job_url=request.job_url,
+            job_title_hint=request.job_title,
+            company_hint=request.company,
             variant=request.variant or "tailored",
             skills_md_override=request.skills_md_override,
             cv_language=request.cv_language or "en",

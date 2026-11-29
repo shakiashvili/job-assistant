@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from ..config import GROUND_TRUTH_FILE
 from ..db.database import engine, init_db
 from ..db.models import CandidateProfile, utc_now
+from .domain_taxonomy import DOMAIN_PROFILE_CATALOG
 from .gemini_service import gemini_service, sanitize_untrusted_input
 from .matcher_service import matcher_service
 from datetime import UTC
@@ -114,92 +115,29 @@ def compute_dynamic_experience_bounds(
     return (resolved, 20.0, "LEAD", f"Lead / Principal ({eff:g} yrs)")
 
 
-_DOMAIN_PROFILE_CATALOG: List[Dict[str, Any]] = [
-    {
-        "target_industry": "logistics_supply_chain",
-        "detected_industry": "Supply Chain & Logistics",
-        "primary_role": "Logistics & Supply Chain Specialist",
-        "adjacent_roles": ["Procurement Specialist", "Dispatch & Freight Operations", "Inventory & Warehouse Analyst", "Operations Coordinator"],
-        "signals": ["logistics", "supply chain", "procurement", "warehouse", "freight", "dispatch", "customs", "incoterms", "inventory", "vendor management", "operations manager", "ლოჯისტიკ", "შესყიდვ", "მომარაგებ"],
-    },
-    {
-        "target_industry": "finance_accounting",
-        "detected_industry": "Finance & Accounting",
-        "primary_role": "Financial Analyst & Accountant",
-        "adjacent_roles": ["Audit Associate", "Billing & Reconciliation Specialist", "Operations & Reporting Analyst", "Treasury Coordinator"],
-        "signals": ["accounting", "accountant", "financial analyst", "bookkeeping", "ifrs", "gaap", "tax", "payroll", "1c accounting", "oris", "quickbooks", "financial reporting", "treasury", "controller", "rs.ge", "ბუღალტ", "ფინანს", "აუდიტ"],
-    },
-    {
-        "target_industry": "data_analytics",
-        "detected_industry": "Data & Business Analytics",
-        "primary_role": "Data & BI Analyst",
-        "adjacent_roles": ["Data Quality Engineer", "Operations Reporting Specialist", "SQL Data Analyst", "Business Analyst"],
-        "signals": ["data analyst", "power bi", "tableau", "looker", "etl", "data quality", "bi developer", "business analyst", "ანალიტიკოს"],
-    },
-    {
-        "target_industry": "marketing_growth",
-        "detected_industry": "Marketing & Digital Growth",
-        "primary_role": "Digital Marketing Specialist",
-        "adjacent_roles": ["SMM & Content Coordinator", "Performance Marketing Associate", "E-Commerce Coordinator", "Brand & PR Specialist"],
-        "signals": ["digital marketing", "marketing manager", "seo", "smm", "meta ads", "google ads", "copywriter", "content manager", "brand", "hubspot", "social media", "მარკეტინგ"],
-    },
-    {
-        "target_industry": "sales_bd",
-        "detected_industry": "Sales & Business Development",
-        "primary_role": "B2B Sales & Account Specialist",
-        "adjacent_roles": ["Client Onboarding Specialist", "Customer Success Associate", "CRM & Lead Operations Specialist", "Business Support Coordinator"],
-        "signals": ["sales manager", "business development", "b2b sales", "account executive", "account manager", "lead generation", "pipeline", "negotiation", "გაყიდვ"],
-    },
-    {
-        "target_industry": "hr_recruiting",
-        "detected_industry": "HR & Talent Acquisition",
-        "primary_role": "HR & Talent Acquisition Specialist",
-        "adjacent_roles": ["People Operations Coordinator", "Office & Admin Coordinator", "Onboarding Specialist", "Training Coordinator"],
-        "signals": ["recruiter", "human resources", "talent acquisition", "hr generalist", "hrbp", "people operations", "hris", "onboarding", "compensation", "ადამიანური რესურს", "რეკრუტ"],
-    },
-    {
-        "target_industry": "public_admin_legal",
-        "detected_industry": "Public Administration & Legal",
-        "primary_role": "Legal & Public Policy Specialist",
-        "adjacent_roles": ["Compliance & Audit Coordinator", "Public Procurement Officer", "Administrative Department Specialist", "Contract Specialist"],
-        "signals": ["public administration", "lawyer", "legal counsel", "compliance", "procurement law", "contract law", "იურისტ", "საჯარო მმართველ"],
-    },
-    {
-        "target_industry": "receptionist_hospitality",
-        "detected_industry": "Hospitality & Front Office",
-        "primary_role": "Front Desk Receptionist & Hospitality Specialist",
-        "adjacent_roles": ["Guest Relations Coordinator", "Hotel Reservations Agent", "Office Administrator", "Customer Service Specialist"],
-        "signals": ["receptionist", "hotel", "opera pms", "fidelio", "hospitality", "guest relations", "მიმღები"],
-    },
-    {
-        "target_industry": "healthcare_hospital",
-        "detected_industry": "Healthcare & Medical Admin",
-        "primary_role": "Hospital Patient Coordinator & Medical Receptionist",
-        "adjacent_roles": ["Clinic Administrator", "Medical Insurance Coordinator", "Front Desk Coordinator", "Patient Support Specialist"],
-        "signals": ["patient coordinator", "medical receptionist", "hospital", "clinic", "ehr", "emr", "სამედიცინო"],
-    },
-    {
-        "target_industry": "customer_service",
-        "detected_industry": "Customer Support & Client Success",
-        "primary_role": "Customer Service & Client Care Specialist",
-        "adjacent_roles": ["Technical Support Specialist L1/L2", "Client Onboarding Coordinator", "Manual QA / Support Specialist", "Operations Assistant"],
-        "signals": ["customer service", "client care", "zendesk", "intercom", "omnichannel support", "მომხმარებელთა მხარდაჭერა"],
-    },
-    {
-        "target_industry": "software_engineering",
-        "detected_industry": "Software Engineering & Backend",
-        "primary_role": "Junior Software / Python Engineer",
-        "adjacent_roles": ["QA Automation Engineer (SDET)", "Technical Support Engineer L2/L3", "Data & ETL Engineer", "DevOps / Junior Cloud Engineer"],
-        "signals": ["backend developer", "frontend developer", "full stack", "fastapi", "django", "react developer", "პროგრამისტი", "დეველოპერი"],
-    },
-    {
-        "target_industry": "qa_tech",
-        "detected_industry": "IT & Software QA",
-        "primary_role": "QA Automation & Software Test Engineer",
-        "adjacent_roles": ["Technical Support Engineer L2/L3", "Data Quality Analyst", "Junior Python / Automation Developer", "IT Operations Specialist"],
-        "signals": ["qa", "quality assurance", "tester", "playwright", "selenium", "cypress", "pytest", "sdet", "ტესტ"],
-    },
-]
+def normalize_profile_experience_bounds(
+    parsed_skills: Dict[str, Any],
+    raw_markdown: str = "",
+) -> float:
+    """
+    Normalizes legacy `max_allowed_years == 2.0` defaults when candidate years are unstated
+    and ensures `max_allowed_years` and `target_seniority_label` are populated in `parsed_skills`.
+    Returns the resolved `max_allowed_years` float.
+    """
+    raw_exp = parsed_skills.get("years_of_experience")
+    stored_max = parsed_skills.get("max_allowed_years")
+    if stored_max is None or (raw_exp is None and float(stored_max) == 2.0):
+        _, dyn_max, _, dyn_lbl = compute_dynamic_experience_bounds(
+            float(raw_exp) if raw_exp is not None else None,
+            raw_markdown=raw_markdown,
+        )
+        parsed_skills["max_allowed_years"] = dyn_max
+        parsed_skills["target_seniority_label"] = dyn_lbl
+        return float(dyn_max)
+    return float(stored_max)
+
+
+_DOMAIN_PROFILE_CATALOG: List[Dict[str, Any]] = DOMAIN_PROFILE_CATALOG
 
 
 class ProfileService:

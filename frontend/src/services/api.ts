@@ -293,6 +293,16 @@ export const applyProfileImport = (payload: {
     errorMessage: 'Failed to apply reviewed profile import',
   });
 
+export const translateProfileToGeorgian = (): Promise<{
+  status: string;
+  profile_ka: import('../types').GeorgianProfile;
+  generation_mode: string;
+}> =>
+  apiJson('/profile/translate-ka', {
+    method: 'POST',
+    errorMessage: 'Failed to auto-translate profile to Georgian',
+  });
+
 export async function fetchScrapedJobs(
   params?: JobSearchParams | string,
   signal?: AbortSignal
@@ -441,6 +451,8 @@ export const prepareJobEmailPackage = (
 export const auditJob = (params: {
   raw_text?: string;
   job_url?: string;
+  job_title?: string;
+  company?: string;
   variant?: string;
   skills_md_override?: string;
   cv_language?: 'en' | 'ka';

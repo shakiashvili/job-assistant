@@ -19,7 +19,6 @@ from ..db.profile_repository import (
     sanitize_person_name,
     is_corrupted_education_entry,
 )
-from ..services.gemini_service import GEORGIAN_SKILL_TRANSLATIONS
 from ..services.matcher_service import dedupe_skills_case_insensitive
 from ..services.scrapers.base_scraper import sanitize_company_name
 from .ats_checker import check_pdf_ats_parseability
@@ -77,6 +76,9 @@ def _prepare_cv_render_context(
     phone = "" if (not raw_phone or "+000" in raw_phone or re.fullmatch(r"[+\s0()-]+", raw_phone)) else raw_phone
     raw_loc = re.sub(r"[*_`]+", "", _format_candidate_location(candidate.get("location"))).strip()
     loc = _clean_foreign_script_text(raw_loc, cv_language)
+    if is_ka and loc:
+        from .georgian_utils import localize_location_ka
+        loc = localize_location_ka(loc)
     links = candidate.get("links", {}) if isinstance(candidate.get("links"), dict) else {}
     linkedin = str(links.get("linkedin", "")).strip()
     github = str(links.get("github", "")).strip()
@@ -192,7 +194,15 @@ def group_skills_into_ats_buckets(
             ],
             "rel", "Employee Relations & Compliance", "შრომითი ურთიერთობები და ადმინისტრირება",
         )
-    if ind in ("qa_tech", "software_engineering", "data_analytics"):
+    if ind == "data_analytics":
+        return _bucketize(
+            [
+                ("econ", "Analytics, Economics & Research", "ეკონომიკური და ანალიტიკური კომპეტენციები", ("statistic", "econometric", "financial", "macroeconomic", "empirical", "economic", "business process", "requirements", "research", "სტატისტიკ", "ეკონომეტრ", "ფინანს", "მაკროეკონომ", "ემპირიულ", "ანალიზ", "მოთხოვნ")),
+                ("data", "Data Processing & Query Languages", "მონაცემთა დამუშავება და პროგრამირება", ("sql", "postgresql", "mysql", "python", "excel", "power bi", "tableau", "looker", "pandas", "etl", "data", "მონაცემ")),
+            ],
+            "tools", "Analysis & Collaboration Tools", "ანალიზისა და გუნდური მუშაობის ინსტრუმენტები",
+        )
+    if ind in ("qa_tech", "software_engineering"):
         is_qa = ind == "qa_tech"
         rules = [
             ("auto", "Test Automation & Frameworks" if is_qa else "Frameworks & Libraries", "ტესტ-ავტომატიზაცია და ფრეიმვორქები" if is_qa else "ფრეიმვორქები და ბიბლიოთეკები", ("playwright", "selenium", "cypress", "pytest", "robot framework", "appium", "testng", "junit", "webdriver", "react", "next.js", "fastapi", "django", "node", "spring", "pandas", "spark", "ავტომატ")),
@@ -418,12 +428,15 @@ def _format_candidate_languages(candidate: Dict[str, Any], skills_md: str, is_ka
         "ukrainian": "უკრაინული",
         "polish": "პოლონური",
     }
+    from .georgian_utils import localize_proficiency_ka
+
     formatted_parts = []
     for entry in lang_entries[:5]:
         name = entry["language"]
         prof = entry.get("proficiency", "")
         if is_ka:
             name = ka_names.get(name.lower(), name)
+            prof = localize_proficiency_ka(prof) if prof else ""
         formatted_parts.append(f"{name}: {prof}" if prof else name)
 
     return "  |  ".join(formatted_parts)
@@ -433,17 +446,23 @@ def _format_education_row(edu: Dict[str, Any], is_ka: bool) -> Dict[str, Any]:
     """Normalizes a single grouped degree entry into clean header + detail metadata (no duplicates or meta-prose)."""
     if is_corrupted_education_entry(edu):
         return {"title": "", "detail": ""}
+    from .georgian_utils import localize_date_ka, localize_degree_ka, localize_education_text_ka
+
     deg = _clean_foreign_script_text(re.sub(r"[*_`]+", "", str(edu.get("degree") or "")), "ka" if is_ka else "en")
     inst = _clean_foreign_script_text(re.sub(r"[*_`]+", "", str(edu.get("institution") or "")), "ka" if is_ka else "en")
     dates = _clean_foreign_script_text(
         re.sub(r"[*_`]+", "", str(edu.get("dates") or edu.get("graduation_year") or "")),
         "ka" if is_ka else "en",
     )
+    if is_ka:
+        deg = localize_degree_ka(deg)
+        inst = localize_education_text_ka(inst)
+        dates = localize_date_ka(dates)
     if inst.lower() == deg.lower():
         inst = ""
     gpa = _clean_foreign_script_text(edu.get("gpa") or "", "ka" if is_ka else "en")
     mods = [
-        _clean_foreign_script_text(m, "ka" if is_ka else "en")
+        (localize_education_text_ka(_clean_foreign_script_text(m, "ka")) if is_ka else _clean_foreign_script_text(m, "en"))
         for m in (edu.get("modules") or [])
         if str(m).strip()
     ]
@@ -452,7 +471,8 @@ def _format_education_row(edu: Dict[str, Any], is_ka: bool) -> Dict[str, Any]:
         lbl = "შესწავლილი საგნები: " if is_ka else "Subjects & Modules: "
         focus = f"{lbl}{', '.join(mods)}"
     elif edu.get("field_of_study") and str(edu["field_of_study"]).strip().lower() not in (deg.lower(), inst.lower()):
-        focus = _clean_foreign_script_text(edu["field_of_study"], "ka" if is_ka else "en")
+        raw_fos = _clean_foreign_script_text(edu["field_of_study"], "ka" if is_ka else "en")
+        focus = localize_education_text_ka(raw_fos) if is_ka else raw_fos
     if gpa and "gpa" not in focus.lower():
         gpa_str = f"GPA: {gpa}"
         focus = f"{gpa_str}  •  {focus}" if focus else gpa_str
@@ -509,6 +529,9 @@ class CVGeneratorService:
         owner_email: Optional[str] = None,
         vault_override: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
+        cover_letter: str = "",
+        tailored_bullets: Optional[Dict[str, str]] = None,
+        job_description: str = "",
     ) -> Dict[str, Any]:
         """
         Generates tailored PDF, Word (.docx), and HTML CVs from verified candidate ground truth.
@@ -579,6 +602,31 @@ class CVGeneratorService:
         core_skills = dedupe_skills_case_insensitive([str(s) for s in core_skills])
         education = [e for e in (education or []) if not is_corrupted_education_entry(e)]
         candidate["full_name"] = sanitize_person_name(candidate.get("full_name") or "") or sanitize_person_name(parsed_md.get("full_name") or "") or "Candidate"
+        slug_source_name = str(candidate["full_name"])
+
+        # Apply candidate's reviewed Georgian profile (`profile_ka`) and Georgian name transliteration when cv_language == 'ka'
+        profile_ka = gt.get("profile_ka") if (not has_explicit_md_override and isinstance(gt.get("profile_ka"), dict)) else {}
+        if cv_language == "ka":
+            from .georgian_utils import resolve_candidate_name_for_lang
+
+            candidate["full_name"] = resolve_candidate_name_for_lang(candidate, "ka", profile_ka)
+            if isinstance(profile_ka, dict) and profile_ka:
+                if str(profile_ka.get("headline") or "").strip():
+                    candidate["headline"] = str(profile_ka["headline"]).strip()
+                if str(profile_ka.get("location") or "").strip():
+                    loc_ka = str(profile_ka["location"]).strip()
+                    loc_parts_ka = [p.strip() for p in loc_ka.split(",", 1)]
+                    candidate["location"] = {"city": loc_parts_ka[0], "country": loc_parts_ka[1] if len(loc_parts_ka) > 1 else ""}
+                if isinstance(profile_ka.get("languages"), list) and profile_ka["languages"]:
+                    candidate["languages"] = list(profile_ka["languages"])
+                if isinstance(profile_ka.get("skills"), list) and profile_ka["skills"]:
+                    core_skills = dedupe_skills_case_insensitive([str(s) for s in profile_ka["skills"] if str(s).strip()])
+                if isinstance(profile_ka.get("work_history"), list) and profile_ka["work_history"]:
+                    raw_work_history = [dict(w) for w in profile_ka["work_history"] if isinstance(w, dict)]
+                if isinstance(profile_ka.get("education"), list) and profile_ka["education"]:
+                    education = [dict(e) for e in profile_ka["education"] if isinstance(e, dict) and not is_corrupted_education_entry(e)]
+                if not human_summary and str(profile_ka.get("summary") or "").strip():
+                    human_summary = str(profile_ka["summary"]).strip()
 
         # Sanitize target role, company & summary strictly into the target CV language
         clean_job_title = _clean_foreign_script_text(job_title, cv_language) or "Specialist"
@@ -613,23 +661,78 @@ class CVGeneratorService:
                         "cleaned_text": c_b,
                     })
             reordered = _prioritize_job_highlights(cleaned_candidates, target_kws)
-            j_copy["highlights"] = [b for b in reordered if b]
-            j_copy["_source_bullet_meta"] = [orig_id_map.get(b, (f"exp-{job_idx}-b-{idx}", idx)) for idx, b in enumerate(j_copy["highlights"])]
+            tailored_map = tailored_bullets or {}
+            final_reordered: List[str] = []
+            meta_for_job: List[tuple[str, int]] = []
+            for idx, b in enumerate(reordered):
+                if not b:
+                    continue
+                src_id, orig_idx = orig_id_map.get(b, (f"exp-{job_idx}-b-{idx}", idx))
+                rewritten = str(tailored_map.get(src_id) or "").strip()
+                final_reordered.append(rewritten or b)
+                meta_for_job.append((src_id, orig_idx))
+            j_copy["highlights"] = final_reordered
+            j_copy["_source_bullet_meta"] = meta_for_job
             prioritized_wh.append(j_copy)
 
-        # Enforce 100% single-language work history when Georgian CV is explicitly built
-        if cv_language == "ka" and prioritized_wh:
-            from .gemini_service import gemini_service as _gs
-            work_history = []
-            for job in prioritized_wh:
-                j_copy = dict(job)
-                clean_b = clean_bullets(j_copy.get("highlights"))
-                j_copy["highlights"] = _gs.translate_bullets_to_georgian(clean_b) if clean_b else []
-                r_txt = str(j_copy.get("role") or "")
-                r_txt = r_txt.replace("Software QA Intern", "Software QA სტაჟიორი").replace("QA Intern", "QA სტაჟიორი")
-                j_copy["role"] = r_txt
-                work_history.append(j_copy)
+        # Domain-adaptive & Education-first pivot check (e.g., QA candidate applying to Analytics/Public Sector Intern)
+        from .cv_pivot_adapter import adapt_cv_for_vacancy
+
+        base_headline = resolve_candidate_headline(candidate, core_skills, ps)
+        pivot = adapt_cv_for_vacancy(
+            job_title=job_title,
+            company=company,
+            portal=portal,
+            description=job_description,
+            candidate_industry=str(ps.get("target_industry") or "general_professional"),
+            candidate_headline=base_headline,
+            core_skills=core_skills,
+            work_history=prioritized_wh,
+            education=education,
+            required_skills=required_skills,
+            cv_language=cv_language,
+            cv_style=cv_style,
+        )
+        target_domain = str(pivot["target_domain"] or ps.get("target_industry") or "general_professional")
+        education_first = bool(pivot["education_first"])
+        if pivot["is_domain_pivot"]:
+            core_skills = list(pivot["adapted_skills"])
+            prioritized_wh = list(pivot["adapted_work_history"])
+            candidate_headline = str(pivot["adapted_headline"])
+            if not clean_summary or any(
+                qa_tok in clean_summary.lower()
+                for qa_tok in ("qa specialist", "playwright", "selenium", "pytest", "test design", "ტესტირების სპეციალისტი")
+            ):
+                clean_summary = str(pivot["pivot_summary"])
         else:
+            candidate_headline = base_headline
+
+        # Order genuine skills so matched ATS keywords appear first (NO FABRICATION)
+        matched_lower = {s.lower() for s in matched_skills}
+        prioritized_skills = sorted(
+            core_skills,
+            key=lambda s: (0 if any(m in s.lower() or s.lower() in m for m in matched_lower) else 1),
+        )
+
+        # Enforce 100% single-language Georgian CV localization (headline, skills, roles, bullets, degrees, projects)
+        if cv_language == "ka":
+            from .gemini_service import gemini_service as _gs
+            loc_ka = _gs.localize_cv_to_georgian(
+                headline=candidate_headline,
+                skills=prioritized_skills,
+                work_history=prioritized_wh,
+                education=education,
+                projects=projects,
+                industry=target_domain,
+                user_id=resolved_uid,
+            )
+            candidate_headline = loc_ka["headline"] or candidate_headline
+            display_skills = loc_ka["skills"]
+            work_history = loc_ka["work_history"]
+            education = loc_ka["education"]
+            projects = loc_ka["projects"]
+        else:
+            display_skills = prioritized_skills
             work_history = prioritized_wh
 
         bullet_diffs: List[Dict[str, Any]] = []
@@ -644,6 +747,8 @@ class CVGeneratorService:
                 matched_in_b = [kw for kw in target_kws if kw.lower() in f"{orig_text} {final_text}".lower()][:5]
                 if cv_language == "ka" and final_text != orig_text:
                     action = "translated_ka"
+                elif tailored_bullets and src_id in tailored_bullets and final_text != orig_text:
+                    action = "tailored"
                 elif new_idx != orig_idx:
                     action = "prioritized"
                 else:
@@ -659,24 +764,11 @@ class CVGeneratorService:
                     "verified_source": src_id in src_by_id,
                 })
 
-        # Order genuine skills so matched ATS keywords appear first (NO FABRICATION)
-        matched_lower = {s.lower() for s in matched_skills}
-        prioritized_skills = sorted(
-            core_skills,
-            key=lambda s: (0 if any(m in s.lower() or s.lower() in m for m in matched_lower) else 1),
-        )
-
-        if cv_language == "ka":
-            display_skills = [GEORGIAN_SKILL_TRANSLATIONS.get(s, s) for s in prioritized_skills]
-        else:
-            display_skills = prioritized_skills
-
-        candidate_headline = resolve_candidate_headline(candidate, core_skills, ps)
         candidate_headline = _clean_foreign_script_text(candidate_headline, cv_language) or candidate_headline
         safe_company = _clean_foreign_script_text(sanitize_company_name(company, fallback=""), cv_language)
         human_summary = clean_summary
         job_title = clean_job_title
-        clean_full_for_slug = re.sub(r"\([^)]*\)", "", str(candidate.get("full_name", "Candidate"))).strip()
+        clean_full_for_slug = re.sub(r"\([^)]*\)", "", slug_source_name or str(candidate.get("full_name", "Candidate"))).strip()
         cand_slug = ascii_filename_slug(clean_full_for_slug or str(candidate.get("full_name", "Candidate")), default="Candidate", max_len=24)
 
         lang_suffix = "_KA" if cv_language == "ka" else ""
@@ -722,6 +814,8 @@ class CVGeneratorService:
             cv_style=cv_style,
             languages_line=languages_line,
             expected_keywords=matched_skills or display_skills[:8],
+            education_first=education_first,
+            target_domain=target_domain,
         )
 
         comp_cfg = candidate.get("compensation") if isinstance(candidate.get("compensation"), dict) else {}
@@ -753,6 +847,8 @@ class CVGeneratorService:
             "target_company": safe_company or company,
             "cv_language": cv_language,
             "cv_style": cv_style,
+            "education_first": education_first,
+            "target_domain": target_domain,
             "bullet_diffs": bullet_diffs,
             "ats_parse_report": rendered["ats_parse_report"],
         }
@@ -764,7 +860,7 @@ class CVGeneratorService:
             "target_role": candidate_headline,
             "human_tone_summary": human_summary,
             "applicant_summary": human_summary,
-            "cover_letter": motivation_statement,
+            "cover_letter": cover_letter or motivation_statement,
             "motivation_statement": motivation_statement,
             "dou_motivational_letter": dou_motivational_letter,
             "cv_sections": cv_sections,
@@ -794,6 +890,8 @@ class CVGeneratorService:
         cv_style: str,
         languages_line: str,
         expected_keywords: List[str],
+        education_first: bool = False,
+        target_domain: str = "",
     ) -> Dict[str, Any]:
         """Renders HTML, single-column PDF, and DOCX files and runs deterministic ATS verification."""
         pdf_filename, docx_filename, html_filename = f"{base_name}.pdf", f"{base_name}.docx", f"{base_name}.html"
@@ -812,6 +910,8 @@ class CVGeneratorService:
             cv_language=cv_language,
             cv_style=cv_style,
             languages_line=languages_line,
+            education_first=education_first,
+            target_domain=target_domain,
         )
         html_content = self._build_cv_html(**common_kwargs)
         html_path.write_text(html_content, encoding="utf-8")
@@ -999,6 +1099,8 @@ class CVGeneratorService:
         cv_style: str = "tailored",
         candidate_headline: Optional[str] = None,
         languages_line: Optional[str] = None,
+        education_first: bool = False,
+        target_domain: str = "",
     ) -> None:
         """Builds a clean, editable Microsoft Word (.docx) CV in ATS, Recruiter, or Job-Tailored edition."""
         from docx import Document
@@ -1079,17 +1181,19 @@ class CVGeneratorService:
         lbl_summary, lbl_skills, lbl_exp, lbl_proj, lbl_edu, lbl_lang = (
             lbl["summary"], lbl["skills"], lbl["exp"], lbl["proj"], lbl["edu"], lbl["lang"]
         )
+        if education_first:
+            lbl_exp = "რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE"
 
-        if (clean_sum := _clean_foreign_script_text(human_summary, cv_language)):
-            add_section_heading(lbl_summary)
-            p_sum = doc.add_paragraph()
-            p_sum.paragraph_format.space_after = Pt(4)
-            p_sum.paragraph_format.line_spacing = 1.15
-            add_styled_run(p_sum, clean_sum, size=9.8)
-
-        if display_skills:
+        def _render_docx_skills() -> None:
+            if not display_skills:
+                return
             add_section_heading(lbl_skills)
-            grouped = group_skills_into_ats_buckets(display_skills[:60], cv_language=cv_language, headline=role_heading)
+            grouped = group_skills_into_ats_buckets(
+                display_skills[:60],
+                cv_language=cv_language,
+                target_industry=target_domain or None,
+                headline=role_heading,
+            )
             if grouped:
                 for bucket_title, bucket_items in grouped:
                     p_sk = doc.add_paragraph(style="List Bullet")
@@ -1102,7 +1206,9 @@ class CVGeneratorService:
                 p_sk.paragraph_format.space_after = Pt(4)
                 add_styled_run(p_sk, ", ".join(display_skills[:24]), size=9.8)
 
-        if work_history:
+        def _render_docx_experience() -> None:
+            if not work_history:
+                return
             add_section_heading(lbl_exp)
             for job in work_history[:5]:
                 dates = f"{job.get('start_date', '')} – {job.get('end_date', '')}".strip(" –")
@@ -1121,7 +1227,9 @@ class CVGeneratorService:
                     p_b.paragraph_format.line_spacing = 1.12
                     add_styled_run(p_b, str(b))
 
-        if projects:
+        def _render_docx_projects() -> None:
+            if not projects:
+                return
             add_section_heading(lbl_proj)
             for proj in projects[:3]:
                 if not isinstance(proj, dict):
@@ -1142,7 +1250,9 @@ class CVGeneratorService:
                     p_pb.paragraph_format.line_spacing = 1.12
                     add_styled_run(p_pb, _clean_foreign_script_text(b, cv_language))
 
-        if education or certifications:
+        def _render_docx_education() -> None:
+            if not (education or certifications):
+                return
             add_section_heading(lbl_edu)
             for edu in (education or []):
                 row = _format_education_row(edu, is_ka)
@@ -1157,6 +1267,24 @@ class CVGeneratorService:
                     p_c = doc.add_paragraph(style="List Bullet")
                     p_c.paragraph_format.space_after = Pt(2)
                     add_styled_run(p_c, cert_c)
+
+        if (clean_sum := _clean_foreign_script_text(human_summary, cv_language)):
+            add_section_heading(lbl_summary)
+            p_sum = doc.add_paragraph()
+            p_sum.paragraph_format.space_after = Pt(4)
+            p_sum.paragraph_format.line_spacing = 1.15
+            add_styled_run(p_sum, clean_sum, size=9.8)
+
+        if education_first:
+            _render_docx_education()
+            _render_docx_skills()
+            _render_docx_experience()
+            _render_docx_projects()
+        else:
+            _render_docx_skills()
+            _render_docx_experience()
+            _render_docx_projects()
+            _render_docx_education()
 
         if (langs_line := languages_line or _format_candidate_languages(candidate, "", is_ka)):
             add_section_heading(lbl_lang)
@@ -1182,6 +1310,8 @@ class CVGeneratorService:
         candidate_headline: Optional[str] = None,
         cv_style: str = "tailored",
         languages_line: Optional[str] = None,
+        education_first: bool = False,
+        target_domain: str = "",
     ) -> None:
         """
         Generates a clean, ATS-compliant single-column PDF resume using ReportLab:
@@ -1293,6 +1423,8 @@ class CVGeneratorService:
         lbl_summary, lbl_skills, lbl_exp, lbl_proj, lbl_edu, lbl_lang = (
             lbl["summary"], lbl["skills"], lbl["exp"], lbl["proj"], lbl["edu"], lbl["lang"]
         )
+        if education_first:
+            lbl_exp = "რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE"
 
         story = []
 
@@ -1310,11 +1442,17 @@ class CVGeneratorService:
             story.append(Paragraph(f"<b>{lbl_summary}</b>", sec_title_style))
             story.append(Paragraph(_format_pdf_mixed_script(clean_sum_pdf, font_name, GEORGIAN_PDF_FONT_NAME), body_style))
 
-        # 3. Profession-Adaptive ATS Skills Matrix
-        if display_skills:
+        def _append_pdf_skills() -> None:
+            if not display_skills:
+                return
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=3, spaceAfter=3))
             story.append(Paragraph(f"<b>{lbl_skills}</b>", sec_title_style))
-            grouped_pdf = group_skills_into_ats_buckets(display_skills[:60], cv_language=cv_language, headline=role_display)
+            grouped_pdf = group_skills_into_ats_buckets(
+                display_skills[:60],
+                cv_language=cv_language,
+                target_industry=target_domain or None,
+                headline=role_display,
+            )
             if grouped_pdf:
                 for b_title, b_items in grouped_pdf:
                     items_esc = ", ".join(_format_pdf_mixed_script(x, font_name, GEORGIAN_PDF_FONT_NAME) for x in b_items)
@@ -1323,8 +1461,9 @@ class CVGeneratorService:
                 skills_text = " • ".join(_format_pdf_mixed_script(s, font_name, GEORGIAN_PDF_FONT_NAME) for s in display_skills[:20])
                 story.append(Paragraph(skills_text, body_style))
 
-        # 4. Work Experience (only rendered when candidate has verified roles)
-        if work_history:
+        def _append_pdf_experience() -> None:
+            if not work_history:
+                return
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=3, spaceAfter=3))
             story.append(Paragraph(f"<b>{lbl_exp}</b>", sec_title_style))
             for job in work_history[:5]:
@@ -1339,8 +1478,9 @@ class CVGeneratorService:
                     story.append(Paragraph(f"• {_format_pdf_mixed_script(str(b), font_name, GEORGIAN_PDF_FONT_NAME)}", bullet_style))
                 story.append(Spacer(1, 2.5))
 
-        # 5. Relevant Projects (when present)
-        if projects:
+        def _append_pdf_projects() -> None:
+            if not projects:
+                return
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=3, spaceAfter=3))
             story.append(Paragraph(f"<b>{lbl_proj}</b>", sec_title_style))
             for proj in projects[:3]:
@@ -1358,8 +1498,9 @@ class CVGeneratorService:
                 for b in clean_bullets(proj.get("highlights"))[:3]:
                     story.append(Paragraph(f"• {_format_pdf_mixed_script(_clean_foreign_script_text(b, cv_language), font_name, GEORGIAN_PDF_FONT_NAME)}", bullet_style))
 
-        # 6. Grouped Education & Specialized Training
-        if education or certifications:
+        def _append_pdf_education() -> None:
+            if not (education or certifications):
+                return
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=4, spaceAfter=4))
             story.append(Paragraph(f"<b>{lbl_edu}</b>", sec_title_style))
             for edu in (education or []):
@@ -1373,6 +1514,17 @@ class CVGeneratorService:
                 cert_c = _clean_foreign_script_text(cert, cv_language)
                 if cert_c:
                     story.append(Paragraph(f"• {_format_pdf_mixed_script(cert_c, font_name, GEORGIAN_PDF_FONT_NAME)}", body_style))
+
+        if education_first:
+            _append_pdf_education()
+            _append_pdf_skills()
+            _append_pdf_experience()
+            _append_pdf_projects()
+        else:
+            _append_pdf_skills()
+            _append_pdf_experience()
+            _append_pdf_projects()
+            _append_pdf_education()
 
         # 7. Spoken Languages ONLY
         lang_line = languages_line or _format_candidate_languages(candidate, "", is_ka)
@@ -1398,6 +1550,8 @@ class CVGeneratorService:
         candidate_headline: Optional[str] = None,
         cv_style: str = "tailored",
         languages_line: Optional[str] = None,
+        education_first: bool = False,
+        target_domain: str = "",
     ) -> str:
         is_ka = cv_language == "ka"
 
@@ -1427,7 +1581,12 @@ class CVGeneratorService:
             lbl["summary"], lbl["skills"], lbl["exp"], lbl["proj"], lbl["edu"], lbl["lang"]
         )
 
-        grouped_html = group_skills_into_ats_buckets(display_skills[:60], cv_language=cv_language, headline=ctx["role_heading"])
+        grouped_html = group_skills_into_ats_buckets(
+            display_skills[:60],
+            cv_language=cv_language,
+            target_industry=target_domain or None,
+            headline=ctx["role_heading"],
+        )
         if grouped_html:
             skills_badges = "".join(
                 f'<div style="font-size:11.5px; margin-bottom:4px;"><strong>{esc(b_t)}:</strong> '
@@ -1458,7 +1617,8 @@ class CVGeneratorService:
               </ul>
             </div>
             """
-        exp_section = f'<div class="section-title">{lbl_exp}</div>\n{exp_blocks}' if exp_blocks else ""
+        exp_label_html = ("რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE") if education_first else lbl_exp
+        exp_section = f'<div class="section-title">{exp_label_html}</div>\n{exp_blocks}' if exp_blocks else ""
 
         proj_section = ""
         if projects:
@@ -1499,6 +1659,14 @@ class CVGeneratorService:
             f'<div class="section-title">{lbl_lang}</div><div style="font-size:12px; color:#334155;">{esc(lang_line_html)}</div>'
             if lang_line_html
             else ""
+        )
+
+        edu_section_html = f'<div class="section-title">{lbl_edu}</div>\n{edu_blocks}' if edu_blocks else ""
+        skills_section_html = f'<div class="section-title">{lbl_skills}</div>\n<div>{skills_badges}</div>'
+        body_sections_html = (
+            f"{edu_section_html}\n\n    {skills_section_html}\n\n    {exp_section}\n\n    {proj_section}"
+            if education_first
+            else f"{skills_section_html}\n\n    {exp_section}\n\n    {proj_section}\n\n    {edu_section_html}"
         )
 
         return f"""<!DOCTYPE html>
@@ -1552,15 +1720,7 @@ class CVGeneratorService:
     <div class="section-title">{lbl_summary}</div>
     <p class="summary">{esc(_clean_foreign_script_text(human_summary, cv_language))}</p>
 
-    <div class="section-title">{lbl_skills}</div>
-    <div>{skills_badges}</div>
-
-    {exp_section}
-
-    {proj_section}
-
-    <div class="section-title">{lbl_edu}</div>
-    {edu_blocks}
+    {body_sections_html}
 
     {lang_section}
   </div>
@@ -1630,48 +1790,104 @@ class CVGeneratorService:
         links = candidate.get("links", {}) if isinstance(candidate.get("links"), dict) else {}
         cand_linkedin = str(links.get("linkedin") or "").strip(" -\t\r\n")
 
+        from .cv_pivot_adapter import adapt_cv_for_vacancy, detect_vacancy_target_domain, resolve_auto_cv_language
+        from .georgian_utils import resolve_candidate_name_for_lang
+        from .groundedness_guard import check_language_purity
+        from .narrative_fallback import build_deterministic_narrative_pack
+
         target_industry = str(ps.get("target_industry") or "general_professional").lower()
         detected_industry = str(ps.get("detected_industry") or ps.get("primary_role") or target_industry)
-        is_tech_profile = target_industry in ("qa_tech", "software_engineering", "data_analytics")
-
-        ka_chars = len(re.findall(r"[\u10A0-\u10FF]", f"{job_title}\n{description}"))
-        is_tech_role = is_tech_profile and any(
-            kw in f"{job_title}\n{description[:900]}".lower()
-            for kw in ["qa", "quality assurance", "tester", "test", "sdet", "automation", "developer", "engineer", "software", "analyst", "ტესტ", "ავტომატიზ", "დეველოპ", "პროგრამ"]
+        cv_lang, cover_lang = resolve_auto_cv_language(
+            requested_language=cv_language,
+            job_title=job_title,
+            description=description,
+            portal=portal,
+            company=company,
+            candidate_industry=target_industry,
         )
-        cover_lang = "ka" if ka_chars >= 25 else "en"
-        if cv_language == "auto":
-            # Technical roles always generate crisp English CV (no mixed language bullets);
-            # non-technical Georgian roles use 100% Georgian CV. Cover letter follows job posting language.
-            cv_lang = "en" if is_tech_role else cover_lang
-        else:
-            cv_lang = cv_language
-            cover_lang = cv_language if cv_language in ("en", "ka") else cover_lang
+        profile_ka = gt.get("profile_ka") if (not has_explicit_override and isinstance(gt.get("profile_ka"), dict)) else {}
+        cand_name_for_letter = resolve_candidate_name_for_lang(candidate, cover_lang, profile_ka)
+        cand_name_for_subject = resolve_candidate_name_for_lang(candidate, cover_lang, profile_ka)
+        vacancy_domain = detect_vacancy_target_domain(
+            job_title=job_title,
+            description=description,
+            portal=portal,
+            company=company,
+            fallback_industry=target_industry,
+        )
 
         req_skills = matcher_service.extract_job_requirements(job_title, description)
-        matched = [
+        matched_exact = [
             r for r in req_skills if any(r.lower() in c.lower() or c.lower() in r.lower() for c in cand_skills)
-        ] or cand_skills[:6]
+        ]
+        if matched_exact:
+            matched = matched_exact
+        elif vacancy_domain != "qa_tech":
+            qa_noise_low = (
+                "playwright", "selenium", "cypress", "pytest", "vividus", "testrail",
+                "allure", "test case", "test plan", "regression", "uat", "postman",
+                "typescript", "rest api", "stlc", "smoke", "retest",
+            )
+            matched = [s for s in cand_skills if not any(q in s.lower() for q in qa_noise_low)][:6] or cand_skills[:6]
+        else:
+            matched = cand_skills[:6]
         missing = [r for r in req_skills if r not in matched]
+
+        # Single Source of Truth: pre-compute adapted CV structure so Cover Letter NEVER cites omitted employers/skills
+        pre_pivot = adapt_cv_for_vacancy(
+            job_title=job_title,
+            company=company,
+            portal=portal,
+            description=description,
+            candidate_industry=target_industry,
+            candidate_headline=resolve_candidate_headline(candidate, cand_skills, ps),
+            core_skills=cand_skills,
+            work_history=list(gt.get("work_history") or []),
+            education=[e for e in (gt.get("education") or []) if not is_corrupted_education_entry(e)],
+            required_skills=req_skills,
+            cv_language=cv_lang,
+            cv_style=cv_style,
+        )
+        ssot_work_history = list(pre_pivot["adapted_work_history"])
+        ssot_skills = list(pre_pivot["adapted_skills"])
+        ssot_education = [e for e in (gt.get("education") or []) if not is_corrupted_education_entry(e)]
+        ssot_cv_payload = {
+            "headline": pre_pivot["adapted_headline"],
+            "target_domain": vacancy_domain,
+            "education_first": bool(pre_pivot["education_first"]),
+            "skills": ssot_skills[:14],
+            "work_history": [
+                {
+                    "company": str(w.get("company") or ""),
+                    "role": str(w.get("role") or ""),
+                    "highlights": list(w.get("highlights") or [])[:2],
+                }
+                for w in ssot_work_history
+                if isinstance(w, dict)
+            ],
+            "education": ssot_education[:2],
+        }
 
         narratives = gemini_service.craft_human_tone_narratives(
             job_details={
                 "title": job_title,
                 "company": company,
                 "portal": portal,
-                "industry": target_industry,
+                "industry": vacancy_domain,
                 "required_skills": req_skills,
                 "summary": (description or "")[:1600],
-                "description": (description or "")[:2000],
-                "work_history": gt.get("work_history") or [],
-                "education": gt.get("education") or [],
+                "description": (description or "")[:4200],
+                "work_history": ssot_work_history,
+                "education": ssot_education,
             },
             skills_md=skills_md,
-            matched_skills=matched,
+            matched_skills=matched if not pre_pivot["is_domain_pivot"] else ssot_skills[:6],
             missing_skills=missing,
             cv_language=cv_lang,
-            candidate_name=cand_name,
+            candidate_name=cand_name_for_letter,
             letter_language=cover_lang,
+            user_id=resolved_uid,
+            adapted_cv_json=ssot_cv_payload,
         )
 
         cv_res = self.generate_vacancy_cv(
@@ -1683,6 +1899,8 @@ class CVGeneratorService:
             human_summary=narratives["human_tone_summary"],
             motivation_statement=narratives["motivation_statement"],
             dou_motivational_letter=narratives["dou_motivational_letter"],
+            cover_letter=narratives.get("cover_letter", ""),
+            tailored_bullets=narratives.get("tailored_bullets") or None,
             skills_md_override=skills_md,
             cv_language=cv_lang,
             cv_style=cv_style,
@@ -1690,6 +1908,7 @@ class CVGeneratorService:
             owner_email=owner_email,
             vault_override=gt,
             user_id=resolved_uid,
+            job_description=description,
         )
 
         # Clean subject & sanitize company (never address location strings, portal chrome, or foreign-script leaks)
@@ -1698,25 +1917,8 @@ class CVGeneratorService:
             cover_lang,
         )
 
-        # Dynamic target domain identification: never leak QA terms into non-tech roles
-        target_role_lower = f"{job_title} {description[:500]}".lower()
-        domain_rules = (
-            ("technical_support", ("მხარდაჭერ", "მონიტორინგ", "support", "monitoring", "helpdesk", "service desk", "it support")),
-            ("receptionist_hospitality", ("რეცეფციონ", "რეგისტრატორ", "მიმღებ", "reception", "front desk", "hospitality", "hotel", "სასტუმრო")),
-            ("healthcare_hospital", ("პაციენტ", "კლინიკ", "საავადმყოფ", "სამედიცინო", "patient", "clinic", "hospital", "medical")),
-            ("customer_service", ("მომხმარებელ", "ქოლ-ცენტრ", "operator", "customer", "call center", "client service")),
-            ("logistics_supply_chain", ("ლოჯისტიკ", "საწყობ", "მარაგ", "ტვირთ", "logistics", "supply chain", "procurement", "warehouse")),
-            ("finance_accounting", ("ბუღალტერ", "ფინანს", "აუდიტ", "accountant", "finance", "accounting", "auditor")),
-            ("marketing_growth", ("მარკეტინგ", "marketing", "smm", "content")),
-            ("sales_bd", ("გაყიდვ", "sales", "account executive", "business development")),
-            ("hr_recruiting", ("ადამიანური რესურს", "რეკრუტ", "human resources", "recruiter", "talent acquisition", "hr generalist", "hrbp", "people operations")),
-            ("public_admin_legal", ("იურისტ", "საჯარო", "lawyer", "legal counsel", "compliance", "public administration")),
-            ("qa_tech", ("qa", "quality assurance", "tester", "ტესტ", "ავტომატიზ", "test engineer")),
-        )
-        effective_domain = next(
-            (dom for dom, kws in domain_rules if any(w in target_role_lower for w in kws)),
-            "receptionist_hospitality" if target_industry == "hospitality_reception" else target_industry,
-        )
+        # Use the exact vacancy target domain (never fall back to candidate's legacy QA domain!)
+        effective_domain = vacancy_domain
 
         clean_subject = ""
         if email_subject_template:
@@ -1727,61 +1929,54 @@ class CVGeneratorService:
             ):
                 clean_subject = f"{job_title} — {cand_name}"
         if not clean_subject:
-            clean_subject = f"{job_title} — {cand_name}" if cover_lang == "ka" else f"Application for {job_title} — {cand_name}"
+            clean_subject = f"{job_title} — {cand_name_for_subject}" if cover_lang == "ka" else f"Application for {job_title} — {cand_name_for_subject}"
 
-        contact_footer = "\n".join(x for x in [cand_name, cand_phone, cand_linkedin] if x and x != "-")
+        contact_footer = "\n".join(x for x in [cand_name_for_letter, cand_phone, cand_linkedin] if x and x != "-")
         is_non_tech_domain = effective_domain not in ("qa_tech", "technical_support", "software_engineering", "data_analytics")
-        if is_non_tech_domain:
-            tech_noise = {"playwright", "selenium", "cypress", "appium", "pytest", "junit", "postman", "jmeter", "webdriver", "qa", "automation", "regression", "api testing", "test cases"}
+
+        # Single Source of Truth: derive letter skills, companies, proof bullets, and education STRICTLY from the generated CV sections!
+        gen_sections = cv_res.get("cv_sections") or {}
+        gen_work_entries = [w for w in (gen_sections.get("work_history") or []) if isinstance(w, dict)]
+        gen_edu_entries = [e for e in (gen_sections.get("education") or []) if isinstance(e, dict) and not is_corrupted_education_entry(e)]
+        gen_skills = [str(s) for s in (gen_sections.get("skills") or []) if str(s).strip()]
+
+        if pre_pivot["is_domain_pivot"]:
+            effective_matched = ssot_skills[:6]
+        elif is_non_tech_domain:
+            tech_noise = {"playwright", "selenium", "cypress", "appium", "pytest", "junit", "postman", "jmeter", "webdriver", "qa", "automation", "regression", "api testing", "test cases", "uat"}
             clean_matched = [r for r in matched if not any(t in r.lower() for t in tech_noise)]
-            clean_cand_skills = [s for s in cand_skills if not any(t in s.lower() for t in tech_noise)]
-            skills_highlight = ", ".join((clean_matched or clean_cand_skills)[:5]) or (
-                "ანალიტიკური აზროვნება, ორგანიზებულობა, პროფესიული კომუნიკაცია"
+            clean_cand_skills = [s for s in gen_skills if not any(t in s.lower() for t in tech_noise)]
+            effective_matched = (clean_matched or clean_cand_skills)[:5] or (
+                ["ანალიტიკური აზროვნება", "ორგანიზებულობა", "პროფესიული კომუნიკაცია"]
                 if cover_lang == "ka"
-                else "cross-functional coordination, analytical execution, stakeholder communication"
+                else ["cross-functional coordination", "analytical execution", "stakeholder communication"]
             )
         else:
-            skills_highlight = ", ".join((matched or cand_skills)[:6])
+            effective_matched = (matched or gen_skills or cand_skills)[:6]
 
-        work_companies = list(dict.fromkeys(c for w in (gt.get("work_history") or []) if (c := sanitize_company_name(w.get("company"), fallback=""))))
-        companies_phrase = ", ".join(work_companies[:3])
+        work_companies = list(dict.fromkeys(c for w in gen_work_entries if (c := sanitize_company_name(w.get("company"), fallback=""))))
         raw_exp_years = ps.get("years_of_experience") if ps.get("years_of_experience") is not None else candidate.get("experience_years")
         exp_years: Optional[float] = float(raw_exp_years) if raw_exp_years is not None else None
 
-        domain_focus = {
-            "technical_support": (("ტექნიკური მხარდაჭერისა და მონიტორინგის მიმართულებით", "ინციდენტების დიაგნოსტიკას (SQL, Jira, API) და მოთხოვნების სწრაფ მოგვარებას", "სისტემების სტაბილურ მუშაობასა და ტექნიკურ მხარდაჭერაში"), ("technical support, systems monitoring, and incident triage", "diagnosing system logs, validating API/SQL flows, and resolving escalations within SLA", "support responsiveness and system reliability")),
-            "receptionist_hospitality": (("სტუმარმასპინძლობის და Front Desk ოპერაციების სფეროში", "სტუმრების მიღებას, ჯავშნების კოორდინაციას და პროფესიონალურ კომუნიკაციას", "სერვისის ხარისხისა და სტუმრების კმაყოფილების ზრდაში"), ("front office operations and guest relations", "delivering seamless check-ins, reservation coordination, and multilingual hospitality", "guest satisfaction and smooth front-desk operations")),
-            "healthcare_hospital": (("პაციენტთა კოორდინაციისა და სამედიცინო ადმინისტრირების მიმართულებით", "პაციენტების მიღებას, სადაზღვევო პროცესებისა და განრიგის ზუსტ მართვას", "კლინიკის ადმინისტრაციული პროცესების გამართულობაში"), ("patient coordination and clinical administration", "managing patient intake, scheduling, and insurance authorizations accurately", "patient service quality and smooth clinic workflows")),
-            "customer_service": (("მომხმარებელთა მომსახურებისა და კომუნიკაციის მიმართულებით", "მომართვების სწრაფ გადაჭრას და CRM სისტემების ეფექტურ მართვას", "მომხმარებელთა გამოცდილების გაუმჯობესებაში"), ("customer support and client operations", "resolving escalations cleanly across chat, phone, and CRM channels", "support responsiveness and client retention")),
-            "logistics_supply_chain": (("ლოჯისტიკისა და მიწოდების ჯაჭვის კოორდინაციის მიმართულებით", "ტვირთების კოორდინაციას, მარაგებისა და დოკუმენტაციის კონტროლს", "ლოჯისტიკური ოპერაციების სისწრაფესა და სიზუსტეში"), ("logistics, procurement, and supply chain operations", "coordinating shipments, supplier schedules, inventory tracking, and customs docs", "supply chain efficiency and on-time delivery")),
-            "finance_accounting": (("ფინანსების, ბუღალტერიისა და ანალიტიკის მიმართულებით", "ფინანსურ აღრიცხვას, რეპორტინგის მომზადებასა და მონაცემების კონტროლს", "ფინანსური პროცესების სიზუსტეში"), ("finance, accounting, and analytical reporting", "maintaining accurate financial reconciliations, reporting, and compliance controls", "financial accuracy and operational clarity")),
-            "marketing_growth": (("მარკეტინგისა და ციფრული კამპანიების მიმართულებით", "კამპანიების დაგეგმვას, კონტენტის მართვასა და შედეგების ანალიტიკას", "მარკეტინგული მიზნების მიღწევაში"), ("digital marketing and campaign growth", "planning acquisition campaigns, content workflows, and conversion analytics", "brand reach and measurable growth")),
-            "sales_bd": (("გაყიდვებისა და ბიზნესის განვითარების მიმართულებით", "პარტნიორებთან ურთიერთობების მართვასა და მოლაპარაკებების წარმოებას", "გაყიდვებისა და კლიენტთა ბაზის ზრდაში"), ("B2B sales and account management", "building client pipelines, managing onboarding, and hitting revenue targets", "client acquisition and revenue execution")),
-            "hr_recruiting": (("ადამიანური რესურსებისა და რეკრუტინგის მიმართულებით", "შერჩევის პროცესების წარმართვასა და ონბორდინგის კოორდინაციას", "ძლიერი გუნდის ჩამოყალიბებაში"), ("human resources, talent acquisition, and people operations", "managing hiring pipelines, onboarding, and structured HR policies", "hiring quality and team retention")),
-            "public_admin_legal": (("სამართლებრივი მხარდაჭერისა და საჯარო ადმინისტრირების მიმართულებით", "ხელშეკრულებების ანალიზს, შესაბამისობის კონტროლსა და დოკუმენტაციის წარმოებას", "სამართლებრივ სიზუსტეში"), ("legal analysis, compliance, and public administration", "reviewing contracts, ensuring regulatory alignment, and maintaining legal documentation", "compliance accuracy and institutional governance")),
-            "qa_tech": (("QA ავტომატიზაციასა და API/Manual ტესტირებაში", "რეგრესიული ტესტების შექმნას, REST API შემოწმებასა და ხარვეზების ადრეულ აღმოჩენას", "პროდუქტის ხარისხის სტაბილურობაში"), ("QA automation and manual/API test engineering", "automating regression coverage, validating REST APIs, and catching defects before release", "release confidence and test stability")),
-        }
-        ka_tuple, en_tuple = domain_focus.get(
-            effective_domain,
-            (
-                (f"{detected_industry}-ის მიმართულებით", f"სამუშაო პროცესების გამართულ შესრულებას ({skills_highlight})", "გუნდის ოპერაციულ ეფექტიანობაში"),
-                (detected_industry, f"executing day-to-day workflows reliably using {skills_highlight}", "your team's operational quality and goals"),
-            ),
-        )
-
         def _finalize_ai_letter(raw_text: str) -> str:
+            from .georgian_utils import inflect_georgian_genitive, shorten_org_name_ka
+
             cleaned = (raw_text or "").strip()
             cand_email = str(candidate.get("email") or "").strip()
             if cand_email:
                 cleaned = cleaned.replace(cand_email, "").strip()
             cleaned = re.sub(r"\n+(?:Best regards|Sincerely|Kind regards|Warm regards|პატივისცემით),?\s*\n+[\s\S]*$", "", cleaned, flags=re.I).strip()
-            if cover_lang == "ka" and real_company and f"მოგესალმებით, {real_company}-ის გუნდს" not in cleaned:
-                cleaned = f"მოგესალმებით, {real_company}-ის გუნდს,\n\n{cleaned}"
+            if cover_lang == "ka" and real_company:
+                short_org, _ = shorten_org_name_ka(real_company)
+                if not cleaned.startswith("მოგესალმებით"):
+                    if len(short_org) > 32 or (portal or "").lower() == "hr.gov.ge":
+                        cleaned = f"მოგესალმებით,\n\n{cleaned}"
+                    else:
+                        cleaned = f"მოგესალმებით, {inflect_georgian_genitive(short_org)} გუნდს,\n\n{cleaned}"
             closing = f"პატივისცემით,\n{contact_footer}" if cover_lang == "ka" else f"Best regards,\n{contact_footer}"
             return f"{cleaned}\n\n{closing}".strip()
 
-        # Gather verified work highlights & education for rich, non-repetitive, recruiter-grade letters
-        work_entries = [w for w in (gt.get("work_history") or []) if isinstance(w, dict)]
+        work_entries = gen_work_entries
         letter_kws = [k.lower() for k in (req_skills + matched + re.findall(r"[A-Za-z]{3,}", f"{job_title} {real_company}")) if k]
         ranked_bullets: List[tuple[str, str]] = []
         for w in work_entries:
@@ -1792,7 +1987,6 @@ class CVGeneratorService:
                     ranked_bullets.append((w_comp or w_role, b.rstrip(".")))
         if ranked_bullets and letter_kws:
             ranked_bullets.sort(key=lambda pair: (-sum(1 for kw in letter_kws if kw in pair[1].lower()), len(pair[1])))
-        # Prefer 2 distinct employers in the cover letter so proof points showcase breadth
         top_proof_bullets: List[tuple[str, str]] = []
         seen_proof_comps: set[str] = set()
         for pair in ranked_bullets:
@@ -1809,7 +2003,7 @@ class CVGeneratorService:
                     if len(top_proof_bullets) == 2:
                         break
 
-        clean_edu_entries = [e for e in (gt.get("education") or []) if not is_corrupted_education_entry(e)]
+        clean_edu_entries = gen_edu_entries
         edu_by_inst: Dict[str, List[str]] = {}
         edu_labels: List[str] = []
         for e in clean_edu_entries[:2]:
@@ -1820,152 +2014,48 @@ class CVGeneratorService:
             elif d_s or i_s:
                 edu_labels.append(d_s or i_s)
         for inst_k, deg_list in edu_by_inst.items():
-            edu_labels.append(f"{' and '.join(deg_list)} at {inst_k}")
+            joiner = " და " if cover_lang == "ka" else " and "
+            edu_labels.append(f"{joiner.join(deg_list)} — {inst_k}" if cover_lang == "ka" else f"{joiner.join(deg_list)} at {inst_k}")
         edu_phrase = "; ".join(edu_labels)
 
         is_bank_or_fin_target = any(
             w in f"{real_company} {job_title} {description[:600]}".lower()
             for w in ("bank", "procredit", "tbc", "bog", "fintech", "financial", "payment", "ბანკ", "ფინანს")
         )
-        has_econ_edu = any(w in edu_phrase.lower() for w in ("economic", "finance", "business", "ეკონომიკ", "ფინანს"))
-        has_distinct_reqs = bool(req_skills) and {r.lower() for r in req_skills[:5]} != {m.lower() for m in (matched or cand_skills)[:6]}
 
         ai_cover = (narratives.get("cover_letter") or "").strip()
         ai_motiv = (narratives.get("dou_motivational_letter") or "").strip()
-        if gemini_service.is_available and (len(ai_cover) >= 320 or len(ai_motiv) >= 320):
-            cover_letter = _finalize_ai_letter(ai_cover if len(ai_cover) >= 320 else ai_motiv)
-            motivational_letter = _finalize_ai_letter(ai_motiv if len(ai_motiv) >= 320 else ai_cover)
-        elif cover_lang == "ka":
-            ka_area, ka_action, ka_goal = ka_tuple
-            salutation = f"მოგესალმებით, {real_company}-ის გუნდს," if real_company else "მოგესალმებით, გუნდს,"
-            hook_company = f"{real_company}-ში" if real_company else "თქვენს კომპანიაში"
-            cta_company = f"{real_company}-ის" if real_company else "თქვენი გუნდის"
-            req_clause = (
-                f"ვაკანსიაში გამოკვეთილი მოთხოვნები ({', '.join(req_skills[:5])}) პირდაპირ ემთხვევა ჩემს პრაქტიკულ გამოცდილებას {ka_area}."
-                if has_distinct_reqs
-                else f"ჩემი პრაქტიკული გამოცდილება {ka_area} და სისტემური მიდგომა პირდაპირ შეესაბამება აღნიშნული პოზიციის ამოცანებს."
-            )
-            exp_origin = f"{companies_phrase}-ში მუშაობისას" if companies_phrase else "პრაქტიკული პროექტებისა და გამოცდილების განმავლობაში"
-            if top_proof_bullets:
-                b_ka = "; ".join(f"{comp}: {txt}" if comp else txt for comp, txt in top_proof_bullets)
-                proof_para = (
-                    f"{exp_origin} ყოველდღიურად ვიყენებდი {skills_highlight} — ვფარავდი {ka_action}. "
-                    f"კონკრეტული გამოცდილებიდან გამოვარჩევდი: {b_ka}."
-                )
-            else:
-                proof_para = f"{exp_origin} პრაქტიკულად გამოვიყენე {skills_highlight}, რაც მოიცავდა {ka_action}."
-            edu_ka_para = ""
-            if edu_phrase:
-                fin_ka = " რაც განსაკუთრებით ღირებულია საბანკო და კრიტიკული ბიზნეს-ლოგიკის სისტემების ტესტირებისას." if (is_bank_or_fin_target and has_econ_edu) else "."
-                edu_ka_para = f"აკადემიური საფუძველი ({edu_phrase}) მაძლევს ძლიერ ანალიტიკურ და რაოდენობრივ აზროვნებას{fin_ka}"
-            gap_ka = f" რაც შეეხება დამატებით მიმართულებებს ({', '.join(missing[:2])}), ჩემი არსებული ტექნიკური საფუძველი უზრუნველყოფს სწრაფ ონბორდინგს." if missing and not is_non_tech_domain else ""
-            third_ka = f"{edu_ka_para}{gap_ka}".strip()
+        ai_email = (narratives.get("email_body") or "").strip()
+        generation_mode = str(narratives.get("generation_mode") or "deterministic_fallback")
+        fallback_reason = narratives.get("fallback_reason")
 
-            paragraphs_ka = [
-                salutation,
-                f"დიდი ინტერესით გიგზავნით განაცხადს „{job_title}“ პოზიციაზე {hook_company}. {req_clause}",
-                proof_para,
-            ]
-            if third_ka:
-                paragraphs_ka.append(third_ka)
-            paragraphs_ka.append(
-                f"თანდართულია პოზიციისთვის მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები შევუერთდე {cta_company} გუნდს, წვლილი შევიტანო {ka_goal} და გასაუბრებაზე დეტალურად განვიხილო ჩემი გამოცდილება."
-            )
-            paragraphs_ka.append(f"პატივისცემით,\n{contact_footer}")
-            cover_letter = "\n\n".join(paragraphs_ka)
-            motiv_paragraphs_ka = [
-                salutation,
-                f"განსაკუთრებული მოტივაციით გიგზავნით სამოტივაციო წერილს „{job_title}“ პოზიციაზე {hook_company}. ჩემთვის მნიშვნელოვანია იმ გუნდში მუშაობა, სადაც ხარისხი, სიზუსტე და პასუხისმგებლობა მთავარი პრიორიტეტია.",
-                proof_para,
-                *( [third_ka] if third_ka else [] ),
-                f"დარწმუნებული ვარ, ჩემი გამოცდილება ({skills_highlight}) და სწრაფი განვითარების მოტივაცია მნიშვნელოვან ღირებულებას შეუქმნის {cta_company} გუნდს ({ka_goal}). თანდართულია ჩემი რეზიუმე (CV) და მოხარული ვიქნები გასაუბრებაზე შეხვედრით.",
-                f"პატივისცემით,\n{contact_footer}",
-            ]
-            motivational_letter = "\n\n".join(motiv_paragraphs_ka)
+        if generation_mode == "llm" and (len(ai_cover) >= 240 or len(ai_motiv) >= 240):
+            cover_letter = _finalize_ai_letter(ai_cover if len(ai_cover) >= 240 else ai_motiv)
+            motivational_letter = _finalize_ai_letter(ai_motiv if len(ai_motiv) >= 240 else ai_cover)
+            email_body = _finalize_ai_letter(ai_email or cover_letter)
+            fallback_reason = None
         else:
-            en_area, en_action, en_goal = en_tuple
-            salutation = f"Dear {real_company} Hiring Team," if real_company else "Dear Hiring Team,"
-            target_phrase = f"at {real_company}" if real_company else "with your team"
-            cta_team = f"{real_company}'s" if real_company else "your team's"
-            exp_intro = (
-                f"Backed by {exp_years:g} years of verified experience across {companies_phrase}"
-                if (exp_years is not None and companies_phrase)
-                else (
-                    f"With hands-on experience across {companies_phrase}"
-                    if companies_phrase
-                    else f"With verified hands-on experience in {en_area}"
-                )
+            generation_mode = "deterministic_fallback"
+            fallback_reason = fallback_reason or "no_api_key_configured"
+            fb_pack = build_deterministic_narrative_pack(
+                lang=cover_lang,
+                company=real_company,
+                title=job_title,
+                industry=effective_domain,
+                matched_skills=effective_matched,
+                required_skills=req_skills,
+                missing_skills=missing,
+                work_companies=work_companies,
+                proof_bullets=top_proof_bullets,
+                edu_phrase=edu_phrase,
+                contact_footer=contact_footer,
+                exp_years=exp_years,
+                is_bank_or_fin_target=is_bank_or_fin_target,
+                detected_industry_label=detected_industry,
             )
-            req_bridge = (
-                f"your priorities around {', '.join(req_skills[:5])}"
-                if has_distinct_reqs
-                else f"your team's focus on {en_action}"
-            )
-            opening_para = (
-                f"I am writing to apply for the {job_title} position {target_phrase}. "
-                f"{exp_intro}, I bring structured execution in {en_area} that aligns directly with {req_bridge}."
-            )
-
-            if top_proof_bullets:
-                b_lines = []
-                for comp_lbl, b_txt in top_proof_bullets:
-                    prefix = f"At {comp_lbl}, I " if comp_lbl and not b_txt.lower().startswith("i ") else ""
-                    if prefix:
-                        body_clause = b_txt[0].lower() + b_txt[1:] if len(b_txt) > 1 and not b_txt[:2].isupper() else b_txt
-                        b_lines.append(f"{prefix}{body_clause}.")
-                    else:
-                        b_lines.append(f"{b_txt}.")
-                proof_para = (
-                    f"My hands-on toolkit spans {skills_highlight}. "
-                    + " ".join(b_lines)
-                )
-            else:
-                proof_para = (
-                    f"Across my hands-on work with {skills_highlight}, I have focused on {en_action}—"
-                    f"translating business requirements into verifiable, defect-free releases."
-                )
-
-            value_parts: List[str] = []
-            if edu_phrase:
-                if is_bank_or_fin_target and has_econ_edu:
-                    value_parts.append(
-                        f"Beyond core technical execution, my academic training ({edu_phrase}) equips me with analytical rigor and financial-domain intuition—directly valuable when verifying banking workflows, calculation rules, and core-system data integrity."
-                    )
-                else:
-                    value_parts.append(
-                        f"My academic foundation ({edu_phrase}) complements this technical stack with disciplined analytical reasoning, quantitative validation, and structured problem-solving."
-                    )
-            if missing and not is_non_tech_domain:
-                value_parts.append(
-                    f"Where your environment extends into {', '.join(missing[:2])}, my verified tooling foundation enables fast, self-directed ramp-up."
-                )
-            value_para = " ".join(value_parts)
-
-            closing_para = (
-                f"Please find my tailored CV attached for your review. I would welcome the opportunity to speak with {cta_team} hiring team "
-                f"about how my background can contribute immediately to {en_goal}."
-            )
-
-            paragraphs_en = [salutation, opening_para, proof_para]
-            if value_para:
-                paragraphs_en.append(value_para)
-            paragraphs_en.append(closing_para)
-            paragraphs_en.append(f"Best regards,\n{contact_footer}")
-            cover_letter = "\n\n".join(paragraphs_en)
-            motiv_opening_en = (
-                f"I am excited to submit my motivational letter for the {job_title} opportunity {target_phrase}. "
-                f"What draws me to {real_company or 'your organization'} is the chance to apply my verified background in {en_area} "
-                f"where precision, dependability, and measurable quality directly matter."
-            )
-            motiv_closing_en = (
-                f"I am eager to bring disciplined execution, fast onboarding, and long-term commitment to {cta_team} team, "
-                f"helping strengthen {en_goal}. Thank you for reviewing my attached CV—I would love to connect in an interview."
-            )
-            motiv_paragraphs_en = [salutation, motiv_opening_en, proof_para]
-            if value_para:
-                motiv_paragraphs_en.append(value_para)
-            motiv_paragraphs_en.extend([motiv_closing_en, f"Best regards,\n{contact_footer}"])
-            motivational_letter = "\n\n".join(motiv_paragraphs_en)
+            cover_letter = fb_pack["cover_letter"]
+            motivational_letter = fb_pack["dou_motivational_letter"]
+            email_body = fb_pack["email_body"]
 
         # Deterministic ground-truth safety sanitization across outputs
         def _sanitize_letter_output(txt: str) -> str:
@@ -1976,16 +2066,27 @@ class CVGeneratorService:
 
         cover_letter = _sanitize_letter_output(cover_letter)
         motivational_letter = _sanitize_letter_output(motivational_letter)
+        email_body = _sanitize_letter_output(email_body)
+
+        purity_warnings = check_language_purity(
+            f"{cv_res.get('human_tone_summary', '')}\n{cover_letter}\n{motivational_letter}",
+            target_language=cover_lang,
+            allowed_latin_terms=work_companies + [real_company, cand_name],
+        )
 
         return {
             "company": real_company or company,
             "title": job_title,
+            "generation_mode": generation_mode,
+            "fallback_reason": fallback_reason,
+            "language_purity_warnings": purity_warnings,
+            "email_body": email_body,
             "recipient_email": target_email or "",
             "subject": clean_subject,
             "cover_letter": cover_letter,
             "motivational_letter": motivational_letter,
             "dou_motivational_letter": motivational_letter,
-            "human_tone_summary": narratives.get("human_tone_summary", ""),
+            "human_tone_summary": cv_res.get("human_tone_summary") or narratives.get("human_tone_summary", ""),
             "motivation_statement": narratives.get("motivation_statement", ""),
             "cv_language": cv_lang,
             "letter_language": cover_lang,

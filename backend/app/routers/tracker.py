@@ -313,12 +313,15 @@ def send_or_draft_application_email(
             detail="A valid recipient HR email address is required.",
         )
 
+    from ..services.narrative_fallback import build_quick_email_pitch
+
     app_tracker = get_or_create_app_tracker(app_id, session, current_user=current_user)
     subject = req.subject or f"Application: {app_tracker.job_title} — {current_user.full_name}"
-    body = req.body_text or (
-        f"Dear {app_tracker.company_name} Hiring Team,\n\n"
-        f"Please find attached my tailored CV for the {app_tracker.job_title} role at {app_tracker.company_name}.\n\n"
-        f"Best regards,\n{current_user.full_name}\n{current_user.email}"
+    body = req.body_text or build_quick_email_pitch(
+        company_name=app_tracker.company_name,
+        job_title=app_tracker.job_title,
+        candidate_name=current_user.full_name or "Candidate",
+        candidate_email=current_user.email or "",
     )
 
     pdf_path = app_tracker.cv_pdf_path
@@ -801,11 +804,10 @@ def generate_followup_draft(
     )
     if body.save_to_gmail and draft["recipient_email"]:
         gm = gmail_service.create_gmail_draft(
-            to_email=draft["recipient_email"],
+            recipient_email=draft["recipient_email"],
             subject=draft["subject"],
             body_text=draft["body_text"],
-            oauth_token=current_user.gmail_oauth_token,
-            user_id=current_user.id,
+            user=current_user,
         )
         draft["gmail_draft_saved"] = bool(gm.get("draft_created"))
         draft["gmail_drafts_url"] = gm.get("drafts_url")

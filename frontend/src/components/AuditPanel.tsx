@@ -123,6 +123,8 @@ export const AuditPanel: React.FC = () => {
   } | null>(null);
 
   const [isAuditing, setIsAuditing] = useState(false);
+  const [selectedJobTitle, setSelectedJobTitle] = useState('');
+  const [selectedJobCompany, setSelectedJobCompany] = useState('');
   const [auditResult, setAuditResult] = useState<JobAuditResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,6 +135,7 @@ export const AuditPanel: React.FC = () => {
   const [showSkillsEditor, setShowSkillsEditor] = useState(false);
   const [skillsStatusMsg, setSkillsStatusMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const auditWorkspaceRef = useRef<HTMLElement | null>(null);
 
   // Screening Answers
   const [answers, setAnswers] = useState<ScreeningAnswer[]>([]);
@@ -422,7 +425,18 @@ export const AuditPanel: React.FC = () => {
   const handleSelectScrapedDbJob = (job: DbJobPosting) => {
     setJobUrl(job.url);
     setJobText(job.description_raw);
+    setSelectedJobTitle(job.title || '');
+    setSelectedJobCompany(job.company || '');
+    const combined = `${job.title || ''}\n${job.description_raw || ''}`;
+    const kaChars = (combined.match(/[\u10A0-\u10FF]/g) || []).length;
+    const alphaChars = (combined.match(/[\u10A0-\u10FFA-Za-z]/g) || []).length;
+    const isPublicGe = (job.portal || '').toLowerCase() === 'hr.gov.ge';
+    const isGeorgianVacancy = isPublicGe || (alphaChars > 0 && kaChars / alphaChars > 0.25);
+    setCvLanguage(isGeorgianVacancy ? 'ka' : 'en');
     setError(null);
+    setTimeout(() => {
+      auditWorkspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -499,6 +513,8 @@ export const AuditPanel: React.FC = () => {
       const res = await auditJob({
         raw_text: jobText || undefined,
         job_url: jobUrl || undefined,
+        job_title: selectedJobTitle || undefined,
+        company: selectedJobCompany || undefined,
         variant: selectedVariant,
         skills_md_override: skillsMdContent || undefined,
         cv_language: langToUse,
@@ -798,7 +814,7 @@ export const AuditPanel: React.FC = () => {
       />
 
       {/* 4. Main Audit Input & Output Grid */}
-      <section aria-label="Vacancy audit and tailored CV workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <section ref={auditWorkspaceRef} aria-label="Vacancy audit and tailored CV workspace" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Job URL & Description Input */}
         <div className="lg:col-span-6 space-y-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
@@ -986,6 +1002,22 @@ export const AuditPanel: React.FC = () => {
                 </div>
 
                 <div className="text-xs text-slate-300 bg-slate-950/80 p-3 rounded-lg border border-slate-800 space-y-1.5">
+                  {auditResult.tailored_cv.generation_mode && auditResult.tailored_cv.generation_mode !== 'llm' && (
+                    <div
+                      role="status"
+                      className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-700/60 text-amber-200 text-[11px] leading-snug mb-1.5"
+                    >
+                      <strong>
+                        {auditResult.tailored_cv.cv_language === 'ka'
+                          ? 'AI ადაპტაცია დროებით მიუწვდომელია'
+                          : 'AI Tailoring Temporarily Unavailable'}
+                      </strong>{' '}
+                      ({auditResult.tailored_cv.fallback_reason || 'deterministic_fallback'}) —{' '}
+                      {auditResult.tailored_cv.cv_language === 'ka'
+                        ? 'გამოყენებულია ნეიტრალური ლოკალური გენერატორი. გადაამოწმეთ GEMINI_API_KEY და მოდელის კონფიგურაცია.'
+                        : 'Neutral local generator used. Check GEMINI_API_KEY and model configuration for live AI rewriting.'}
+                    </div>
+                  )}
                   <div>
                     <strong className="text-emerald-300">
                       {auditResult.tailored_cv.cv_language === 'ka' ? 'პროფესიული მიმოხილვა (Human Tone):' : 'Applicant Summary (Human Tone):'}

@@ -1,0 +1,49 @@
+{lang_instruction}
+
+HARD TRUTHFULNESS & SINGLE-SOURCE-OF-TRUTH RULES:
+1. SINGLE SOURCE OF TRUTH: Base EVERY employer, role, education entry, and skill strictly on the ALREADY-ADAPTED CV JSON inside <{cand_tag}>. NEVER mention any employer, tool, or experience that was omitted from the adapted CV.
+2. NEVER invent metrics, employers, degrees, awards, or unverified tools.
+3. NEVER mention notice periods, availability dates, or salary expectations.
+4. If the role asks for a tool in Stretch/Ramp Areas ({gap_focus}), NEVER pretend the candidate knows it—briefly bridge it honestly from an adjacent verified skill only if relevant.
+5. NATURAL GEORGIAN & STYLE HYGIENE: When writing Georgian (`ka`), use natural Georgian case declensions (NEVER paste raw nominative skill lists without declension, NEVER repeat a long organization name more than twice—use short forms like „დეპარტამენტის“/„ორგანიზაციის“ after first mention, and NEVER leave untranslated English sentences of 5+ Latin words).
+
+ANTI-AI VOICE & STRUCTURE RULES:
+1. BANNED OPENINGS (NEVER use):
+   - "I am writing to apply for..."
+   - "I am excited to share my motivation..."
+   - "I was thrilled to see your opening..."
+   - "I am a passionate / results-driven..."
+2. BANNED CLOSINGS (NEVER use):
+   - "Please find my tailored CV attached..." (instead mention the attached CV naturally in half a clause or omit boilerplate)
+   - "Thank you for your time and consideration..."
+3. BANNED CLICHÉS: "passionate", "results-driven", "fast-paced environment", "synergy", "dynamic", "detail-oriented team player", "hardworking", "hit the ground running", "leverage", "eager to contribute", "aligns seamlessly".
+4. Vary sentence length. Use plain, specific verbs. Sound like a real person who actually read the job post—reference 1–2 concrete responsibilities or product details from <{job_tag}> or <{company_tag}>.
+
+TARGET CONTEXT:
+Candidate Sign-off Name: {candidate_name}
+Target Role: {ltr_title} at {ltr_company} (Industry: {industry})
+Vacancy Core Priorities: {req_focus}
+Verified Matched Skills: {top_skills}
+Stretch / Ramp Areas: {gap_focus}
+
+{wrapped_company}
+
+{wrapped_job}
+
+{wrapped_skills}
+
+Return STRICT JSON with these 3 DISTINCT outputs (do NOT copy-paste paragraphs between them):
+1. "email_body" (90-130 words — for direct HR email / Gmail draft):
+   - Clean salutation ({salutation_rule})
+   - 1 crisp opening sentence connecting a specific requirement in {ltr_title} directly to the candidate's verified work
+   - 2–3 short sentences (or 2 ultra-tight proof points) naming real employers/tools/outcomes from <{cand_tag}>
+   - 1 direct closing line mentioning the attached CV and offering a brief call, ending with the required sign-off.
+2. "cover_letter" (200-260 words — for web portals, DOU, Djinni, Greenhouse/Lever):
+   - Paragraph 1 (Hook): Lead with the specific problem/scope of {ltr_title} at {ltr_company} and why the candidate's verified background fits it.
+   - Paragraph 2 (Proof): Concrete work history from <{cand_tag}> mapped directly to the top 2–3 requirements in <{job_tag}>, naming real employers and tools.
+   - Paragraph 3 (Edge & Honest Bridge): Relevant technical/academic foundation plus an honest 1-sentence ramp bridge for {gap_focus} (only if gaps exist).
+   - Paragraph 4 (Close): Confident, concise 1-sentence close + required sign-off.
+3. "motivation_statement" (2 sentences, max 55 words):
+   - Ready to paste into short ATS "Why this company/role?" form fields.
+
+STRICT PURITY RULE: Zero Cyrillic/Russian words in English/Georgian outputs. Never mix languages inside a single field.

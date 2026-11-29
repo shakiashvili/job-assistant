@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 
 from ..db.database import engine, get_session, init_db
 from ..db.document_repository import record_candidate_document, resolve_owned_generated_document
@@ -262,7 +263,7 @@ async def extension_upload_skills(
 
     if raw_bytes is not None:
         try:
-            md_text = cv_parser_service.extract_text_from_bytes(raw_bytes, filename=filename)
+            md_text = await run_in_threadpool(cv_parser_service.extract_text_from_bytes, raw_bytes, filename=filename)
         except ValueError as parse_err:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(parse_err))
 
@@ -272,35 +273,37 @@ async def extension_upload_skills(
             detail="Please provide a non-empty .pdf, .docx, .md, or .txt CV/skills profile.",
         )
 
-    profile = ground_truth_store.ingest_skills_markdown(
-        md_text,
-        owner_email=current_user.email,
-        user_id=current_user.id,
-    )
-    from ..services.cv_generator_service import cv_generator_service
-    synced_cv_versions = cv_generator_service.sync_user_cv_versions(
-        user_id=current_user.id,
-        owner_email=current_user.email,
-    )
-    gt = ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id)
-    completeness_score, missing_fields = cv_parser_service.compute_missing_fields(gt)
-    ps = dict(profile.parsed_skills or {})
-    return {
-        "status": "success",
-        "user_email": current_user.email,
-        "full_name": profile.full_name,
-        "synced_cv_versions": synced_cv_versions,
-        "primary_role": ps.get("primary_role") or ps.get("headline") or "Specialist",
-        "detected_industry": ps.get("detected_industry") or "General Professional",
-        "target_industry": ps.get("target_industry") or "general_professional",
-        "years_of_experience": float(profile.experience_years) if profile.experience_years is not None else None,
-        "experience_status": ps.get("experience_status") or ("confirmed" if profile.experience_years is not None else "unknown"),
-        "verified_skills": list(ps.get("verified_skills") or ps.get("all_skills") or [])[:25],
-        "profile_uploaded": True,
-        "filename": filename,
-        "completeness_score": completeness_score,
-        "missing_fields": missing_fields,
-    }
+    def _sync_extension_upload() -> Dict[str, Any]:
+        profile = ground_truth_store.ingest_skills_markdown(
+            md_text,
+            owner_email=current_user.email,
+            user_id=current_user.id,
+        )
+        synced_cv_versions = cv_generator_service.sync_user_cv_versions(
+            user_id=current_user.id,
+            owner_email=current_user.email,
+        )
+        gt = ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id)
+        completeness_score, missing_fields = cv_parser_service.compute_missing_fields(gt)
+        ps = dict(profile.parsed_skills or {})
+        return {
+            "status": "success",
+            "user_email": current_user.email,
+            "full_name": profile.full_name,
+            "synced_cv_versions": synced_cv_versions,
+            "primary_role": ps.get("primary_role") or ps.get("headline") or "Specialist",
+            "detected_industry": ps.get("detected_industry") or "General Professional",
+            "target_industry": ps.get("target_industry") or "general_professional",
+            "years_of_experience": float(profile.experience_years) if profile.experience_years is not None else None,
+            "experience_status": ps.get("experience_status") or ("confirmed" if profile.experience_years is not None else "unknown"),
+            "verified_skills": list(ps.get("verified_skills") or ps.get("all_skills") or [])[:25],
+            "profile_uploaded": True,
+            "filename": filename,
+            "completeness_score": completeness_score,
+            "missing_fields": missing_fields,
+        }
+
+    return await run_in_threadpool(_sync_extension_upload)
 
 
 @router.post("/prepare-application", response_model=PrepareApplicationResponse)
@@ -553,6 +556,7 @@ def prepare_application(
         missing_skills=missing_skills,
         cv_language=cv_lang,
         candidate_name=cand_name,
+        user_id=current_user.id,
     )
 
     # Tailored ATS PDF + DOCX CV
@@ -565,6 +569,8 @@ def prepare_application(
         human_summary=narratives["human_tone_summary"],
         motivation_statement=narratives["motivation_statement"],
         dou_motivational_letter=narratives["dou_motivational_letter"],
+        cover_letter=narratives.get("cover_letter", ""),
+        tailored_bullets=narratives.get("tailored_bullets") or None,
         skills_md_override=skills_md,
         cv_language=cv_lang,
         required_skills=req_skills,
@@ -830,12 +836,14 @@ def prepare_extension_gmail_draft(
     if current_user.id is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authenticated user required.")
 
+    from ..services.narrative_fallback import build_quick_email_pitch
+
     recipient = req.recipient_email.strip()
     subject = f"Application: {req.job_title.strip()} — {current_user.full_name or 'Candidate'}"
-    body_text = (req.cover_letter or "").strip() or (
-        f"Dear {req.company_name.strip()} Hiring Team,\n\n"
-        f"Please find my CV attached for the {req.job_title.strip()} position.\n\n"
-        f"Best regards,\n{current_user.full_name or 'Candidate'}"
+    body_text = (req.cover_letter or "").strip() or build_quick_email_pitch(
+        company_name=req.company_name,
+        job_title=req.job_title,
+        candidate_name=current_user.full_name or "Candidate",
     )
 
     # Resolve owned generated attachment (prefer PDF for universal compatibility, fallback to DOCX)

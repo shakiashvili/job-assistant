@@ -370,7 +370,7 @@ def test_prod_secret_key_enforced_gmail_oauth_and_tracker_blank_recipient(monkey
     auth_url = gmail_service.get_authorization_url("state123")
     assert "redirect_uri=https%3A%2F%2Fapi.example.com%2Fapi%2Fauth%2Fgoogle%2Fcallback" in auth_url
 
-    # 3. send_application_email uses connected Google OAuth before SMTP
+    # 3. dispatch_email uses connected Google OAuth via _build_gmail_api_client
     fake_user = User(
         email="oauth@example.com",
         hashed_password="x",
@@ -378,18 +378,23 @@ def test_prod_secret_key_enforced_gmail_oauth_and_tracker_blank_recipient(monkey
         gmail_oauth_token={"access_token": "tok", "refresh_token": "ref", "simulated": False},
     )
     monkeypatch.setattr(gmail_service, "is_configured", lambda: True)
-    called = {}
 
-    def fake_dispatch(**kwargs):
-        called.update(kwargs)
-        return {"status": "success", "mode": "send", "channel": "gmail_oauth", "message_id": "m1", "thread_id": "t1"}
+    class _FakeMessages:
+        def send(self, userId, body):
+            assert userId == "me"
+            assert body.get("raw")
+            return type("_Exec", (), {"execute": lambda self: {"id": "m1", "threadId": "t1"}})()
 
-    monkeypatch.setattr(gmail_service, "dispatch_email", fake_dispatch)
-    res = gmail_service.send_application_email("hr@real.com", "Subj", "Body", user=fake_user)
-    assert res["delivered"] is True
+    class _FakeUsers:
+        def messages(self):
+            return _FakeMessages()
+
+    monkeypatch.setattr(gmail_service, "_build_gmail_api_client", lambda u: type("_Svc", (), {"users": lambda self: _FakeUsers()})())
+    res = gmail_service.dispatch_email(user=fake_user, recipient_email="hr@real.com", subject="Subj", body_text="Body", mode="send")
+    assert res["status"] == "success"
     assert res["channel"] == "gmail_oauth"
     assert res["thread_id"] == "t1"
-    assert called["recipient_email"] == "hr@real.com"
+    assert res["recipient"] == "hr@real.com"
 
     # 4. /api/applications/{app_id}/send-email rejects blank recipient instead of guessing hr@company.com
     client = TestClient(app)

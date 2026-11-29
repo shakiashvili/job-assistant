@@ -170,10 +170,16 @@ def check_pdf_ats_parseability(
             kw_found.append(k_clean)
 
     warnings: List[str] = []
+    page_density_warning = False
     if not selectable_ok:
         warnings.append("Selectable PDF text is sparse or missing (<80 extracted chars).")
     if page_count > 2:
         warnings.append(f"Resume spans {page_count} pages; 1-2 pages recommended for ATS.")
+    elif page_count == 2 and len(page_texts) >= 2 and 0 < len(page_texts[1].strip()) < 450:
+        page_density_warning = True
+        warnings.append(
+            "Page 2 contains only a few overflow lines (<450 chars); tighten spacing or trim 1 bullet to fit cleanly on 1 page."
+        )
     if not mojibake_free:
         warnings.append("Detected replacement/unmapped glyph characters in extracted PDF stream.")
     if not layout_checked:
@@ -225,5 +231,6 @@ def check_pdf_ats_parseability(
         "single_column_layout_ok": single_col_ok,
         "sections_detected": sections_detected,
         "keywords_extracted": kw_found,
+        "page_density_warning": page_density_warning,
         "warnings": warnings,
     }

@@ -1,10 +1,11 @@
 import asyncio
 import logging
 import re as _re
-from typing import List, Optional, Dict, Any
+from typing import List, Literal, Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, Depends
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 
 from ..db.database import engine, init_db
 from ..db.models import (
@@ -98,7 +99,7 @@ async def upload_skills_profile(
         if len(raw_bytes) == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         try:
-            md_text = cv_parser_service.extract_text_from_bytes(raw_bytes, filename=filename)
+            md_text = await run_in_threadpool(cv_parser_service.extract_text_from_bytes, raw_bytes, filename=filename)
         except ValueError as parse_err:
             raise HTTPException(status_code=400, detail=str(parse_err))
     elif content is not None:
@@ -111,31 +112,35 @@ async def upload_skills_profile(
     try:
         owner = current_user.email if current_user.email != "guest@talentflow.local" else None
         uid = current_user.id if owner else None
-        profile: CandidateProfile = ground_truth_store.ingest_skills_markdown(
-            md_text,
-            owner_email=owner,
-            user_id=uid,
-        )
 
-        with Session(engine) as session:
-            db_prof = session.get(CandidateProfile, profile.id)
-            if db_prof:
-                skills_copy = dict(db_prof.parsed_skills or {})
-                skills_copy["user_uploaded"] = True
-                if owner:
-                    skills_copy["owner_email"] = owner
-                    if uid is not None:
-                        skills_copy["user_id"] = uid
-                        db_prof.user_id = uid
-                else:
-                    skills_copy.pop("owner_email", None)
-                    skills_copy.pop("user_id", None)
-                    db_prof.user_id = None
-                db_prof.parsed_skills = skills_copy
-                session.add(db_prof)
-                session.commit()
-                session.refresh(db_prof)
-                profile = db_prof
+        def _sync_save_profile() -> CandidateProfile:
+            ingested: CandidateProfile = ground_truth_store.ingest_skills_markdown(
+                md_text,
+                owner_email=owner,
+                user_id=uid,
+            )
+            with Session(engine) as session:
+                db_prof = session.get(CandidateProfile, ingested.id)
+                if db_prof:
+                    skills_copy = dict(db_prof.parsed_skills or {})
+                    skills_copy["user_uploaded"] = True
+                    if owner:
+                        skills_copy["owner_email"] = owner
+                        if uid is not None:
+                            skills_copy["user_id"] = uid
+                            db_prof.user_id = uid
+                    else:
+                        skills_copy.pop("owner_email", None)
+                        skills_copy.pop("user_id", None)
+                        db_prof.user_id = None
+                    db_prof.parsed_skills = skills_copy
+                    session.add(db_prof)
+                    session.commit()
+                    session.refresh(db_prof)
+                    return db_prof
+            return ingested
+
+        profile = await run_in_threadpool(_sync_save_profile)
 
         scrape_summary: Optional[Dict[str, Any]] = None
         if run_live_scrape:
@@ -149,18 +154,22 @@ async def upload_skills_profile(
                 logger.warning(f"Post-upload live scrape skipped/partial: {sc_err}")
         else:
             try:
-                scrape_summary = scraper_orchestrator.rescore_existing_jobs(
+                scrape_summary = await run_in_threadpool(
+                    scraper_orchestrator.rescore_existing_jobs,
                     owner_email=owner,
                     user_id=uid,
                 )
             except Exception as rs_err:
                 logger.debug(f"Post-upload rescore skipped: {rs_err}")
 
+        def _sync_completeness() -> tuple[int, List[str]]:
+            gt_after = ground_truth_store.get_data(owner_email=owner, user_id=uid)
+            return cv_parser_service.compute_missing_fields(gt_after)
+
         clean_taxonomy = {
             k: v for k, v in (profile.parsed_skills or {}).items() if k != "ground_truth_vault"
         }
-        gt_after = ground_truth_store.get_data(owner_email=owner, user_id=uid)
-        completeness_score, missing_fields = cv_parser_service.compute_missing_fields(gt_after)
+        completeness_score, missing_fields = await run_in_threadpool(_sync_completeness)
         return {
             "status": "success",
             "id": profile.id,
@@ -660,12 +669,16 @@ def prepare_job_email_package(
     job_id: int,
     cv_language: str = Query("auto"),
     create_draft: bool = Query(True),
+    attachment_format: Literal["pdf", "docx", "both"] = Query("pdf"),
+    force_new_draft: bool = Query(False),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Prepares a complete tailored Word (.docx) CV + Cover Letter + clean Subject line,
-    records document ownership, and saves a Gmail Draft with the tailored .docx CV attached.
+    Prepares a complete tailored PDF + Word (.docx) CV, crisp direct-email pitch (`email_body`),
+    portal Cover Letter, and clean Subject line, records document ownership, and creates or reuses
+    an idempotent Gmail Draft with PDF attached by default (skipping drafts when recipient is empty).
     """
+    from ..db.models import ApplicationRecord, UserJobMatch
     from ..services.cv_generator_service import cv_generator_service
     from ..services.gmail_service import gmail_service
 
@@ -702,27 +715,94 @@ def prepare_job_email_package(
                     target_role=job.title,
                 )
 
-        draft_res = {
+        attachment_paths: List[str] = []
+        default_attached_names: List[str] = []
+        if attachment_format in ("pdf", "both") and pkg.get("pdf_filename"):
+            attachment_paths.append(str(pkg.get("pdf_path") or pkg["pdf_filename"]))
+            default_attached_names.append(str(pkg["pdf_filename"]))
+        if attachment_format in ("docx", "both") and pkg.get("docx_filename"):
+            attachment_paths.append(str(pkg.get("docx_path") or pkg["docx_filename"]))
+            default_attached_names.append(str(pkg["docx_filename"]))
+        if not attachment_paths and pkg.get("docx_filename"):
+            attachment_paths.append(str(pkg.get("docx_path") or pkg["docx_filename"]))
+            default_attached_names.append(str(pkg["docx_filename"]))
+
+        recipient_clean = str(pkg.get("recipient_email") or "").strip()
+        email_draft_body = str(pkg.get("email_body") or pkg.get("cover_letter") or "").strip()
+
+        user_match = (
+            session.exec(
+                select(UserJobMatch).where(
+                    UserJobMatch.user_id == current_user.id,
+                    UserJobMatch.job_posting_id == job_id,
+                )
+            ).first()
+            if current_user.id is not None
+            else None
+        )
+        app_rec = (
+            session.exec(
+                select(ApplicationRecord).where(
+                    ApplicationRecord.user_id == current_user.id,
+                    ApplicationRecord.job_posting_id == job_id,
+                )
+            ).first()
+            if current_user.id is not None
+            else None
+        )
+        existing_draft_id = (
+            str((user_match.match_breakdown or {}).get("gmail_draft_id") or "").strip()
+            if user_match
+            else ""
+        ) or (
+            str((app_rec.screening_answers or {}).get("gmail_draft_id") or "").strip()
+            if app_rec and isinstance(app_rec.screening_answers, dict)
+            else ""
+        )
+
+        draft_res: Dict[str, Any] = {
             "draft_created": False,
-            "draft_id": None,
-            "attached_files": [pkg["docx_filename"]],
-            "drafts_url": None,
-            "mode_used": "skipped",
+            "draft_id": existing_draft_id or None,
+            "attached_files": default_attached_names,
+            "drafts_url": "https://mail.google.com/mail/u/0/#drafts" if existing_draft_id else None,
+            "mode_used": "skipped_no_recipient" if (create_draft and not recipient_clean) else "skipped",
             "error": None,
         }
-        if create_draft:
-            draft_res = gmail_service.create_gmail_draft(
-                recipient_email=pkg["recipient_email"],
-                subject=pkg["subject"],
-                body_text=pkg["cover_letter"],
-                attachment_paths=[pkg.get("docx_path") or pkg["docx_filename"]],
-                user=current_user,
-            )
+        if create_draft and recipient_clean:
+            if existing_draft_id and not force_new_draft:
+                draft_res = {
+                    "draft_created": True,
+                    "draft_id": existing_draft_id,
+                    "attached_files": default_attached_names,
+                    "drafts_url": "https://mail.google.com/mail/u/0/#drafts",
+                    "mode_used": "reused_existing_draft",
+                    "error": None,
+                }
+            else:
+                draft_res = gmail_service.create_gmail_draft(
+                    recipient_email=recipient_clean,
+                    subject=pkg["subject"],
+                    body_text=email_draft_body,
+                    attachment_paths=attachment_paths,
+                    user=current_user,
+                )
+                new_draft_id = str(draft_res.get("draft_id") or "").strip()
+                if new_draft_id:
+                    if user_match is not None:
+                        user_match.match_breakdown = {**(user_match.match_breakdown or {}), "gmail_draft_id": new_draft_id}
+                        session.add(user_match)
+                    if app_rec is not None:
+                        prev_sa = dict(app_rec.screening_answers) if isinstance(app_rec.screening_answers, dict) else {}
+                        prev_sa["gmail_draft_id"] = new_draft_id
+                        app_rec.screening_answers = prev_sa
+                        session.add(app_rec)
+                    session.commit()
 
+        pkg["attachment_format"] = attachment_format
         pkg["gmail_draft_saved"] = bool(draft_res.get("draft_created"))
         pkg["gmail_draft_id"] = draft_res.get("draft_id")
         pkg["gmail_drafts_url"] = draft_res.get("drafts_url")
-        pkg["attached_files"] = draft_res.get("attached_files", [pkg["docx_filename"]])
+        pkg["attached_files"] = draft_res.get("attached_files", default_attached_names)
         pkg["draft_mode_used"] = draft_res.get("mode_used")
         pkg["draft_error"] = draft_res.get("error")
         return pkg

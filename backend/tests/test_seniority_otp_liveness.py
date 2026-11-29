@@ -90,31 +90,31 @@ def test_seniority_gate_disqualification():
     }
 
     # 1. Senior role must be disqualified by Seniority Gate
-    score, status, rationale, _, _ = matcher_service.evaluate_job(
+    r1 = matcher_service.evaluate_job_tiered(
         title="Senior QA Automation Engineer (Playwright / Python)",
         description="Requires 5+ years of experience with Python and Playwright.",
         parsed_skills=parsed,
     )
-    assert status == "FILTERED_OUT"
-    assert "Seniority Gate" in rationale or "Experience Gate" in rationale
+    assert r1["status"] == "FILTERED_OUT"
+    assert "Seniority Gate" in r1["match_rationale"] or "Experience Gate" in r1["match_rationale"]
 
     # 2. Lead role must be disqualified
-    score, status, rationale, _, _ = matcher_service.evaluate_job(
+    r2 = matcher_service.evaluate_job_tiered(
         title="Lead SDET / Principal Test Architect",
         description="Lead our QA division. Minimum 7 years experience.",
         parsed_skills=parsed,
     )
-    assert status == "FILTERED_OUT"
-    assert "Seniority Gate" in rationale
+    assert r2["status"] == "FILTERED_OUT"
+    assert "Seniority Gate" in r2["match_rationale"]
 
     # 3. Junior-to-Mid role matching 1.5 years experience must be promoted to STAGED
-    score, status, rationale, matched, missing = matcher_service.evaluate_job(
+    r3 = matcher_service.evaluate_job_tiered(
         title="QA Automation Engineer (Playwright / Python)",
         description="Looking for QA Automation Engineer. Requirements: Playwright, Python, Postman. 1-2 years experience.",
         parsed_skills=parsed,
     )
-    assert status == "STAGED"
-    assert score >= 75.0
+    assert r3["status"] == "STAGED"
+    assert r3["suitability_score"] >= 75.0
 
 
 def test_link_validator_and_deadline_expiration():

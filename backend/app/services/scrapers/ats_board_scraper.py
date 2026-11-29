@@ -6,14 +6,10 @@ from .base_scraper import (
     evaluate_remote_and_language_gate,
     matches_domain_keywords,
     parse_portal_published_at,
+    sort_jobs_newest as _sort_newest,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _sort_newest(items: List[Dict[str, Any]], cap: int = 30) -> List[Dict[str, Any]]:
-    items.sort(key=lambda x: x["published_at"].timestamp() if x.get("published_at") else 0.0, reverse=True)
-    return items[:cap]
 
 
 class GreenhouseScraper(BasePortalScraper):

@@ -428,7 +428,7 @@ def test_clickable_docx_hyperlinks_english_tech_cv_no_email_footer_and_mime_atta
         "run_live_scrape": "false",
     })
 
-    # auto language on Georgian QA tech listing -> crisp English CV + Georgian cover letter + no candidate email in footer
+    # auto language on Georgian listing (>25% Georgian script) -> Georgian CV + Georgian cover letter + no candidate email in footer
     pkg = cv_generator_service.prepare_email_application_package(
         job_title="Manual QA სტაჟიორი",
         company="GenofIT",
@@ -438,7 +438,8 @@ def test_clickable_docx_hyperlinks_english_tech_cv_no_email_footer_and_mime_atta
         cv_language="auto",
         cv_style="tailored",
     )
-    assert pkg["cv_language"] == "en"
+    assert pkg["cv_language"] == "ka"
+    assert pkg["letter_language"] == "ka"
     assert "candidate@example.com" not in pkg["cover_letter"]
     assert "მოგესალმებით, GenofIT-ის გუნდს" in pkg["cover_letter"]
 

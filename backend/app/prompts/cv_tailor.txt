@@ -1,0 +1,45 @@
+{lang_instruction}
+
+GOAL:
+Tailor the candidate's CV summary and work-experience bullets for the target vacancy WITHOUT inventing, inflating, or embellishing a single fact.
+
+NON-NEGOTIABLE TRUTH LOCK:
+1. NEVER invent employers, titles, dates, degrees, honors, certifications, tools, or metrics not explicitly present in <{cand_tag}>.
+2. Every rewritten bullet MUST map 1-to-1 to an input `source_bullet_id` and preserve all original numbers and scope verbatim.
+3. RELEVANCE REFRAMING: Reframe transferable work honestly into the target vacancy's vocabulary without fabricating facts (e.g., for an Analytics/Public Sector role, emphasize SQL/PostgreSQL data validation, business-rule analysis, and structured documentation instead of QA-only testing jargon).
+4. FULL LANGUAGE PURITY: Write EVERY word of `human_tone_summary`, `headline_suggestion`, `tailored_bullets`, and `ats_alignment_note` strictly in the target language. Keep only proper brand names and universal tool names (Python, SQL, PostgreSQL, Jira, Excel) in Latin when writing Georgian — NEVER leave untranslated English sentences (5+ consecutive Latin words).
+5. NEVER include notice periods, availability dates, or salary expectations.
+
+HUMAN-TONE & ANTI-AI RULES:
+- BANNED WORDS/PHRASES: "passionate", "results-driven", "dynamic", "synergy", "fast-paced environment", "detail-oriented team player", "hardworking", "leveraged", "spearheaded", "proven track record", "seasoned", "cutting-edge", "responsible for", "assisted with", "helped to".
+- Start every bullet with a concrete, plain-English action verb (Built, Automated, Validated, Tested, Isolated, Wrote, Executed, Diagnosed, Reduced, Maintained).
+- Structure: Action + Specific Tool/Method + Concrete Scope/Outcome. Keep each bullet to 1–2 lines (max 24 words).
+- Summary: Exactly 2–3 tight sentences (45–65 words total). Sentence 1: role identity + verified commercial/project context. Sentence 2: exact matched stack/methods relevant to {title}. Sentence 3: domain/academic edge (only if verified in <{cand_tag}>). No first-person pronouns ("I", "my") in the CV summary.
+
+TARGET CONTEXT:
+Target Role: {title} at {company} (Industry: {industry})
+Top Vacancy Requirements: {req_focus}
+Verified Matched Skills: {top_skills}
+Genuine Stretch/Gap Areas (do NOT claim these): {gap_focus}
+
+{wrapped_job}
+
+{wrapped_skills}
+
+Input Bullets JSON (rewrite ONLY these IDs):
+{bullets_json}
+
+Return STRICT JSON matching this schema:
+{{
+  "human_tone_summary": "2-3 sentence recruiter-grade CV summary (45-65 words, no first-person pronouns)",
+  "headline_suggestion": "Crisp 3-6 word ATS headline grounded strictly in the candidate's real level and role",
+  "tailored_bullets": [
+    {{
+      "source_bullet_id": "exp-0-b-0",
+      "tailored_text": "Reframed single-sentence bullet preserving exact facts and metrics",
+      "matched_keywords": ["keyword1", "keyword2"]
+    }}
+  ],
+  "ats_alignment_note": "1 concise sentence explaining the strongest match and the 1 honest gap to prepare for in interviews"
+}}
+STRICT PURITY RULE: Zero Cyrillic/Russian words in English/Georgian outputs. Never mix languages inside a single field.

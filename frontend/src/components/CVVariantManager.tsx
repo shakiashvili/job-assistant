@@ -56,6 +56,8 @@ export const CVVariantManager: React.FC = () => {
     ats_parse_report?: ATSParseReport;
     matched_skills?: string[];
     missing_skills?: string[];
+    generation_mode?: string;
+    fallback_reason?: string | null;
   } | null>(null);
   const [letterTab, setLetterTab] = useState<'cover' | 'motivational'>('cover');
   const [cvVersions, setCvVersions] = useState<CVVersionItem[]>([]);
@@ -195,6 +197,12 @@ export const CVVariantManager: React.FC = () => {
       setTargetCompany(found.company);
       setCustomJobUrl(found.url || '');
       setCustomJobDescription(found.description_raw || '');
+      const combined = `${found.title || ''}\n${found.description_raw || ''}`;
+      const kaChars = (combined.match(/[\u10A0-\u10FF]/g) || []).length;
+      const alphaChars = (combined.match(/[\u10A0-\u10FFA-Za-z]/g) || []).length;
+      const isPublicGe = (found.portal || '').toLowerCase() === 'hr.gov.ge';
+      const isGeorgianVacancy = isPublicGe || (alphaChars > 0 && kaChars / alphaChars > 0.25);
+      setCvLanguage(isGeorgianVacancy ? 'ka' : 'en');
     }
   };
 
@@ -228,6 +236,8 @@ export const CVVariantManager: React.FC = () => {
         ats_parse_report: res.ats_parse_report || (res.cv_sections?.ats_parse_report as ATSParseReport | undefined),
         matched_skills: res.matched_skills || [],
         missing_skills: res.missing_skills || [],
+        generation_mode: (res as any).generation_mode,
+        fallback_reason: (res as any).fallback_reason ?? null,
       });
 
       const versionsRes = await fetchCvVersions().catch(() => ({ items: [] as CVVersionItem[] }));
@@ -440,7 +450,23 @@ export const CVVariantManager: React.FC = () => {
 
       {downloadBanner && generatedOutput && (
         <div className="p-4 bg-emerald-950/40 border border-emerald-700/60 rounded-xl text-xs text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span>{downloadBanner}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{downloadBanner}</span>
+            {generatedOutput.generation_mode && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  generatedOutput.generation_mode === 'llm'
+                    ? 'bg-indigo-950/70 border-indigo-500/50 text-indigo-200'
+                    : 'bg-amber-950/70 border-amber-500/50 text-amber-200'
+                }`}
+                title={generatedOutput.fallback_reason || undefined}
+              >
+                {generatedOutput.generation_mode === 'llm'
+                  ? 'AI-Tailored'
+                  : 'Verified Template Fallback'}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <a
               href={`${BACKEND_ORIGIN}${generatedOutput.docx_url}`}
@@ -710,6 +736,23 @@ export const CVVariantManager: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {generatedOutput.generation_mode && generatedOutput.generation_mode !== 'llm' && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs leading-relaxed"
+            >
+              <strong>
+                {isKa
+                  ? 'AI ადაპტაცია დროებით მიუწვდომელია'
+                  : 'AI Tailoring Temporarily Unavailable'}
+              </strong>{' '}
+              ({generatedOutput.fallback_reason || 'deterministic_fallback'}) —{' '}
+              {isKa
+                ? 'გამოყენებულია ნეიტრალური ლოკალური გენერატორი. სრული AI ადაპტაციისთვის გადაამოწმეთ GEMINI_API_KEY და მოდელის კონფიგურაცია.'
+                : 'Neutral local generator was used. Verify GEMINI_API_KEY and model configuration to enable live AI rewriting.'}
+            </div>
+          )}
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

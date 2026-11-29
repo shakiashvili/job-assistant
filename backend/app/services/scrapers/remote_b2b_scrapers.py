@@ -10,6 +10,7 @@ from .base_scraper import (
     matches_domain_keywords,
     parse_portal_published_at,
     sanitize_company_name,
+    sort_jobs_newest as _sort_newest,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,11 +33,6 @@ def _matches_domain(title: str, tags_or_cat: str, domain_keywords: Optional[List
     if not domain_keywords:
         return True
     return matches_domain_keywords(f"{title} {tags_or_cat}", domain_keywords[:16])
-
-
-def _sort_newest(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    items.sort(key=lambda x: x["published_at"].timestamp() if x.get("published_at") else 0.0, reverse=True)
-    return items
 
 
 class RemotiveScraper(BasePortalScraper):

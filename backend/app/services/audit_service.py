@@ -153,6 +153,8 @@ class AuditService:
         self,
         raw_text: Optional[str] = None,
         job_url: Optional[str] = None,
+        job_title_hint: Optional[str] = None,
+        company_hint: Optional[str] = None,
         variant: str = "qa_automation",
         cv_language: str = "en",
         skills_md_override: Optional[str] = None,
@@ -206,6 +208,38 @@ class AuditService:
 
         raw_details = gemini_service.extract_job_details(extracted_text, portal=inferred_portal)
         details = JobDetails(**raw_details)
+
+        # Backfill missing/unknown title, company, or portal from request hints or stored JobPosting DB row
+        db_title = ""
+        db_company = ""
+        db_portal = ""
+        if job_url and job_url.strip():
+            try:
+                from sqlmodel import Session, select
+                from ..db.database import engine
+                from ..db.models import JobPosting
+
+                with Session(engine) as session:
+                    matched_job = session.exec(
+                        select(JobPosting).where(JobPosting.url == job_url.strip())
+                    ).first()
+                    if matched_job:
+                        db_title = (matched_job.title or "").strip()
+                        db_company = (matched_job.company or "").strip()
+                        db_portal = (matched_job.portal or "").strip()
+            except Exception as db_lookup_err:
+                logger.debug("Optional JobPosting lookup skipped for %s: %s", job_url, db_lookup_err)
+
+        bad_titles = {"", "unknown", "unknown title", "specialist", "job posting"}
+        bad_companies = {"", "unknown", "unknown company", "hiring company", "your organization"}
+        resolved_title_hint = (job_title_hint or "").strip() or db_title
+        resolved_company_hint = (company_hint or "").strip() or db_company
+        if resolved_title_hint and (details.title or "").strip().lower() in bad_titles:
+            details.title = resolved_title_hint
+        if resolved_company_hint and (details.company or "").strip().lower() in bad_companies:
+            details.company = resolved_company_hint
+        if db_portal and (details.portal or "").strip().lower() in ("", "generic"):
+            details.portal = db_portal
 
         # Market & Strict Explicit Salary Extraction (never fabricates unstated salary amounts)
         market = "GE" if details.portal in ("jobs.ge", "hr.ge", "headhunter.ge") else (
@@ -351,17 +385,88 @@ class AuditService:
         if any(b.severity == "critical" for b in blockers):
             overall_score = min(overall_score, 45)
 
-        # 6. Craft Human-Tone Narratives & Generate Per-Vacancy PDF CV
-        narratives = gemini_service.craft_human_tone_narratives(
-            job_details=details.model_dump(),
-            skills_md=skills_md,
-            matched_skills=matched,
-            missing_skills=missing,
-            cv_language=cv_language,
-            candidate_name=candidate.get("full_name", "Candidate")
-        )
+        # 6. Craft Human-Tone Narratives & Generate Per-Vacancy PDF CV (Single Source of Truth)
+        from .cv_pivot_adapter import adapt_cv_for_vacancy, detect_vacancy_target_domain, resolve_auto_cv_language
+        from .groundedness_guard import check_language_purity
 
         resolved_uid = user_id if user_id is not None else resolve_user_id_by_email(owner_email)
+        cand_ind = str((ground_truth.get("_parsed_skills") or {}).get("target_industry") or "general_professional")
+        resolved_cv_lang, resolved_ltr_lang = resolve_auto_cv_language(
+            requested_language=cv_language,
+            job_title=details.title,
+            description=extracted_text,
+            portal=details.portal,
+            company=details.company,
+            candidate_industry=cand_ind,
+        )
+        vacancy_domain = detect_vacancy_target_domain(
+            job_title=details.title,
+            description=extracted_text,
+            portal=details.portal,
+            company=details.company,
+            fallback_industry=details.industry or "general_professional",
+        )
+        core_skills = list((ground_truth.get("skills") or {}).get("core") or [])
+        pre_pivot = adapt_cv_for_vacancy(
+            job_title=details.title,
+            company=details.company,
+            portal=details.portal,
+            description=extracted_text,
+            candidate_industry=cand_ind,
+            candidate_headline=str(candidate.get("headline") or ""),
+            core_skills=core_skills,
+            work_history=list(ground_truth.get("work_history") or []),
+            education=list(ground_truth.get("education") or []),
+            required_skills=list(details.required_skills or []),
+            cv_language=resolved_cv_lang,
+            cv_style="tailored",
+        )
+        ssot_work_history = list(pre_pivot["adapted_work_history"])
+        ssot_skills = list(pre_pivot["adapted_skills"])
+        ssot_education = list(ground_truth.get("education") or [])
+        ssot_cv_payload = {
+            "headline": pre_pivot["adapted_headline"],
+            "target_domain": vacancy_domain,
+            "education_first": bool(pre_pivot["education_first"]),
+            "skills": ssot_skills[:14],
+            "work_history": [
+                {
+                    "company": str(w.get("company") or ""),
+                    "role": str(w.get("role") or ""),
+                    "highlights": list(w.get("highlights") or [])[:2],
+                }
+                for w in ssot_work_history
+                if isinstance(w, dict)
+            ],
+            "education": ssot_education[:2],
+        }
+
+        audit_job_dict = details.model_dump()
+        audit_job_dict["industry"] = vacancy_domain
+        audit_job_dict["description"] = extracted_text[:4200]
+        audit_job_dict["work_history"] = ssot_work_history
+        audit_job_dict["education"] = ssot_education
+
+        from .georgian_utils import resolve_candidate_name_for_lang
+
+        resolved_cand_name = resolve_candidate_name_for_lang(
+            candidate,
+            resolved_ltr_lang,
+            ground_truth.get("profile_ka") if isinstance(ground_truth.get("profile_ka"), dict) else None,
+        )
+
+        narratives = gemini_service.craft_human_tone_narratives(
+            job_details=audit_job_dict,
+            skills_md=skills_md,
+            matched_skills=ssot_skills[:6] if pre_pivot["is_domain_pivot"] else matched,
+            missing_skills=missing,
+            cv_language=resolved_cv_lang,
+            letter_language=resolved_ltr_lang,
+            candidate_name=resolved_cand_name,
+            user_id=resolved_uid,
+            adapted_cv_json=ssot_cv_payload,
+        )
+
         cv_result_dict = cv_generator_service.generate_vacancy_cv(
             job_title=details.title,
             company=details.company,
@@ -371,10 +476,26 @@ class AuditService:
             human_summary=narratives["human_tone_summary"],
             motivation_statement=narratives["motivation_statement"],
             dou_motivational_letter=narratives["dou_motivational_letter"],
+            cover_letter=narratives.get("cover_letter", ""),
+            tailored_bullets=narratives.get("tailored_bullets") or None,
             skills_md_override=skills_md,
-            cv_language=cv_language,
+            cv_language=resolved_cv_lang,
+            required_skills=list(details.required_skills or []),
             owner_email=owner_email,
             user_id=resolved_uid,
+            job_description=extracted_text,
+        )
+        work_comps_allowed = [
+            str(w.get("company") or "")
+            for w in ((cv_result_dict.get("cv_sections") or {}).get("work_history") or [])
+            if isinstance(w, dict)
+        ]
+        cv_result_dict["generation_mode"] = str(narratives.get("generation_mode") or "deterministic_fallback")
+        cv_result_dict["fallback_reason"] = narratives.get("fallback_reason")
+        cv_result_dict["language_purity_warnings"] = check_language_purity(
+            f"{cv_result_dict.get('applicant_summary', '')}\n{cv_result_dict.get('cover_letter', '')}\n{cv_result_dict.get('dou_motivational_letter', '')}",
+            target_language=resolved_cv_lang,
+            allowed_latin_terms=work_comps_allowed + [details.company, candidate.get("full_name", "")],
         )
         tailored_cv = TailoredCVResult(**cv_result_dict)
         if details.salary_range:
@@ -391,9 +512,9 @@ class AuditService:
             )
 
         recommended_variant = variant
-        lang_label = "Georgian (ქართული)" if cv_language == "ka" else "English"
+        lang_label = "Georgian (ქართული)" if resolved_cv_lang == "ka" else "English"
         notes = (
-            f"Generated {lang_label} Human-Tone PDF ({tailored_cv.pdf_filename}) tailored for {details.company} ({details.industry}). "
+            f"Generated {lang_label} Human-Tone PDF ({tailored_cv.pdf_filename}) tailored for {details.company} ({vacancy_domain}). "
             f"Company validation: {comp_validation.review_count} reviews ({comp_validation.rating}★, {comp_validation.verification_status})."
         )
 
