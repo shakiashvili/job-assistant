@@ -736,4 +736,18 @@ def send_telegram_test_alert(
         language=db_user.preferred_language or "en",
         frontend_url=FRONTEND_URL,
     )
-    return telegram_service.send_message(db_user.telegram_chat_id, sample)
+    return telegram_service.send_message(db_user.telegram_chat_id, sample, parse_mode="HTML")
+
+
+@router.post("/notifications/telegram/webhook")
+def handle_telegram_webhook(
+    payload: Dict[str, Any],
+    session: Session = Depends(get_session),
+):
+    """Lightweight Telegram Bot webhook handling /start, /today, /interviews, and /help."""
+    msg = payload.get("message") or payload.get("edited_message") or {}
+    chat_id = str((msg.get("chat") or {}).get("id") or payload.get("chat_id") or "").strip()
+    text = str(msg.get("text") or payload.get("text") or "/help").strip()
+    if not chat_id:
+        return {"ok": True, "ignored": True}
+    return {"ok": True, **telegram_service.handle_bot_command(chat_id, text, session)}

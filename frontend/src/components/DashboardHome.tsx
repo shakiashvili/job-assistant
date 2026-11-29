@@ -30,7 +30,8 @@ interface DashboardHomeProps {
 }
 
 export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }) => {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isKa = lang === 'ka';
   const [analytics, setAnalytics] = useState<CandidateAnalyticsResponse | null>(null);
   const [integrations, setIntegrations] = useState<Awaited<ReturnType<typeof fetchIntegrationsStatus>> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,20 +85,20 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
         <div className="space-y-2 max-w-2xl">
           <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800/70">
             <LayoutDashboard className="w-3.5 h-3.5" />
-            <span>Career Command Center</span>
+            <span>{t('dashboard.commandCenter')}</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-white">
-            {lang === 'ka' ? 'კეთილი იყოს თქვენი დაბრუნება,' : 'Welcome back,'} {user.full_name || user.email}
+            {isKa ? 'კეთილი იყოს თქვენი დაბრუნება,' : 'Welcome back,'} {user.full_name || user.email}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400">
-            Track profile readiness, matched vacancies, tailored CVs, and active applications across every portal.
+            {t('dashboard.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
           <div className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 min-w-[240px] space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-400 font-semibold">Profile Completeness</span>
+              <span className="text-slate-400 font-semibold">{t('dashboard.profileCompleteness')}</span>
               <span
                 className={`font-extrabold ${
                   completeness >= 80
@@ -123,13 +124,19 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
               />
             </div>
             <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span>{analytics?.profile_uploaded ? 'CV / Profile Synced' : 'No CV uploaded yet'}</span>
+              <span>
+                {analytics?.profile_uploaded
+                  ? isKa ? 'CV / პროფილი სინქრონიზებულია' : 'CV / Profile Synced'
+                  : isKa ? 'CV ჯერ არ ატვირთულა' : 'No CV uploaded yet'}
+              </span>
               <button
                 type="button"
                 onClick={() => onNavigate('vault')}
                 className="text-emerald-400 hover:text-emerald-300 font-semibold"
               >
-                {analytics?.profile_uploaded ? 'Edit Vault' : 'Upload CV'} →
+                {analytics?.profile_uploaded
+                  ? isKa ? 'პროფილის რედაქტირება' : 'Edit Vault'
+                  : isKa ? 'CV-ის ატვირთვა' : 'Upload CV'} →
               </button>
             </div>
           </div>
@@ -141,7 +148,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
             className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{t('dashboard.refresh')}</span>
           </button>
         </div>
       </div>
@@ -161,13 +168,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           className="text-left p-5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-emerald-500/60 transition-all space-y-2"
         >
           <div className="flex items-center justify-between text-slate-300 text-xs font-semibold uppercase">
-            <span>Matching Jobs</span>
+            <span>{t('dashboard.matchingJobs')}</span>
             <Compass className="w-4 h-4 text-emerald-400" aria-hidden="true" />
           </div>
           <div className="text-3xl font-extrabold text-white font-mono">{analytics?.matching_jobs_count ?? 0}</div>
           <div className="text-[11px] text-slate-300">
-            Remote B2B: <strong className="text-emerald-300">{analytics?.remote_b2b_matches_count ?? 0}</strong> &bull; Georgia Local:{' '}
-            <strong className="text-cyan-300">{analytics?.local_georgia_matches_count ?? 0}</strong> &bull; Direct: {tierBreakdown.DIRECT ?? 0}
+            {isKa ? 'დისტანციური B2B' : 'Remote B2B'}: <strong className="text-emerald-300">{analytics?.remote_b2b_matches_count ?? 0}</strong> &bull; {isKa ? 'საქართველო' : 'Georgia Local'}:{' '}
+            <strong className="text-cyan-300">{analytics?.local_georgia_matches_count ?? 0}</strong> &bull; {isKa ? 'პირდაპირი' : 'Direct'}: {tierBreakdown.DIRECT ?? 0}
           </div>
         </button>
 
@@ -177,12 +184,12 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           className="text-left p-5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-emerald-600/60 transition-all space-y-2"
         >
           <div className="flex items-center justify-between text-slate-400 text-xs font-semibold uppercase">
-            <span>Active Pipeline</span>
+            <span>{t('dashboard.activePipeline')}</span>
             <TrendingUp className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-3xl font-extrabold text-white">{analytics?.active_applications_count ?? 0}</div>
           <div className="text-[11px] text-emerald-400 font-medium">
-            {analytics?.applied_count ?? 0} submitted • {analytics?.response_rate_pct ?? 0}% response rate
+            {analytics?.applied_count ?? 0} {isKa ? 'გაგზავნილი' : 'submitted'} • {analytics?.response_rate_pct ?? 0}% {isKa ? 'გამოხმაურება' : 'response rate'}
           </div>
         </button>
 
@@ -192,12 +199,12 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           className="text-left p-5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-indigo-600/60 transition-all space-y-2"
         >
           <div className="flex items-center justify-between text-slate-400 text-xs font-semibold uppercase">
-            <span>Interviews & Offers</span>
+            <span>{t('dashboard.interviewsOffers')}</span>
             <Calendar className="w-4 h-4 text-indigo-400" />
           </div>
           <div className="text-3xl font-extrabold text-white">{analytics?.interviews_count ?? 0}</div>
           <div className="text-[11px] text-indigo-300">
-            {analytics?.offers_count ?? 0} offer(s) recorded
+            {analytics?.offers_count ?? 0} {isKa ? 'შეთავაზება დაფიქსირებულია' : 'offer(s) recorded'}
           </div>
         </button>
 
@@ -207,13 +214,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           className="text-left p-5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-amber-600/60 transition-all space-y-2"
         >
           <div className="flex items-center justify-between text-slate-400 text-xs font-semibold uppercase">
-            <span>Saved Bookmarks</span>
+            <span>{t('dashboard.savedBookmarks')}</span>
             <Bookmark className="w-4 h-4 text-amber-400" />
           </div>
           <div className="text-3xl font-extrabold text-white">{analytics?.saved_jobs_count ?? 0}</div>
           <div className="text-[11px] text-slate-400 flex items-center gap-1">
             <Cpu className="w-3 h-3 text-emerald-400" />
-            <span>{analytics?.detected_industry || 'Domain Auto-Detected'}</span>
+            <span>{analytics?.detected_industry || (isKa ? 'სფერო ავტო-დადგენილია' : 'Domain Auto-Detected')}</span>
           </div>
         </button>
       </div>
@@ -225,7 +232,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-emerald-400" />
-              <span>Recommended Next Actions</span>
+              <span>{t('dashboard.nextActions')}</span>
             </h2>
             {missingFields.length === 0 && analytics?.profile_uploaded && (
               <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
@@ -315,14 +322,14 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Calendar className="w-4 h-4 text-indigo-400" />
-              <span>Upcoming Interviews</span>
+              <span>{t('dashboard.upcomingInterviews')}</span>
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('tracker')}
               className="text-xs text-emerald-400 hover:text-emerald-300 font-semibold"
             >
-              Open Tracker →
+              {t('dashboard.openTracker')} →
             </button>
           </div>
 
@@ -362,7 +369,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <Database className="w-4 h-4 text-cyan-400" />
-              <span>Integrations &amp; System Health</span>
+              <span>{t('dashboard.integrationsHealth')}</span>
             </h2>
             <span className="text-[11px] font-mono text-slate-400">
               DB: {integrations.database.integrity_ok ? 'OK' : 'Check'} • Migration {integrations.database.alembic_version} • FK Errors: {integrations.database.foreign_key_errors}

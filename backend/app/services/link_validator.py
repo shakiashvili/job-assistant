@@ -264,18 +264,32 @@ def parse_vacancy_published_date(
         except ValueError:
             pass
 
-    # 3. Relative words (standalone or labeled)
+    # 3. Relative words (standalone or labeled — English & Georgian)
     low = raw.lower()
-    if standalone:
-        if low in ("today", "დღეს", "just now", "new"):
+    now_utc = datetime.now(UTC)
+    if standalone or re.search(rf"{_PUBLISHED_KW_PATTERN}", low, re.I):
+        if low in ("today", "დღეს", "just now", "new", "ახლახანს") or re.search(rf"{_PUBLISHED_KW_PATTERN}\s*[:—–-]?\s*(?:today|დღეს|just now|ახლახანს)\b", low, re.I):
             dt = datetime(today.year, today.month, today.day, 12, 0, 0, tzinfo=UTC)
             return dt, dt.strftime("%Y-%m-%d")
-        if low in ("yesterday", "გუშინ"):
+        if low in ("yesterday", "გუშინ") or re.search(rf"{_PUBLISHED_KW_PATTERN}\s*[:—–-]?\s*(?:yesterday|გუშინ)\b", low, re.I):
             yd = today - timedelta(days=1)
             dt = datetime(yd.year, yd.month, yd.day, 12, 0, 0, tzinfo=UTC)
             return dt, dt.strftime("%Y-%m-%d")
-        rel_m = re.search(r"(\d{1,2})\s*(?:days?|d|დღის)\s*(?:ago|წინ)?", low)
-        if rel_m:
+        rel_hr = re.search(r"(\d{1,2})\s*(?:hours?|hrs?|h|საათის|საათი)\s*(?:ago|წინ)?", low)
+        if rel_hr and (standalone or "ago" in low or "წინ" in low):
+            dt = now_utc - timedelta(hours=int(rel_hr.group(1)))
+            return dt, dt.strftime("%Y-%m-%d")
+        rel_min = re.search(r"(\d{1,2})\s*(?:minutes?|mins?|m|წუთის|წუთი)\s*(?:ago|წინ)", low)
+        if rel_min:
+            dt = now_utc - timedelta(minutes=int(rel_min.group(1)))
+            return dt, dt.strftime("%Y-%m-%d")
+        rel_wk = re.search(r"(\d{1,2})\s*(?:weeks?|wks?|w|კვირის|კვირა)\s*(?:ago|წინ)", low)
+        if rel_wk:
+            d = today - timedelta(days=int(rel_wk.group(1)) * 7)
+            dt = datetime(d.year, d.month, d.day, 12, 0, 0, tzinfo=UTC)
+            return dt, dt.strftime("%Y-%m-%d")
+        rel_m = re.search(r"(\d{1,2})\s*(?:days?|d|დღის|დღე)\s*(?:ago|წინ)?", low)
+        if rel_m and (standalone or "ago" in low or "წინ" in low):
             d = today - timedelta(days=int(rel_m.group(1)))
             dt = datetime(d.year, d.month, d.day, 12, 0, 0, tzinfo=UTC)
             return dt, dt.strftime("%Y-%m-%d")

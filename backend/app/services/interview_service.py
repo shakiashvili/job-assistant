@@ -95,6 +95,96 @@ _ROUND_FOCUS_MAP = {
 }
 
 
+def _coerce_display_str(item: Any) -> str:
+    """Safely extracts plain display text from a string or LLM dict like {'question': '...'} so UI never gets raw objects."""
+    if item is None:
+        return ""
+    if isinstance(item, str):
+        return item.strip()
+    if isinstance(item, dict):
+        for key in ("question", "text", "title", "step", "point", "summary", "tip", "label", "content", "term"):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        parts = [str(v).strip() for v in item.values() if isinstance(v, str) and v.strip()]
+        return " — ".join(parts[:2])
+    return str(item).strip()
+
+
+def _normalize_str_list(items: Any, limit: int = 12) -> List[str]:
+    if not isinstance(items, list):
+        return []
+    out: List[str] = []
+    for item in items:
+        txt = _coerce_display_str(item)
+        if txt:
+            out.append(txt)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _normalize_glossary_list(items: Any, limit: int = 12) -> List[Dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    out: List[Dict[str, str]] = []
+    for item in items:
+        if isinstance(item, dict):
+            term = _coerce_display_str(item.get("term") or item.get("name") or item.get("topic") or item.get("skill"))
+            defn = _coerce_display_str(item.get("definition") or item.get("description") or item.get("explanation"))
+            if term or defn:
+                out.append({"term": term or "Concept", "definition": defn or term})
+        elif isinstance(item, str) and item.strip():
+            out.append({"term": item.strip(), "definition": ""})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _normalize_predicted_questions(items: Any) -> List[Dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for idx, item in enumerate(items, start=1):
+        if isinstance(item, str):
+            q_txt = item.strip()
+            if q_txt:
+                out.append({"id": idx, "category": "General", "question": q_txt, "star_strategy": {}})
+        elif isinstance(item, dict):
+            q_txt = _coerce_display_str(item.get("question") or item.get("text") or item.get("prompt"))
+            if not q_txt:
+                continue
+            raw_star_val = item.get("star_strategy")
+            star = (
+                {str(k): _coerce_display_str(v) for k, v in raw_star_val.items()}
+                if isinstance(raw_star_val, dict)
+                else {}
+            )
+            try:
+                qid = int(item.get("id", idx))
+            except (TypeError, ValueError):
+                qid = idx
+            out.append({
+                "id": qid,
+                "category": _coerce_display_str(item.get("category") or "General") or "General",
+                "question": q_txt,
+                "star_strategy": star,
+            })
+    return out
+
+
+def _normalize_dossier(dossier: Any, fallback: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(dossier, dict):
+        return fallback
+    return {
+        "company_history": _coerce_display_str(dossier.get("company_history")) or fallback["company_history"],
+        "business_model": _coerce_display_str(dossier.get("business_model")) or fallback["business_model"],
+        "role_expectations": _normalize_str_list(dossier.get("role_expectations")) or fallback["role_expectations"],
+        "stage_playbook": _normalize_str_list(dossier.get("stage_playbook")) or fallback["stage_playbook"],
+        "red_flags_to_watch": _normalize_str_list(dossier.get("red_flags_to_watch")) or fallback["red_flags_to_watch"],
+    }
+
+
 def _resolve_interview_language(requested_lang: Optional[str], application: ApplicationTracker, jd_text: str) -> str:
     req = (requested_lang or "auto").strip().lower()
     if req in ("en", "ka"):
@@ -372,6 +462,9 @@ class InterviewService:
                 heuristic_extra = self._build_glossary_and_followups(company, role, round_type, cand_ctx, lang=lang)
                 dossier = _build_heuristic_dossier(company, role, round_type, jd_text, lang, gap_info["experience_gaps"])
                 mock_history = self._load_mock_history(existing_round.reflection_notes)
+                norm_questions = _normalize_predicted_questions(existing_round.predicted_questions)
+                norm_glossary = _normalize_glossary_list(existing_round.technical_glossary) or heuristic_extra["technical_glossary"]
+                norm_followups = _normalize_str_list(existing_round.follow_up_questions) or heuristic_extra["follow_up_questions"]
                 return {
                     "round_id": existing_round.id,
                     "application_id": application.id,
@@ -380,19 +473,19 @@ class InterviewService:
                     "round_type": existing_round.round_type,
                     "language": lang,
                     "status": existing_round.status,
-                    "company_intel": existing_round.company_intel_summary,
+                    "company_intel": _coerce_display_str(existing_round.company_intel_summary),
                     "company_dossier": dossier,
                     "stage_playbook": dossier["stage_playbook"],
-                    "predicted_questions": existing_round.predicted_questions,
-                    "technical_glossary": existing_round.technical_glossary or heuristic_extra["technical_glossary"],
-                    "follow_up_questions": existing_round.follow_up_questions or heuristic_extra["follow_up_questions"],
+                    "predicted_questions": norm_questions,
+                    "technical_glossary": norm_glossary,
+                    "follow_up_questions": norm_followups,
                     "previous_round_notes": prev_rounds,
                     "linked_cv_snapshot": cand_ctx.get("linked_cv") or None,
-                    "experience_gaps": gap_info["experience_gaps"],
-                    "prep_plan": gap_info["prep_plan"],
+                    "experience_gaps": _normalize_str_list(gap_info["experience_gaps"]),
+                    "prep_plan": _normalize_str_list(gap_info["prep_plan"]),
                     "mock_progress": {
                         "answered_count": len(mock_history),
-                        "total_questions": len(existing_round.predicted_questions),
+                        "total_questions": len(norm_questions),
                         "evaluations": mock_history,
                     },
                     "candidate_notes": existing_round.candidate_notes or "",
@@ -411,11 +504,14 @@ class InterviewService:
             intel_data = self._generate_heuristic(company, role, round_type, cand_ctx, jd_text, gap_info["experience_gaps"], lang=lang)
 
         extra = self._build_glossary_and_followups(company, role, round_type, cand_ctx, lang=lang)
-        technical_glossary = intel_data.get("technical_glossary") or extra["technical_glossary"]
-        follow_up_questions = intel_data.get("follow_up_questions") or extra["follow_up_questions"]
-        dossier = intel_data.get("company_dossier") or _build_heuristic_dossier(
+        fallback_dossier = _build_heuristic_dossier(
             company, role, round_type, jd_text, lang, gap_info["experience_gaps"]
         )
+        predicted_questions = _normalize_predicted_questions(intel_data.get("predicted_questions"))
+        technical_glossary = _normalize_glossary_list(intel_data.get("technical_glossary")) or extra["technical_glossary"]
+        follow_up_questions = _normalize_str_list(intel_data.get("follow_up_questions")) or extra["follow_up_questions"]
+        dossier = _normalize_dossier(intel_data.get("company_dossier"), fallback_dossier)
+        company_intel_text = _coerce_display_str(intel_data.get("company_intel")) or fallback_dossier["company_history"]
 
         round_rec = None
         if session and application.id:
@@ -426,8 +522,8 @@ class InterviewService:
                 )
             ).first()
             if round_rec:
-                round_rec.company_intel_summary = intel_data["company_intel"]
-                round_rec.predicted_questions = intel_data["predicted_questions"]
+                round_rec.company_intel_summary = company_intel_text
+                round_rec.predicted_questions = predicted_questions
                 round_rec.technical_glossary = technical_glossary
                 round_rec.follow_up_questions = follow_up_questions
             else:
@@ -435,8 +531,8 @@ class InterviewService:
                     application_id=application.id,
                     user_id=getattr(user, "id", None) or application.user_id,
                     round_type=round_type,
-                    company_intel_summary=intel_data["company_intel"],
-                    predicted_questions=intel_data["predicted_questions"],
+                    company_intel_summary=company_intel_text,
+                    predicted_questions=predicted_questions,
                     technical_glossary=technical_glossary,
                     follow_up_questions=follow_up_questions,
                     status="SCHEDULED",
@@ -453,19 +549,19 @@ class InterviewService:
             "round_type": round_type,
             "language": lang,
             "status": round_rec.status if round_rec else "SCHEDULED",
-            "company_intel": intel_data["company_intel"],
+            "company_intel": company_intel_text,
             "company_dossier": dossier,
             "stage_playbook": dossier.get("stage_playbook") or [],
-            "predicted_questions": intel_data["predicted_questions"],
+            "predicted_questions": predicted_questions,
             "technical_glossary": technical_glossary,
             "follow_up_questions": follow_up_questions,
             "previous_round_notes": prev_rounds,
             "linked_cv_snapshot": cand_ctx.get("linked_cv") or None,
-            "experience_gaps": gap_info["experience_gaps"],
-            "prep_plan": gap_info["prep_plan"],
+            "experience_gaps": _normalize_str_list(gap_info["experience_gaps"]),
+            "prep_plan": _normalize_str_list(gap_info["prep_plan"]),
             "mock_progress": {
                 "answered_count": 0,
-                "total_questions": len(intel_data["predicted_questions"]),
+                "total_questions": len(predicted_questions),
                 "evaluations": [],
             },
             "candidate_notes": round_rec.candidate_notes if round_rec and round_rec.candidate_notes else "",

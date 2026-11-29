@@ -85,6 +85,12 @@ npm run dev -- --host 127.0.0.1 --port 5173
 ### 4. Load Chrome Extension (Optional)
 Open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select `extension/`.
 
+### 5. Gmail, Google Calendar, Email OTP & Telegram Bot Integrations
+- **Gmail Integration (Drafts, Direct Send & Reply Scanning):** Connect Google OAuth (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `backend/.env`) for direct Gmail API drafts, direct application emails with attached PDF/DOCX CVs, and **Scan Gmail Replies** stage detection; or configure local `GMAIL_USER` + 16-character `GMAIL_APP_PASSWORD` for SMTP sending (zero-config `.eml` draft download works out of the box).
+- **Google Calendar Integration:** Schedule interviews from any Kanban card with automatic **T-24h AI Prep Reminder** dual events when Google OAuth is connected, or 1-click Google Calendar template links + downloadable `.ics` files without OAuth.
+- **Daily Job Digest Alerts (Email HTML & Telegram HTML, EN / ქართული):** Per-user DB preferences (`GET/PUT /api/saved-searches/digest-settings`) deliver strictly fresh, deduplicated vacancies (deduped by job ID, normalized URL, and `(company, title)`) with exact yesterday-only reminders, match/gap analytics, and Telegram bot commands (`/start`, `/today`, `/interviews`, `/help` via `POST /api/notifications/telegram/webhook`).
+- **CV Studio AI Optimizer & Bilingual UI:** Full English + Georgian (`ქართული`) interface with truth-locked `POST /api/cv-versions/{id}/ai-optimize`, clickable CV A/B Callback Analytics, and authenticated Kanban PDF CV download/auto-generation.
+
 ---
 
 ## Verification & CI Gates

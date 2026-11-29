@@ -39,7 +39,8 @@ import {
   syncGmailStatusSuggestions,
   applyStatusSuggestion,
   createFollowUpDraft,
-  BACKEND_ORIGIN,
+  downloadAuthorizedFile,
+  generateCvEdition,
 } from '../services/api';
 import { ApplicationItem, GoogleCalendarEventResponse, GoogleCalendarStatus } from '../types';
 import { InterviewPrepModal } from './InterviewPrepModal';
@@ -137,6 +138,7 @@ export const ApplicationTracker: React.FC = () => {
     new_status: string;
   } | null>(null);
   const [followUpBusyId, setFollowUpBusyId] = useState<string | null>(null);
+  const [cvBusyId, setCvBusyId] = useState<string | null>(null);
 
   // New form state
   const [newCompany, setNewCompany] = useState('');
@@ -160,6 +162,53 @@ export const ApplicationTracker: React.FC = () => {
       setApplications(await fetchApplications());
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const handleDownloadOrGenerateTailoredCv = async (app: ApplicationItem) => {
+    setCvBusyId(app.id);
+    setSyncNotice(null);
+    const safeSlug = `${app.company}_${app.role}`.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 64) || 'Tailored_CV';
+    const fallbackName = `${safeSlug}.pdf`;
+    try {
+      if (app.cv_pdf_url) {
+        try {
+          const fname = app.cv_pdf_url.split('/').pop() || fallbackName;
+          await downloadAuthorizedFile(app.cv_pdf_url, fname);
+          return;
+        } catch {
+          // Existing PDF missing/404 -> seamlessly generate and link a fresh tailored ATS PDF
+        }
+      }
+      const generated = await generateCvEdition({
+        edition: 'tailored',
+        target_role: app.role,
+        target_company: app.company,
+        job_url: app.url || undefined,
+        job_description: String(app.jd_snapshot?.description_raw || app.notes || ''),
+        cv_language: lang,
+        include_letters: false,
+      });
+      const updated = await updateApplication(app.id, {
+        cv_pdf_url: generated.pdf_url,
+        cv_version_id: generated.cv_version_id ?? undefined,
+      }).catch(() => ({ ...app, cv_pdf_url: generated.pdf_url, cv_version_id: generated.cv_version_id ?? app.cv_version_id }));
+      setApplications((prev) => prev.map((a) => (a.id === app.id ? updated : a)));
+      await downloadAuthorizedFile(generated.pdf_url, generated.pdf_filename || fallbackName);
+      setSyncNotice(
+        lang === 'ka'
+          ? `მორგებული ATS PDF CV მომზადდა და ჩამოიტვირთა (${app.company}).`
+          : `Tailored ATS PDF CV generated and downloaded for ${app.company}.`
+      );
+    } catch (err: any) {
+      setSyncNotice(
+        err?.message ||
+          (lang === 'ka'
+            ? 'მორგებული PDF CV-ის ჩამოტვირთვა ვერ მოხერხდა.'
+            : 'Could not download or generate tailored PDF CV.')
+      );
+    } finally {
+      setCvBusyId(null);
     }
   };
 
@@ -682,13 +731,8 @@ export const ApplicationTracker: React.FC = () => {
               {/* Cards */}
               <div className="space-y-3 flex-1 overflow-y-auto pr-0.5">
                 {colApps.map((app) => {
-                  const pdfUrl = app.cv_pdf_url
-                    ? app.cv_pdf_url.startsWith('http')
-                      ? app.cv_pdf_url
-                      : `${BACKEND_ORIGIN}${app.cv_pdf_url}`
-                    : null;
-
                   const isDraggingThis = draggingAppId === app.id;
+                  const isCvBusy = cvBusyId === app.id;
 
                   return (
                     <div
@@ -802,44 +846,62 @@ export const ApplicationTracker: React.FC = () => {
                         </button>
                       )}
 
-                      {/* Card Actions: Interview Prep, Gmail Dispatch, PDF Download, Stage Shift */}
-                      <div className="flex flex-wrap items-center justify-between gap-1 pt-2 border-t border-slate-800/70 text-[10px]">
-                        <div className="flex items-center gap-0.5">
-                          {/* Interview Copilot Button */}
-                          <button
-                            onClick={() => setPrepModalApp(app)}
-                            title="Interview Copilot (10 Questions & STAR Frameworks)"
-                            aria-label={`Open Interview Copilot for ${app.role} at ${app.company}`}
-                            className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-
+                      {/* Card Actions: Crisp Single-Row Action Bar + Stage Shift */}
+                      <div className="flex items-center justify-between gap-1 pt-2 border-t border-slate-800/70 text-[10px]">
+                        <div className="flex items-center gap-1 min-w-0 flex-wrap">
                           {/* Gmail Dispatch Button */}
                           <button
+                            type="button"
                             onClick={() => setEmailModalApp(app)}
-                            title="Draft Mail / Send via Gmail"
-                            aria-label={`Draft mail for ${app.role} at ${app.company}`}
-                            className="min-h-[32px] px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-800/70 border border-rose-800/60 text-rose-200 font-semibold transition-colors flex items-center gap-1"
+                            title={lang === 'ka' ? 'წერილის დრაფტი / Gmail გაგზავნა' : 'Draft Mail / Send via Gmail'}
+                            aria-label={`${t('tracker.draftMail')} — ${app.role} at ${app.company}`}
+                            className="h-7 px-2 rounded-lg bg-rose-950/60 hover:bg-rose-800/70 border border-rose-800/60 text-rose-200 font-semibold transition-colors inline-flex items-center gap-1"
                           >
-                            <Mail className="w-3 h-3" aria-hidden="true" />
-                            <span>Draft Mail</span>
+                            <Mail className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                            <span className="truncate">{t('tracker.draftMail')}</span>
                           </button>
 
-                          {/* See Original Job Posting Button */}
+                          {/* See Original Job Posting */}
                           {app.url && /^https?:\/\//i.test(app.url) && !app.url.includes('portal.local') && (
                             <a
                               href={app.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title="See original job posting"
-                              aria-label={`See job posting for ${app.role} at ${app.company}`}
-                              className="min-h-[32px] px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold transition-colors flex items-center gap-1"
+                              title={t('tracker.seeJob')}
+                              aria-label={`${t('tracker.seeJob')} — ${app.role} at ${app.company}`}
+                              className="h-7 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold transition-colors inline-flex items-center gap-1"
                             >
-                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                              <span>See Job</span>
+                              <ExternalLink className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                              <span className="truncate">{t('tracker.seeJob')}</span>
                             </a>
                           )}
+
+                          {/* Authenticated Download / Auto-Generate Tailored ATS PDF CV */}
+                          <button
+                            type="button"
+                            disabled={isCvBusy}
+                            onClick={() => void handleDownloadOrGenerateTailoredCv(app)}
+                            title={isCvBusy ? t('tracker.generatingCv') : t('tracker.downloadCv')}
+                            aria-label={`${t('tracker.downloadCv')} — ${app.role} at ${app.company}`}
+                            className="h-7 w-7 rounded-lg bg-sky-950/50 hover:bg-sky-800/60 border border-sky-800/50 text-sky-300 transition-colors inline-flex items-center justify-center disabled:opacity-50"
+                          >
+                            {isCvBusy ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+
+                          {/* Interview Copilot Icon */}
+                          <button
+                            type="button"
+                            onClick={() => setPrepModalApp(app)}
+                            title={t('tracker.prepInterviewBtn')}
+                            aria-label={`${t('tracker.prepInterviewBtn')} — ${app.role} at ${app.company}`}
+                            className="h-7 w-7 rounded-lg hover:bg-slate-800 text-indigo-400 hover:text-indigo-300 transition-colors inline-flex items-center justify-center"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
 
                           {/* +5 Day Follow-Up Draft Button */}
                           {(stage === 'Applied' || stage === 'HR Screening') && (
@@ -847,62 +909,52 @@ export const ApplicationTracker: React.FC = () => {
                               type="button"
                               disabled={followUpBusyId === app.id}
                               onClick={() => handleDraftFollowUp(app)}
-                              title="Prepare +5 day polite follow-up email draft"
-                              aria-label={`Draft follow-up email for ${app.role} at ${app.company}`}
-                              className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-amber-400 hover:text-amber-300 transition-colors flex items-center justify-center disabled:opacity-40"
+                              title={t('tracker.followUpBtn')}
+                              aria-label={`${t('tracker.followUpBtn')} — ${app.role} at ${app.company}`}
+                              className="h-7 w-7 rounded-lg hover:bg-slate-800 text-amber-400 hover:text-amber-300 transition-colors inline-flex items-center justify-center disabled:opacity-40"
                             >
                               <Send className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           )}
 
-                          {/* Resume Download */}
-                          {pdfUrl && (
-                            <a
-                              href={pdfUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Download Tailored ATS PDF Resume"
-                              aria-label={`Download tailored PDF CV for ${app.role} at ${app.company}`}
-                              className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-sky-400 transition-colors flex items-center justify-center"
-                            >
-                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                            </a>
-                          )}
-
                           {/* Notes / Date Edit */}
                           <button
+                            type="button"
                             onClick={() => openInterviewModal(app)}
-                            title="Edit Notes & Interview Date"
+                            title={lang === 'ka' ? 'ინტერვიუს თარიღი და შენიშვნები' : 'Edit Notes & Interview Date'}
                             aria-label={`Edit notes and interview date for ${app.role} at ${app.company}`}
-                            className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors flex items-center justify-center"
+                            className="h-7 w-7 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors inline-flex items-center justify-center"
                           >
                             <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
 
                           {/* Inline Delete Confirm */}
                           {confirmDeleteId === app.id ? (
-                            <div className="flex items-center gap-1 ml-1">
+                            <div className="flex items-center gap-1">
                               <button
+                                type="button"
                                 onClick={() => handleDelete(app.id)}
                                 aria-label={`Confirm delete ${app.role} at ${app.company}`}
                                 className="px-2 py-1 rounded bg-rose-700 hover:bg-rose-600 text-[10px] font-bold text-white"
                               >
-                                Delete
+                                {lang === 'ka' ? 'წაშლა' : 'Delete'}
                               </button>
                               <button
+                                type="button"
                                 onClick={() => setConfirmDeleteId(null)}
                                 aria-label="Cancel delete"
                                 className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
                               >
-                                Cancel
+                                {lang === 'ka' ? 'გაუქმება' : 'Cancel'}
                               </button>
                             </div>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => setConfirmDeleteId(app.id)}
-                              title="Remove from board"
+                              title={lang === 'ka' ? 'დაფიდან ამოშლა' : 'Remove from board'}
                               aria-label={`Remove ${app.role} at ${app.company} from board`}
-                              className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors flex items-center justify-center"
+                              className="h-7 w-7 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-rose-400 transition-colors inline-flex items-center justify-center"
                             >
                               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -910,23 +962,25 @@ export const ApplicationTracker: React.FC = () => {
                         </div>
 
                         {/* 1-Click Stage Shift Arrows */}
-                        <div className="flex items-center gap-0.5">
+                        <div className="flex items-center gap-0.5 flex-shrink-0">
                           {stageIdx > 0 && (
                             <button
+                              type="button"
                               onClick={() => handleStageShift(app.id, stage, 'backward')}
-                              title={`Move back to ${KANBAN_STAGES[stageIdx - 1]}`}
+                              title={`${lang === 'ka' ? 'დაბრუნება:' : 'Move back to'} ${t(`stage.${KANBAN_STAGES[stageIdx - 1]}`, KANBAN_STAGES[stageIdx - 1])}`}
                               aria-label={`Move ${app.role} back to ${KANBAN_STAGES[stageIdx - 1]}`}
-                              className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors flex items-center justify-center"
+                              className="h-7 w-7 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors inline-flex items-center justify-center"
                             >
                               <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           )}
                           {stageIdx < KANBAN_STAGES.length - 1 && (
                             <button
+                              type="button"
                               onClick={() => handleStageShift(app.id, stage, 'forward')}
-                              title={`Advance to ${KANBAN_STAGES[stageIdx + 1]}`}
+                              title={`${lang === 'ka' ? 'გადატანა:' : 'Advance to'} ${t(`stage.${KANBAN_STAGES[stageIdx + 1]}`, KANBAN_STAGES[stageIdx + 1])}`}
                               aria-label={`Advance ${app.role} to ${KANBAN_STAGES[stageIdx + 1]}`}
-                              className="min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 rounded-lg hover:bg-slate-800 text-sky-400 hover:text-sky-300 transition-colors flex items-center justify-center"
+                              className="h-7 w-7 rounded-lg hover:bg-slate-800 text-sky-400 hover:text-sky-300 transition-colors inline-flex items-center justify-center"
                             >
                               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -939,7 +993,7 @@ export const ApplicationTracker: React.FC = () => {
 
                 {colApps.length === 0 && (
                   <div className="text-center py-12 text-xs text-slate-600 italic">
-                    No vacancies in {stage}
+                    {t('tracker.noVacanciesIn')} {t(`stage.${stage}`, stage)}
                   </div>
                 )}
               </div>

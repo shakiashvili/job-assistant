@@ -23,6 +23,7 @@ import {
   duplicateCvVersion,
   patchCvVersion,
   deleteCvVersion,
+  aiOptimizeCvVersion,
   downloadAuthorizedFile,
   exportCoverLetterFile,
 } from '../services/api';
@@ -31,7 +32,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { CVLiveMatchAndABPanel } from './GrowthWidgets';
 
 export const CVVariantManager: React.FC = () => {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [myCvs, setMyCvs] = useState<Array<{ filename: string; url: string; ext: string; size_kb: number }>>([]);
   const [uploading, setUploading] = useState(false);
   const [cvLanguage, setCvLanguage] = useState<'en' | 'ka'>(lang);
@@ -79,6 +80,7 @@ export const CVVariantManager: React.FC = () => {
   const [exportingLetterFmt, setExportingLetterFmt] = useState<string | null>(null);
   const [compareVersionId, setCompareVersionId] = useState<number | null>(null);
   const [isSavingVersion, setIsSavingVersion] = useState(false);
+  const [isOptimizingAi, setIsOptimizingAi] = useState(false);
   const [copiedLetter, setCopiedLetter] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [downloadBanner, setDownloadBanner] = useState<string | null>(null);
@@ -459,8 +461,8 @@ export const CVVariantManager: React.FC = () => {
     setStatusError(null);
     try {
       const created = await createCvVersion({
-        title: `Blank CV (${cvLanguage.toUpperCase()})`,
-        target_role: targetRole || 'Untitled Role',
+        title: cvLanguage === 'ka' ? 'ცარიელი CV (ქარ)' : `Blank CV (${cvLanguage.toUpperCase()})`,
+        target_role: targetRole || (cvLanguage === 'ka' ? 'უსათაურო პოზიცია' : 'Untitled Role'),
         target_company: targetCompany || '',
         edition: 'minimalist',
         language: cvLanguage,
@@ -468,11 +470,94 @@ export const CVVariantManager: React.FC = () => {
       });
       setCvVersions((prev) => [created, ...prev]);
       syncEditorFromVersion(created);
-      setDownloadBanner(`Created blank CV "${created.title}". Fill your verified sections below and save to re-render.`);
+      setDownloadBanner(
+        cvLanguage === 'ka'
+          ? `შეიქმნა ცარიელი CV „${created.title}“. შეავსეთ ველები ქვემოთ ან გამოიყენეთ „AI-ით გაუმჯობესება“.`
+          : `Created blank CV "${created.title}". Fill your verified sections below and save or run AI Optimize CV.`
+      );
     } catch (err: any) {
       setStatusError(err.message || 'Could not create blank CV');
     } finally {
       setIsSavingVersion(false);
+    }
+  };
+
+  const handleAiOptimizeVersion = async () => {
+    if (!activeVersion) return;
+    setIsOptimizingAi(true);
+    setStatusError(null);
+    try {
+      const parsedSkills = editSkillsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const blocks = editWorkBulletsText
+        .split(/\n\s*\n/)
+        .map((blk) => blk.trim())
+        .filter(Boolean);
+      const nextWork = blocks.map((blk) => {
+        const lines = blk.split('\n');
+        const hdrParts = (lines[0] || '').split('|').map((p) => p.trim());
+        const bullets = lines
+          .slice(1)
+          .map((l) => l.replace(/^[-•*]\s*/, '').trim())
+          .filter(Boolean);
+        return {
+          role: hdrParts[0] || '',
+          company: hdrParts[1] || '',
+          dates: hdrParts[2] || '',
+          highlights: bullets,
+          bullets,
+        };
+      });
+      const nextEducation = editEducationText
+        .split('\n')
+        .map((ln) => ln.trim())
+        .filter(Boolean)
+        .map((ln) => {
+          const p = ln.split('|').map((x) => x.trim());
+          const mods = (p[5] || '')
+            .split(',')
+            .map((m) => m.trim())
+            .filter(Boolean);
+          return {
+            degree: p[0] || '',
+            institution: p[1] || '',
+            faculty: p[2] || '',
+            dates: p[3] || '',
+            gpa: p[4] || '',
+            modules: mods,
+            field_of_study: mods.join(', '),
+          };
+        });
+
+      const res = await aiOptimizeCvVersion(activeVersion.id, {
+        target_role: editHeadline || targetRole || activeVersion.target_role || undefined,
+        target_company: targetCompany || activeVersion.target_company || undefined,
+        job_description: customJobDescription || undefined,
+        language: cvLanguage,
+        structured_json: {
+          ...(activeVersion.structured_json || {}),
+          headline: editHeadline,
+          summary: editSummary,
+          skills: parsedSkills,
+          work_history: nextWork.length > 0 ? nextWork : activeVersion.structured_json?.work_history || [],
+          education: nextEducation.length > 0 ? nextEducation : activeVersion.structured_json?.education || [],
+          languages_line: editLanguagesText.trim() || activeVersion.structured_json?.languages_line || '',
+        },
+      });
+      setCvVersions((prev) => prev.map((v) => (v.id === res.version.id ? res.version : v)));
+      syncEditorFromVersion(res.version);
+      const summaryLine = (res.changes_summary || []).slice(0, 2).join(' · ');
+      setDownloadBanner(
+        cvLanguage === 'ka'
+          ? `AI ოპტიმიზაცია დასრულდა (${res.engine}): ${summaryLine}`
+          : `AI Optimization complete (${res.engine}): ${summaryLine}`
+      );
+    } catch (err: any) {
+      setStatusError(err?.message || (cvLanguage === 'ka' ? 'AI ოპტიმიზაცია ვერ შესრულდა.' : 'Failed to AI-optimize CV'));
+    } finally {
+      setIsOptimizingAi(false);
     }
   };
 
@@ -1082,10 +1167,12 @@ export const CVVariantManager: React.FC = () => {
           <div>
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-emerald-400" />
-              <span>CV Studio: Saved Versions &amp; Live Editor ({cvVersions.length})</span>
+              <span>{t('cv.studioTitle')} ({cvVersions.length})</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Create from blank, duplicate, compare versions, or edit Summary, Skills, Work Bullets &amp; Letters inline without fabricating experience.
+              {isKa
+                ? 'შექმენით ნულიდან, დააკოპირეთ, შეადარეთ ვერსიები, გააუმჯობესეთ AI-ით ან დაარედაქტირეთ სექციები ფაქტების გამოგონების გარეშე.'
+                : 'Create from blank, duplicate, compare versions, run AI Optimize, or edit Summary, Skills, Work Bullets & Letters inline without fabricating experience.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1095,7 +1182,7 @@ export const CVVariantManager: React.FC = () => {
               disabled={isSavingVersion}
               className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-emerald-700/60 text-emerald-300 text-xs font-semibold disabled:opacity-50"
             >
-              + New Blank CV
+              {t('cv.newBlankBtn')}
             </button>
             {cvVersions.length >= 2 && activeVersion && (
               <select
@@ -1197,95 +1284,111 @@ export const CVVariantManager: React.FC = () => {
               <div className="space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                    Target Headline / Role
+                    {t('cv.headlineLabel')}
                   </label>
                   <input
                     type="text"
                     value={editHeadline}
                     onChange={(e) => setEditHeadline(e.target.value)}
+                    placeholder={isKa ? 'მაგ: უმცროსი ფინანსური ანალიტიკოსი / QA ინჟინერი' : 'e.g. Junior Financial Analyst / QA Engineer'}
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                    Professional Summary
+                    {t('cv.summaryLabel')}
                   </label>
                   <textarea
                     rows={4}
                     value={editSummary}
                     onChange={(e) => setEditSummary(e.target.value)}
+                    placeholder={isKa ? 'მოკლე პროფესიული შეჯამება თქვენს ძლიერ მხარეებზე და მიზნობრივ პოზიციაზე...' : 'Concise professional summary grounded in your verified strengths...'}
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                    Verified Skills (comma-separated)
+                    {t('cv.skillsLabel')}
                   </label>
                   <input
                     type="text"
                     value={editSkillsText}
                     onChange={(e) => setEditSkillsText(e.target.value)}
+                    placeholder={isKa ? 'Excel, SQL, ფინანსური ანალიზი, კომუნიკაცია, CRM' : 'Excel, SQL, Python, Financial Analysis, CRM'}
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                    Work Experience (Role | Company | Dates, followed by - bullets)
+                    {t('cv.workLabel')}
                   </label>
                   <textarea
                     rows={6}
                     value={editWorkBulletsText}
                     onChange={(e) => setEditWorkBulletsText(e.target.value)}
+                    placeholder={
+                      isKa
+                        ? 'უმცროსი ანალიტიკოსი | თიბისი ბანკი | 2024 – დღემდე\n- მონაცემთა ყოველკვირეული ანგარიშგების მომზადება...'
+                        : 'Junior Analyst | TBC Bank | 2024 – Present\n- Prepared weekly operational reports...'
+                    }
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                    Education (one per line: Degree | University | Faculty | Dates | GPA | Coursework/Subjects)
+                    {t('cv.educationLabel')}
                   </label>
                   <textarea
                     rows={3}
                     value={editEducationText}
                     onChange={(e) => setEditEducationText(e.target.value)}
-                    placeholder="M.Sc. in Economics | Tbilisi State University (TSU) | Faculty of Economics | 2026 - Present | 3.9/4.0 | Statistics, Econometrics"
+                    placeholder={
+                      isKa
+                        ? 'ეკონომიკის მაგისტრი | თბილისის სახელმწიფო უნივერსიტეტი (თსუ) | ეკონომიკის ფაკულტეტი | 2024 – 2026 | 3.9/4.0 | სტატისტიკა, ეკონომეტრიკა'
+                        : 'M.Sc. in Economics | Tbilisi State University (TSU) | Faculty of Economics | 2026 - Present | 3.9/4.0 | Statistics, Econometrics'
+                    }
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                      Projects (Title | Org | Dates + - bullets)
+                      {t('cv.projectsLabel')}
                     </label>
                     <textarea
                       rows={3}
                       value={editProjectsText}
                       onChange={(e) => setEditProjectsText(e.target.value)}
-                      placeholder="Academic Research Project | TSU | 2025&#10;- Analyzed macroeconomic dataset..."
+                      placeholder={
+                        isKa
+                          ? 'აკადემიური კვლევის პროექტი | თსუ | 2025\n- მაკროეკონომიკური მონაცემების ანალიზი...'
+                          : 'Academic Research Project | TSU | 2025\n- Analyzed macroeconomic dataset...'
+                      }
                       className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div className="space-y-2">
                     <div>
                       <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                        Certifications (one per line)
+                        {t('cv.certsLabel')}
                       </label>
                       <textarea
                         rows={2}
                         value={editCertificationsText}
                         onChange={(e) => setEditCertificationsText(e.target.value)}
-                        placeholder="ACCA FA&#10;Google Data Analytics"
+                        placeholder={isKa ? 'ACCA FA\nGoogle Data Analytics' : 'ACCA FA\nGoogle Data Analytics'}
                         className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                        Languages
+                        {t('cv.languagesLabel')}
                       </label>
                       <input
                         type="text"
                         value={editLanguagesText}
                         onChange={(e) => setEditLanguagesText(e.target.value)}
-                        placeholder="Georgian: Native | English: C1"
+                        placeholder={isKa ? 'ქართული: მშობლიური | ინგლისური: C1' : 'Georgian: Native | English: C1'}
                         className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
@@ -1294,38 +1397,54 @@ export const CVVariantManager: React.FC = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                      Saved Cover Letter
+                      {t('cv.coverLetterLabel')}
                     </label>
                     <textarea
                       rows={4}
                       value={editCoverLetter}
                       onChange={(e) => setEditCoverLetter(e.target.value)}
-                      placeholder="Persisted cover letter for this CV version..."
+                      placeholder={isKa ? 'ამ CV ვერსიაზე მიბმული სამოტივაციო / Cover წერილი...' : 'Persisted cover letter for this CV version...'}
                       className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
-                      Saved Motivational Letter
+                      {t('cv.motivationalLabel')}
                     </label>
                     <textarea
                       rows={4}
                       value={editMotivationalLetter}
                       onChange={(e) => setEditMotivationalLetter(e.target.value)}
-                      placeholder="Persisted motivational letter for this CV version..."
+                      placeholder={isKa ? 'სამოტივაციო წერილი ვაკანსიის პორტალებისთვის...' : 'Persisted motivational letter for this CV version...'}
                       className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleSaveVersionEdits}
-                    disabled={isSavingVersion}
-                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
-                  >
-                    {isSavingVersion ? 'Re-rendering...' : 'Save & Re-Render PDF + Word'}
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleSaveVersionEdits}
+                      disabled={isSavingVersion || isOptimizingAi}
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      {isSavingVersion ? (isKa ? 'ახლდება...' : 'Re-rendering...') : t('cv.saveAndRender')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleAiOptimizeVersion()}
+                      disabled={isOptimizingAi || isSavingVersion}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
+                      title={
+                        isKa
+                          ? 'AI-ით გააუმჯობესეთ სტილი, შეჯამება და ATS საკვანძო სიტყვები ფაქტების გამოგონების გარეშე'
+                          : 'Polish summary, bullets & ATS keyword alignment with AI (zero fabricated facts)'
+                      }
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isOptimizingAi ? t('cv.aiOptimizing') : t('cv.aiOptimizeBtn')}</span>
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2 flex-wrap">
                     {editCoverLetter.trim() && (
                       <>
@@ -1421,6 +1540,12 @@ export const CVVariantManager: React.FC = () => {
                   jobTitle={targetRole || activeVersion?.target_role || ''}
                   jobDescription={customJobDescription}
                   liveText={`${editHeadline} ${editSummary} ${editSkillsText} ${editWorkBulletsText} ${editEducationText} ${editProjectsText}`}
+                  onSelectVersion={(selectedId) => {
+                    const matched = cvVersions.find((v) => v.id === selectedId);
+                    if (matched) {
+                      syncEditorFromVersion(matched);
+                    }
+                  }}
                 />
               </div>
             </div>

@@ -267,6 +267,12 @@ def _build_order_clauses(sort_by: str, score_col: Any) -> tuple[Any, Any]:
     norm = (sort_by or "newest").strip().lower()
     if norm == "newest":
         return (freshness.desc(), score_col.desc())
+    if norm == "deadline_soon":
+        has_deadline = case(
+            (and_(col(JobPosting.deadline_text).is_not(None), col(JobPosting.deadline_text) != ""), 0),
+            else_=1,
+        )
+        return (has_deadline.asc(), func.coalesce(col(JobPosting.deadline_text), "9999-99-99").asc())
     if norm == "salary_desc":
         return (func.coalesce(col(JobPosting.salary_max), col(JobPosting.salary_min), -1).desc(), freshness.desc())
     if norm == "company_asc":

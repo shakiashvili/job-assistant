@@ -46,6 +46,23 @@ const ROUND_TABS = [
   { id: 'FINAL_ROUND', labelEn: 'Final / Offer', labelKa: 'ფინალური რაუნდი' },
 ];
 
+const toDisplayText = (val: unknown): string => {
+  if (val == null) return '';
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    for (const k of ['question', 'text', 'title', 'step', 'point', 'summary', 'tip', 'label', 'content', 'term']) {
+      if (typeof obj[k] === 'string' && String(obj[k]).trim()) return String(obj[k]).trim();
+    }
+    const vals = Object.values(obj)
+      .filter((v) => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => String(v).trim());
+    return vals.slice(0, 2).join(' — ');
+  }
+  return String(val);
+};
+
 export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
   isOpen,
   onClose,
@@ -578,7 +595,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                   </div>
                   <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
                     {brief.previous_round_context.map((item, idx) => (
-                      <li key={idx}>{item}</li>
+                      <li key={idx}>{toDisplayText(item)}</li>
                     ))}
                   </ul>
                 </div>
@@ -608,10 +625,10 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                       : brief.stage_playbook.checklist || [];
                     return list.length > 0 ? (
                       <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-slate-300">
-                        {list.map((c: string, idx: number) => (
+                        {list.map((c: unknown, idx: number) => (
                           <li key={idx} className="flex items-start gap-1.5">
                             <CheckCircle className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
-                            <span>{c}</span>
+                            <span>{toDisplayText(c)}</span>
                           </li>
                         ))}
                       </ul>
@@ -646,7 +663,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                         <div className="text-[10px] font-bold uppercase text-emerald-400 mb-1">Key Hiring Signals</div>
                         <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
                           {brief.company_dossier.hiring_signals.map((sig, i) => (
-                            <li key={i}>{sig}</li>
+                            <li key={i}>{toDisplayText(sig)}</li>
                           ))}
                         </ul>
                       </div>
@@ -656,7 +673,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                         <div className="text-[10px] font-bold uppercase text-amber-400 mb-1">Areas to Clarify / Probe</div>
                         <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
                           {brief.company_dossier.red_flags_to_probe.map((rf, i) => (
-                            <li key={i}>{rf}</li>
+                            <li key={i}>{toDisplayText(rf)}</li>
                           ))}
                         </ul>
                       </div>
@@ -669,16 +686,17 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
               {brief.prep_plan && brief.prep_plan.length > 0 && (
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
                   <div className="font-bold text-cyan-300 uppercase tracking-wider text-[11px]">
-                    Vacancy-Specific Preparation Plan
+                    {prepLang === 'ka' ? 'ვაკანსიაზე მორგებული მომზადების გეგმა' : 'Vacancy-Specific Preparation Plan'}
                   </div>
                   <ul className="space-y-1 text-slate-300">
                     {brief.prep_plan.map((step, sIdx) => (
-                      <li key={sIdx}>{step}</li>
+                      <li key={sIdx}>{toDisplayText(step)}</li>
                     ))}
                   </ul>
                   {brief.experience_gaps && brief.experience_gaps.length > 0 && (
                     <div className="pt-1 text-[11px] text-amber-300">
-                      Potential JD Gap Topics to Prepare Honestly: <strong>{brief.experience_gaps.join(', ')}</strong>
+                      {prepLang === 'ka' ? 'გულწრფელად მოსამზადებელი თემები: ' : 'Potential JD Gap Topics to Prepare Honestly: '}
+                      <strong>{brief.experience_gaps.map((g) => toDisplayText(g)).join(', ')}</strong>
                     </div>
                   )}
                 </div>
@@ -715,7 +733,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded mr-2 bg-blue-950 text-blue-300 border border-blue-800">
                                 {q.category}
                               </span>
-                              <span className="text-xs font-semibold text-white leading-snug">{q.question}</span>
+                              <span className="text-xs font-semibold text-white leading-snug">{toDisplayText(q.question)}</span>
                             </div>
                           </div>
                           {isExpanded ? (
@@ -762,8 +780,10 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {brief.technical_glossary.map((g, idx) => (
                       <div key={idx} className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
-                        <div className="font-bold text-white">{g.term}</div>
-                        <div className="text-slate-300 text-[11px] mt-0.5">{g.definition}</div>
+                        <div className="font-bold text-white">{toDisplayText(typeof g === 'object' && g !== null ? g.term : g)}</div>
+                        <div className="text-slate-300 text-[11px] mt-0.5">
+                          {typeof g === 'object' && g !== null ? toDisplayText(g.definition) : ''}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -779,7 +799,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                   </div>
                   <ul className="space-y-1.5 text-slate-200 list-disc pl-4">
                     {brief.follow_up_questions.map((fq, idx) => (
-                      <li key={idx}>{fq}</li>
+                      <li key={idx}>{toDisplayText(fq)}</li>
                     ))}
                   </ul>
                 </div>

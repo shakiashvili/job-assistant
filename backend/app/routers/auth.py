@@ -300,11 +300,23 @@ def login_user(
 def get_smtp_delivery_status():
     """Returns OTP email delivery readiness & provider (Resend/SendGrid HTTPS or SMTP) without exposing secrets."""
     cfg = get_email_delivery_config()
+    otp_available = bool(cfg["otp_enabled"] and cfg["configured"])
+    if not cfg["otp_enabled"]:
+        setup_hint = "OTP_EMAIL_ENABLED is set to false on this server. Use Email & Password sign-in."
+    elif not cfg["configured"]:
+        setup_hint = (
+            "To activate 1-click Email OTP, add RESEND_API_KEY (recommended) or GMAIL_USER + 16-char GMAIL_APP_PASSWORD "
+            "to backend/.env and restart the backend — or sign in right now with Email & Password."
+        )
+    else:
+        setup_hint = ""
     return {
         "smtp_configured": cfg["configured"],
-        "otp_available": bool(cfg["otp_enabled"] and cfg["configured"]),
+        "otp_enabled": bool(cfg["otp_enabled"]),
+        "otp_available": otp_available,
         "provider": cfg["provider"],
         "can_configure_local_smtp": cfg["can_configure_local_smtp"],
+        "setup_hint": setup_hint,
     }
 
 

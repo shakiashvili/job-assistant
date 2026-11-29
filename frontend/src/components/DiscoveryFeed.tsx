@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Database,
   RefreshCw,
@@ -26,7 +26,14 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { DbJobPosting, JobSearchParams, SavedSearchItem, NotificationItem, ScraperSourceHealthItem } from '../types';
-import { BACKEND_ORIGIN, addSkillToActionPlan, triggerSavedSearchDigest } from '../services/api';
+import {
+  BACKEND_ORIGIN,
+  addSkillToActionPlan,
+  fetchDigestSettings,
+  triggerSavedSearchDigest,
+  updateDigestSettings,
+} from '../services/api';
+import { useLanguage } from '../contexts/LanguageContext';
 
 export interface CandidateRoleHeaderInfo {
   full_name?: string;
@@ -145,7 +152,7 @@ function formatSalaryDisplay(job: DbJobPosting): string | null {
   return `Up to ${job.salary_max!.toLocaleString()} ${sym} (${labelCur})`;
 }
 
-function formatPostedBadge(job: DbJobPosting): { label: string; isFresh: boolean } | null {
+function formatPostedBadge(job: DbJobPosting, lang: 'en' | 'ka' = 'en'): { label: string; isFresh: boolean } | null {
   const rawDate = job.published_at || job.posting_date || job.scraped_at;
   if (!rawDate) return null;
   const parsed = new Date(rawDate);
@@ -153,10 +160,10 @@ function formatPostedBadge(job: DbJobPosting): { label: string; isFresh: boolean
   const ageDays = valid ? Math.floor((Date.now() - parsed.getTime()) / 86400000) : 99;
   const label = valid
     ? ageDays <= 0
-      ? 'Today'
+      ? lang === 'ka' ? 'დღეს' : 'Today'
       : ageDays === 1
-      ? 'Yesterday'
-      : parsed.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+      ? lang === 'ka' ? 'გუშინ' : 'Yesterday'
+      : parsed.toLocaleDateString(lang === 'ka' ? 'ka-GE' : undefined, { day: 'numeric', month: 'short', year: 'numeric' })
     : String(rawDate);
   return { label, isFresh: ageDays <= 2 };
 }
@@ -213,6 +220,8 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
   jobsError = null,
   onRetryJobs,
 }) => {
+  const { lang, t } = useLanguage();
+  const isKa = lang === 'ka';
   const [localTierTab, setLocalTierTab] = useState<'ALL' | 'DIRECT' | 'ADJACENT' | 'PUBLIC_INTERNSHIP'>('ALL');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const activeAdvancedCount = [
@@ -280,7 +289,10 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
       return '';
     }
   });
-  const [digestMinScore, setDigestMinScore] = useState<number>(0);
+  const [digestMinScore, setDigestMinScore] = useState<number>(55);
+  const [digestLanguage, setDigestLanguage] = useState<'en' | 'ka'>(lang);
+  const [digestSavingSettings, setDigestSavingSettings] = useState(false);
+  const [digestSavedToast, setDigestSavedToast] = useState<string | null>(null);
   const [digestBusy, setDigestBusy] = useState(false);
   const [digestError, setDigestError] = useState<string | null>(null);
   const [digestResult, setDigestResult] = useState<{
@@ -296,6 +308,56 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
     preview_text?: string;
     delivery: Record<string, any>;
   } | null>(null);
+
+  useEffect(() => {
+    if (!showDigestPanel) return;
+    let active = true;
+    fetchDigestSettings()
+      .then((s) => {
+        if (!active) return;
+        const chSet = new Set(s.channels || ['in_app', 'email', 'telegram']);
+        setDigestChannels({
+          in_app: chSet.has('in_app'),
+          email: chSet.has('email'),
+          telegram: chSet.has('telegram'),
+        });
+        if (typeof s.min_score === 'number') setDigestMinScore(s.min_score);
+        if (s.language === 'ka' || s.language === 'en') setDigestLanguage(s.language);
+        if (s.telegram_chat_id) setTelegramChatId(s.telegram_chat_id);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [showDigestPanel]);
+
+  const handleSaveDigestSettings = async () => {
+    const selectedChannels: string[] = [];
+    if (digestChannels.in_app) selectedChannels.push('in_app');
+    if (digestChannels.email) selectedChannels.push('email');
+    if (digestChannels.telegram) selectedChannels.push('telegram');
+    setDigestSavingSettings(true);
+    setDigestError(null);
+    setDigestSavedToast(null);
+    try {
+      await updateDigestSettings({
+        channels: selectedChannels.length > 0 ? selectedChannels : ['in_app'],
+        min_score: digestMinScore,
+        language: digestLanguage,
+        telegram_chat_id: telegramChatId.trim() || null,
+      });
+      setDigestSavedToast(
+        isKa
+          ? 'ყოველდღიური დაიჯესტის პარამეტრები შენახულია (ავტომატური გაგზავნა 09:00-ზე).'
+          : 'Daily digest preferences saved to your profile (auto-runs daily at 09:00).'
+      );
+      setTimeout(() => setDigestSavedToast(null), 4000);
+    } catch (err: any) {
+      setDigestError(err?.message || (isKa ? 'პარამეტრების შენახვა ვერ მოხერხდა.' : 'Could not save digest settings.'));
+    } finally {
+      setDigestSavingSettings(false);
+    }
+  };
 
   const handleAddSkillToPlan = async (e: React.MouseEvent, skill: string, targetRole: string) => {
     e.stopPropagation();
@@ -335,6 +397,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
         telegram_chat_id: telegramChatId.trim() || undefined,
         min_score: digestMinScore,
         include_all_vacancies: digestIncludeAll,
+        language: digestLanguage,
         dry_run: dryRun,
       });
       setDigestResult(res);
@@ -422,10 +485,18 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
         <div>
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
             <Database className="w-4 h-4 text-emerald-400" />
-            Universal Multi-Tier Optimal Opportunity Feed
+            {isKa ? 'შესაბამისი ვაკანსიების ერთიანი კატალოგი' : 'Universal Multi-Tier Optimal Opportunity Feed'}
           </h3>
           <p className="text-xs text-slate-300">
-            Adapts dynamically to your <code>skills.md</code> across Georgian portals (<strong>Jobs.ge</strong>, <strong>HR.ge</strong>, <strong>HeadHunter.ge</strong>, <strong>HR.gov.ge</strong>) and global Remote B2B boards (<strong>Remotive</strong>, <strong>Himalayas</strong>, <strong>RemoteOK</strong>, <strong>Djinni</strong>, <strong>JustJoin</strong>).
+            {isKa ? (
+              <>
+                ავტომატურად ერგება თქვენს <code>skills.md</code> პროფილს ქართულ (<strong>Jobs.ge</strong>, <strong>HR.ge</strong>, <strong>HeadHunter.ge</strong>, <strong>HR.gov.ge</strong>) და საერთაშორისო დისტანციურ (<strong>Remotive</strong>, <strong>Himalayas</strong>, <strong>RemoteOK</strong>, <strong>Djinni</strong>, <strong>JustJoin</strong>) პორტალებზე.
+              </>
+            ) : (
+              <>
+                Adapts dynamically to your <code>skills.md</code> across Georgian portals (<strong>Jobs.ge</strong>, <strong>HR.ge</strong>, <strong>HeadHunter.ge</strong>, <strong>HR.gov.ge</strong>) and global Remote B2B boards (<strong>Remotive</strong>, <strong>Himalayas</strong>, <strong>RemoteOK</strong>, <strong>Djinni</strong>, <strong>JustJoin</strong>).
+              </>
+            )}
           </p>
         </div>
 
@@ -437,7 +508,11 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
             title="Upload or replace your CV (.pdf, .docx, .md, .txt)"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>{profileUploaded ? 'Update CV / skills.md' : 'Upload CV / skills.md'}</span>
+            <span>
+              {profileUploaded
+                ? isKa ? 'CV / პროფილის განახლება' : 'Update CV / skills.md'
+                : isKa ? 'CV / skills.md ატვირთვა' : 'Upload CV / skills.md'}
+            </span>
           </button>
 
           <button
@@ -447,7 +522,11 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-700 hover:to-teal-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isScraping ? 'animate-spin' : ''}`} />
-            <span>{isScraping ? 'Scanning Live Portals...' : 'Run Live Role Scrapers'}</span>
+            <span>
+              {isScraping
+                ? isKa ? 'ვაკანსიების სკანირება...' : 'Scanning Live Portals...'
+                : isKa ? 'ვაკანსიების სკანირება' : 'Run Live Role Scrapers'}
+            </span>
           </button>
 
           {['ALL', 'STAGED', 'AUDITED'].map((st) => (
@@ -617,10 +696,10 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   ? 'bg-sky-900/60 border-sky-400/70 text-sky-100'
                   : 'bg-slate-950 text-sky-300 hover:text-white border-sky-700/60'
               }`}
-              title="Preview or send Saved-Search Digest Alerts via Email or Telegram Bot"
+              title={t('discovery.digestTitle')}
             >
               <Send className="w-3 h-3" aria-hidden="true" />
-              <span>Digest Alerts (Email / Telegram)</span>
+              <span>{t('discovery.digestBtn')}</span>
             </button>
 
             {onAdvancedFiltersChange && (
@@ -635,11 +714,11 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   }
                   className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-950 text-slate-200 border border-slate-700 focus:border-emerald-400 focus:outline-none"
                 >
-                  <option value="">Date: Any</option>
-                  <option value="1">Last 24h</option>
-                  <option value="3">Last 3 Days</option>
-                  <option value="7">Last 7 Days</option>
-                  <option value="30">Last 30 Days</option>
+                  <option value="">{isKa ? 'თარიღი: ნებისმიერი' : 'Date: Any'}</option>
+                  <option value="1">{isKa ? 'ბოლო 24 სთ' : 'Last 24h'}</option>
+                  <option value="3">{isKa ? 'ბოლო 3 დღე' : 'Last 3 Days'}</option>
+                  <option value="7">{isKa ? 'ბოლო 7 დღე' : 'Last 7 Days'}</option>
+                  <option value="30">{isKa ? 'ბოლო 30 დღე' : 'Last 30 Days'}</option>
                 </select>
                 <select
                   aria-label="Sort vacancies"
@@ -647,10 +726,11 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   onChange={(e) => onAdvancedFiltersChange({ sort_by: e.target.value })}
                   className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-950 text-slate-200 border border-slate-700 focus:border-emerald-400 focus:outline-none"
                 >
-                  <option value="newest">Sort: Newest Posted</option>
-                  <option value="relevance">Sort: Best Match</option>
-                  <option value="salary_desc">Sort: Highest Salary</option>
-                  <option value="company_asc">Sort: Company A–Z</option>
+                  <option value="newest">{t('discovery.sortNewest')}</option>
+                  <option value="relevance">{t('discovery.sortMatch')}</option>
+                  <option value="deadline_soon">{t('discovery.sortDeadline')}</option>
+                  <option value="salary_desc">{t('discovery.sortSalary')}</option>
+                  <option value="company_asc">{t('discovery.sortCompany')}</option>
                 </select>
                 <button
                   type="button"
@@ -818,9 +898,20 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
               >
                 <option value={0}>Min Score: All (0%+)</option>
                 <option value={50}>Min Score: 50%+</option>
+                <option value={55}>Min Score: 55%+</option>
                 <option value={65}>Min Score: 65%+</option>
                 <option value={75}>Min Score: 75%+</option>
                 <option value={85}>Min Score: 85%+</option>
+              </select>
+
+              <select
+                aria-label="Digest language"
+                value={digestLanguage}
+                onChange={(e) => setDigestLanguage(e.target.value === 'ka' ? 'ka' : 'en')}
+                className="text-[11px] px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200"
+              >
+                <option value="en">EN Digest</option>
+                <option value="ka">ქართული დაიჯესტი</option>
               </select>
 
               {digestChannels.telegram && (
@@ -828,7 +919,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   type="text"
                   value={telegramChatId}
                   onChange={(e) => setTelegramChatId(e.target.value)}
-                  placeholder="Telegram Chat ID (optional if set in .env)"
+                  placeholder={isKa ? 'Telegram Chat ID (სურვილისამებრ)' : 'Telegram Chat ID (optional if set in .env)'}
                   aria-label="Telegram Chat ID"
                   className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 border border-sky-700/70 text-slate-100 placeholder-slate-400 w-64"
                 />
@@ -838,11 +929,19 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={digestSavingSettings}
+                onClick={() => void handleSaveDigestSettings()}
+                className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold disabled:opacity-50"
+              >
+                {digestSavingSettings ? (isKa ? 'ინახება...' : 'Saving...') : t('discovery.saveSettings')}
+              </button>
+              <button
+                type="button"
                 disabled={digestBusy}
                 onClick={() => void handleRunDigest(true)}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-[11px] font-semibold disabled:opacity-50"
               >
-                {digestBusy ? 'Running...' : 'Preview Digest'}
+                {digestBusy ? (isKa ? 'მზადდება...' : 'Running...') : t('discovery.previewDigest')}
               </button>
               <button
                 type="button"
@@ -851,12 +950,18 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-semibold disabled:opacity-50"
               >
                 <Send className="w-3 h-3" aria-hidden="true" />
-                <span>{digestBusy ? 'Sending...' : 'Send Digest Now'}</span>
+                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : t('discovery.sendDigest')}</span>
               </button>
               <span className="text-[10px] text-slate-400">
                 Telegram uses <code className="text-sky-300">TELEGRAM_BOT_TOKEN</code> from <code className="text-slate-300">backend/.env</code>.
               </span>
             </div>
+
+            {digestSavedToast && (
+              <div className="text-[11px] text-emerald-300 bg-emerald-950/40 border border-emerald-800/60 px-3 py-1.5 rounded-lg">
+                {digestSavedToast}
+              </div>
+            )}
 
             {digestError && (
               <div className="text-[11px] text-rose-300 bg-rose-950/40 border border-rose-800/60 px-3 py-1.5 rounded-lg">
@@ -1438,7 +1543,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {(() => {
-                    const posted = formatPostedBadge(job);
+                    const posted = formatPostedBadge(job, lang);
                     if (!posted) return null;
                     return (
                       <span
@@ -1448,13 +1553,13 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                             : 'bg-slate-900 border-slate-800 text-slate-300'
                         }`}
                       >
-                        Posted: {posted.label}
+                        {t('discovery.published')}: {posted.label}
                       </span>
                     );
                   })()}
                   {job.deadline_text && (
                     <span className="text-[10px] text-amber-200 bg-amber-950/50 border border-amber-800/60 px-2 py-0.5 rounded-md">
-                      Deadline: {job.deadline_text}
+                      {t('discovery.deadline')}: {job.deadline_text}
                     </span>
                   )}
                 </div>

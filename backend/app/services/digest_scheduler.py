@@ -73,11 +73,21 @@ def run_due_daily_digests(now_local: Optional[datetime] = None) -> int:
         if has_daily_digest_run_today(user.id, digest_date=today_str):
             continue
         try:
+            user_channels = [
+                c.strip().lower()
+                for c in str(getattr(user, "digest_channels", "in_app,email,telegram") or "in_app,email,telegram").split(",")
+                if c.strip()
+            ] or ["in_app", "email", "telegram"]
+            user_min_score = float(getattr(user, "digest_min_score", 55.0) if getattr(user, "digest_min_score", None) is not None else 55.0)
+            user_lang = (getattr(user, "digest_language", None) or getattr(user, "preferred_language", None) or "en").strip().lower()
             res = dispatch_saved_search_digest(
                 user,
-                channels=["in_app", "email", "telegram"],
+                channels=user_channels,
+                telegram_chat_id=(user.telegram_chat_id or "").strip() or None,
                 include_all_vacancies=True,
-                min_score=0.0,
+                min_score=user_min_score,
+                language="ka" if user_lang.startswith("ka") else "en",
+                allow_global_telegram_fallback=False,
                 dry_run=False,
                 digest_date=today_str,
             )

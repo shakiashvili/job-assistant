@@ -34,6 +34,7 @@ import {
   SkillVerificationTier,
 } from '../types';
 import { LinkedInAndTelegramPanel } from './GrowthWidgets';
+import { useLanguage } from '../contexts/LanguageContext';
 
 const DEFAULT_GROUND_TRUTH: GroundTruth = {
   candidate: {
@@ -70,6 +71,8 @@ const DEFAULT_GROUND_TRUTH: GroundTruth = {
 };
 
 export const ProfileVault: React.FC = () => {
+  const { lang, t } = useLanguage();
+  const isKa = lang === 'ka';
   const [data, setData] = useState<GroundTruth>(DEFAULT_GROUND_TRUTH);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'personal' | 'georgian' | 'auth' | 'skills' | 'history' | 'education' | 'faq'>('personal');
@@ -172,7 +175,7 @@ export const ProfileVault: React.FC = () => {
     loadData();
   }, []);
 
-  const loadData = async () => {
+  const loadData = async (attempt = 0) => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
@@ -197,7 +200,13 @@ export const ProfileVault: React.FC = () => {
         });
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load ground truth');
+      if (attempt < 1) {
+        await new Promise((r) => setTimeout(r, 400));
+        return loadData(attempt + 1);
+      }
+      const rawMsg = String(err?.message || '');
+      const isNetworkErr = /failed to fetch|networkerror|load failed/i.test(rawMsg);
+      setErrorMsg(isNetworkErr ? t('vault.loadError') : rawMsg || t('vault.loadError'));
     } finally {
       setIsLoading(false);
     }
@@ -559,15 +568,17 @@ export const ProfileVault: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             <User className="w-5 h-5 text-emerald-400" />
-            Candidate Profile Vault (Ground Truth)
+            {isKa ? 'კანდიდატის პროფილის საცავი (Ground Truth)' : 'Candidate Profile Vault (Ground Truth)'}
             {isLoading && (
               <span className="inline-flex items-center gap-1 text-xs font-normal text-emerald-400 ml-2">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Syncing...
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" /> {isKa ? 'იტვირთება...' : 'Syncing...'}
               </span>
             )}
           </h2>
           <p className="text-sm text-slate-400 mt-1">
-            Single Source of Truth for all automated screening answers and resume tailoring.
+            {isKa
+              ? 'ერთიანი დადასტურებული წყარო CV-ების, სამოტივაციო წერილებისა და ინტერვიუს მომზადებისთვის.'
+              : 'Single Source of Truth for all automated screening answers and resume tailoring.'}
           </p>
         </div>
 
@@ -584,7 +595,7 @@ export const ProfileVault: React.FC = () => {
 
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => void loadData(0)}
             disabled={isLoading}
             className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-semibold text-xs text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 transition-all disabled:opacity-50"
             title="Reload Ground Truth from database"
@@ -613,9 +624,20 @@ export const ProfileVault: React.FC = () => {
       )}
 
       {errorMsg && (
-        <div className="p-3 bg-rose-950/40 border border-rose-800 text-xs text-rose-300 rounded-xl flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-rose-400" />
-          <span>{errorMsg}</span>
+        <div role="alert" className="p-3 bg-rose-950/40 border border-rose-800 text-xs text-rose-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadData(0)}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-700 text-white font-semibold text-[11px] disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>{t('vault.retry')}</span>
+          </button>
         </div>
       )}
 

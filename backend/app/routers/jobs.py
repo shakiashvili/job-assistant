@@ -553,11 +553,88 @@ def create_saved_search(
 
 
 class SavedSearchDigestRequest(BaseModel):
-    channels: List[str] = Field(default_factory=lambda: ["in_app", "email", "telegram"])
+    channels: Optional[List[str]] = None
     telegram_chat_id: Optional[str] = None
-    min_score: Optional[float] = Field(default=0.0, ge=0.0, le=100.0)
+    min_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     include_all_vacancies: bool = True
+    language: Optional[str] = Field(default=None, pattern="^(en|ka)$")
     dry_run: bool = False
+
+
+class DigestSettingsUpdateRequest(BaseModel):
+    telegram_chat_id: Optional[str] = Field(default=None, max_length=64)
+    digest_channels: Optional[List[str]] = None
+    channels: Optional[List[str]] = None
+    digest_min_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    min_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    digest_language: Optional[str] = Field(default=None, pattern="^(en|ka)$")
+    language: Optional[str] = Field(default=None, pattern="^(en|ka)$")
+
+
+@router.get("/saved-searches/digest-settings")
+def get_digest_settings(current_user: User = Depends(get_current_user)):
+    """Returns persisted per-user daily digest preferences (Telegram chat ID, channels, min score, language)."""
+    if current_user.id is None:
+        raise HTTPException(status_code=401, detail="Authenticated user required.")
+    with Session(engine) as session:
+        u = session.get(User, current_user.id)
+        if not u:
+            raise HTTPException(status_code=404, detail="User not found.")
+        channels = [c.strip().lower() for c in str(u.digest_channels or "in_app,email,telegram").split(",") if c.strip()]
+        min_sc = float(u.digest_min_score if u.digest_min_score is not None else 55.0)
+        lang_val = u.digest_language or u.preferred_language or "en"
+        return {
+            "telegram_chat_id": u.telegram_chat_id or "",
+            "channels": channels,
+            "min_score": min_sc,
+            "language": lang_val,
+            "digest_channels": channels,
+            "digest_min_score": min_sc,
+            "digest_language": lang_val,
+        }
+
+
+@router.put("/saved-searches/digest-settings")
+def update_digest_settings(
+    req: DigestSettingsUpdateRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Persists per-user Telegram Chat ID, channels, min match score threshold, and digest language to DB."""
+    if current_user.id is None:
+        raise HTTPException(status_code=401, detail="Authenticated user required.")
+    allowed_ch = {"in_app", "email", "telegram"}
+    eff_channels = req.digest_channels if req.digest_channels is not None else req.channels
+    eff_min_score = req.digest_min_score if req.digest_min_score is not None else req.min_score
+    eff_language = req.digest_language if req.digest_language is not None else req.language
+    with Session(engine) as session:
+        u = session.get(User, current_user.id)
+        if not u:
+            raise HTTPException(status_code=404, detail="User not found.")
+        if req.telegram_chat_id is not None:
+            u.telegram_chat_id = req.telegram_chat_id.strip() or None
+        if eff_channels is not None:
+            clean_ch = [c.strip().lower() for c in eff_channels if c.strip().lower() in allowed_ch]
+            u.digest_channels = ",".join(dict.fromkeys(clean_ch)) or "in_app"
+        if eff_min_score is not None:
+            u.digest_min_score = float(eff_min_score)
+        if eff_language is not None:
+            u.digest_language = eff_language
+            u.preferred_language = eff_language
+        session.add(u)
+        session.commit()
+        session.refresh(u)
+        saved_channels = [c for c in str(u.digest_channels or "").split(",") if c]
+        saved_min_score = float(u.digest_min_score)
+        return {
+            "status": "updated",
+            "telegram_chat_id": u.telegram_chat_id or "",
+            "channels": saved_channels,
+            "min_score": saved_min_score,
+            "language": u.digest_language,
+            "digest_channels": saved_channels,
+            "digest_min_score": saved_min_score,
+            "digest_language": u.digest_language,
+        }
 
 
 @router.get("/saved-searches/digest-schedule")
@@ -575,7 +652,7 @@ def send_saved_search_digest(
     req: Optional[SavedSearchDigestRequest] = None,
     current_user: User = Depends(get_current_user),
 ):
-    """Evaluates all new (non-sent) vacancies or saved searches and dispatches via in-app, email, and/or Telegram."""
+    """Evaluates fresh (non-sent) vacancies or saved searches and dispatches via in-app, HTML email, and/or Telegram HTML."""
     from ..services.digest_service import dispatch_saved_search_digest
 
     body = req or SavedSearchDigestRequest()
@@ -585,6 +662,7 @@ def send_saved_search_digest(
         telegram_chat_id=body.telegram_chat_id,
         min_score=body.min_score,
         include_all_vacancies=body.include_all_vacancies,
+        language=body.language,
         dry_run=body.dry_run,
     )
 
