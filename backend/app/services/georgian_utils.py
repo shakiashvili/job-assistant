@@ -198,7 +198,21 @@ GEORGIAN_SKILL_TRANSLATIONS: Dict[str, str] = {
     "QA Automation": "QA ავტომატიზაცია",
     "Test Design": "ტესტ-დიზაინი და ტესტ-ქეისები",
     "Data Quality": "მონაცემთა ხარისხის კონტროლი",
+    "Data Validation": "მონაცემთა ვალიდაცია და ანალიზი",
+    "Requirements Analysis": "მოთხოვნების და ბიზნეს-პროცესების ანალიზი",
+    "Business Process Analysis": "ბიზნეს-პროცესების ანალიზი",
+    "Statistics": "სტატისტიკა",
+    "Econometrics": "ეკონომეტრიკა",
+    "Financial Markets": "ფინანსური ბაზრები",
+    "Macroeconomic Policy": "მაკროეკონომიკური პოლიტიკა",
+    "Empirical Analysis": "ემპირიული ანალიზი",
+    "Financial Logic": "ფინანსური ანალიზი და ლოგიკა",
     "SQL": "SQL მონაცემთა ბაზები",
+    "PostgreSQL": "PostgreSQL მონაცემთა ბაზები",
+    "Agile": "Agile / Scrum მეთოდოლოგია",
+    "Scrum": "Scrum გუნდური მუშაობა",
+    "Jira": "Jira ამოცანების მართვა",
+    "Git": "Git ვერსიების კონტროლი",
 }
 
 _ROLE_PHRASE_MAP_KA: Tuple[Tuple[str, str], ...] = (
@@ -245,6 +259,10 @@ _ROLE_PHRASE_MAP_KA: Tuple[Tuple[str, str], ...] = (
 )
 
 _DEGREE_PHRASE_MAP_KA: Tuple[Tuple[str, str], ...] = (
+    ("M.Sc. in Economics", "ეკონომიკის მაგისტრი (M.Sc.)"),
+    ("B.Sc. in Economics", "ეკონომიკის ბაკალავრი (B.Sc.)"),
+    ("MSc in Economics", "ეკონომიკის მაგისტრი (M.Sc.)"),
+    ("BSc in Economics", "ეკონომიკის ბაკალავრი (B.Sc.)"),
     ("Bachelor of Science in Computer Science", "კომპიუტერული მეცნიერების ბაკალავრი"),
     ("Bachelor of Computer Science", "კომპიუტერული მეცნიერების ბაკალავრი"),
     ("Bachelor of Business Administration", "ბიზნესის ადმინისტრირების ბაკალავრი"),
@@ -254,8 +272,10 @@ _DEGREE_PHRASE_MAP_KA: Tuple[Tuple[str, str], ...] = (
     ("Bachelor of Finance", "ფინანსების ბაკალავრი"),
     ("Bachelor of Law", "სამართლის ბაკალავრი"),
     ("Bachelor of Arts", "ჰუმანიტარულ მეცნიერებათა ბაკალავრი"),
-    ("Bachelor of Science", "ბაკალავრის ხარისხი (BSc)"),
-    ("Master of Science", "მაგისტრის ხარისხი (MSc)"),
+    ("Bachelor of Science", "ბაკალავრის ხარისხი (B.Sc.)"),
+    ("Master of Science", "მაგისტრის ხარისხი (M.Sc.)"),
+    ("Tbilisi State University (TSU)", "თბილისის სახელმწიფო უნივერსიტეტი (თსუ)"),
+    ("Tbilisi State University", "თბილისის სახელმწიფო უნივერსიტეტი"),
     ("Information Technology", "ინფორმაციული ტექნოლოგიები"),
     ("Computer Science", "კომპიუტერული მეცნიერება"),
     ("Software Engineering", "პროგრამული ინჟინერია"),

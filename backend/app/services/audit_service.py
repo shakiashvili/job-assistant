@@ -352,13 +352,37 @@ class AuditService:
             overall_score = min(overall_score, 45)
 
         # 6. Craft Human-Tone Narratives & Generate Per-Vacancy PDF CV
+        from .cv_pivot_adapter import detect_vacancy_target_domain, resolve_auto_cv_language
+
         resolved_uid = user_id if user_id is not None else resolve_user_id_by_email(owner_email)
+        resolved_cv_lang, resolved_ltr_lang = resolve_auto_cv_language(
+            requested_language=cv_language,
+            job_title=details.title,
+            description=extracted_text,
+            portal=details.portal,
+            company=details.company,
+            candidate_industry=str((ground_truth.get("_parsed_skills") or {}).get("target_industry") or "general_professional"),
+        )
+        vacancy_domain = detect_vacancy_target_domain(
+            job_title=details.title,
+            description=extracted_text,
+            portal=details.portal,
+            company=details.company,
+            fallback_industry=details.industry,
+        )
+        audit_job_dict = details.model_dump()
+        audit_job_dict["industry"] = vacancy_domain
+        audit_job_dict["description"] = extracted_text[:4200]
+        audit_job_dict["work_history"] = ground_truth.get("work_history") or []
+        audit_job_dict["education"] = ground_truth.get("education") or []
+
         narratives = gemini_service.craft_human_tone_narratives(
-            job_details=details.model_dump(),
+            job_details=audit_job_dict,
             skills_md=skills_md,
             matched_skills=matched,
             missing_skills=missing,
-            cv_language=cv_language,
+            cv_language=resolved_cv_lang,
+            letter_language=resolved_ltr_lang,
             candidate_name=candidate.get("full_name", "Candidate"),
             user_id=resolved_uid,
         )
@@ -375,9 +399,10 @@ class AuditService:
             cover_letter=narratives.get("cover_letter", ""),
             tailored_bullets=narratives.get("tailored_bullets") or None,
             skills_md_override=skills_md,
-            cv_language=cv_language,
+            cv_language=resolved_cv_lang,
             owner_email=owner_email,
             user_id=resolved_uid,
+            job_description=extracted_text,
         )
         tailored_cv = TailoredCVResult(**cv_result_dict)
         if details.salary_range:

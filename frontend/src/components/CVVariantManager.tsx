@@ -197,6 +197,11 @@ export const CVVariantManager: React.FC = () => {
       setTargetCompany(found.company);
       setCustomJobUrl(found.url || '');
       setCustomJobDescription(found.description_raw || '');
+      const combined = `${found.title || ''}\n${found.description_raw || ''}`;
+      const hasGeorgian = /[\u10A0-\u10FF]{4,}/.test(combined);
+      const isPublicGe = (found.portal || '').toLowerCase() === 'hr.gov.ge';
+      const isQaSweTitle = /\b(qa|tester|sdet|automation|developer|software engineer|backend|frontend)\b/i.test(found.title || '');
+      setCvLanguage(isPublicGe || (hasGeorgian && !isQaSweTitle) ? 'ka' : 'en');
     }
   };
 

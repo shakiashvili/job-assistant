@@ -199,3 +199,113 @@ def test_feedback_learning_loop_boosts_interviewed_patterns_and_penalizes_dismis
         )
         assert penalty <= -6.0
         assert pen_reason and "Feedback learning" in pen_reason
+
+
+def test_georgian_public_analytics_intern_generates_georgian_education_first_cv_without_qa_noise():
+    giorgi_vault = {
+        "candidate": {
+            "full_name": "Giorgi Shakiashvili",
+            "headline": "QA Engineer (Test Design & API Quality)",
+            "email": "giorgi@example.com",
+            "phone": "+995 571 15 68 07",
+            "location": {"city": "Tbilisi", "country": "Georgia"},
+            "languages": [{"language": "Georgian", "level": "Native"}, {"language": "English", "level": "Professional"}],
+        },
+        "skills": {
+            "core": [
+                "Playwright", "Selenium", "PyTest", "Python", "SQL", "PostgreSQL",
+                "Test Plans", "Test Cases", "Regression Testing", "Requirements Analysis",
+                "VIVIDUS", "Allure", "POM", "Jira", "Agile", "Scrum",
+            ]
+        },
+        "work_history": [
+            {
+                "role": "Full-Stack QA Trainee (Lab)",
+                "company": "Vention Teams",
+                "start_date": "May 2026",
+                "end_date": "Sep 2026",
+                "highlights": [
+                    "Executed 30+ REST API test cases and ran PostgreSQL queries to verify backend records and data consistency.",
+                    "Analyzed functional and business specifications for a multi-tenant Policy Management System.",
+                    "Worked with Playwright (TypeScript, POM) regression checks in GitHub Actions CI.",
+                ],
+            },
+            {
+                "role": "Junior Software Testing Engineer",
+                "company": "EPAM Systems",
+                "start_date": "Jan 2025",
+                "end_date": "Jun 2025",
+                "highlights": [
+                    "Collaborated with developers and business analysts to analyze functional and business requirements.",
+                    "Investigated UI defects using Chrome DevTools and maintained VIVIDUS web/API checks.",
+                ],
+            },
+        ],
+        "education": [
+            {
+                "degree": "M.Sc. in Economics",
+                "institution": "Tbilisi State University (TSU)",
+                "dates": "2026 – Present",
+                "focus": "Focus on financial markets, macroeconomic policy, and empirical analysis.",
+            },
+            {
+                "degree": "B.Sc. in Economics",
+                "institution": "Tbilisi State University (TSU)",
+                "dates": "Sep 2022 – Jul 2026",
+                "focus": "Quantitative foundation in statistics, econometrics, financial logic, and business process analysis.",
+            },
+        ],
+        "_parsed_skills": {
+            "target_industry": "qa_tech",
+            "primary_role": "QA Engineer",
+            "all_skills": ["Playwright", "Selenium", "SQL", "PostgreSQL", "Python"],
+        },
+    }
+
+    pkg = cv_generator_service.prepare_email_application_package(
+        job_title="ანალიტიკური სამსახურის სტაჟიორი",
+        company="სახელმწიფო საქვეუწყებო დაწესებულება - გარემოსდაცვითი ზედამხედველობის დეპარტამენტი",
+        description="ანალიტიკური სამსახურის სტაჟიორი. ფუნქციები: მონაცემთა დამუშავება, ანალიტიკური ანგარიშების მომზადება, სტატისტიკური ანალიზი.",
+        portal="hr.gov.ge",
+        cv_language="auto",
+        cv_style="tailored",
+    )
+    # 1. hr.gov.ge Georgian analytics vacancy MUST generate a Georgian CV automatically
+    assert pkg["cv_language"] == "ka"
+
+    # 2. Direct tailored CV with Giorgi's full QA+Economics vault MUST pivot to Education-first Georgian Analytics CV
+    cv = cv_generator_service.generate_vacancy_cv(
+        job_title="ანალიტიკური სამსახურის სტაჟიორი",
+        company="გარემოსდაცვითი ზედამხედველობის დეპარტამენტი",
+        portal="hr.gov.ge",
+        matched_skills=["SQL", "PostgreSQL", "Python"],
+        missing_skills=[],
+        human_summary="QA Specialist skilled in Playwright, Selenium, PyTest.",
+        motivation_statement="Short motiv",
+        dou_motivational_letter="Letter",
+        cover_letter="Letter",
+        cv_language="ka",
+        cv_style="tailored",
+        vault_override=giorgi_vault,
+        job_description="ანალიტიკური სამსახურის სტაჟიორი. მონაცემთა დამუშავება, სტატისტიკური ანალიზი, ანგარიშების მომზადება.",
+    )
+    sec = cv["cv_sections"]
+    assert sec["education_first"] is True
+    assert sec["target_domain"] == "data_analytics"
+    # Headline is grounded in Economics M.Sc. + Analytics, NOT QA Engineer!
+    assert "QA Engineer" not in sec["candidate"]["headline"]
+    assert "ეკონომიკის მაგისტრანტი" in sec["candidate"]["headline"]
+    # QA-only noise stripped from skills & summary!
+    skills_blob = " ".join(sec["skills"]).lower()
+    for qa_noise in ("playwright", "selenium", "vividus", "allure", "test plans"):
+        assert qa_noise not in skills_blob
+    assert "sql" in skills_blob and "python" in skills_blob
+    assert "Playwright" not in sec["summary"]
+    assert "ეკონომიკის" in sec["summary"]
+    # Rendered HTML places Education ABOVE Experience!
+    html = cv["rendered_html"]
+    edu_pos = html.find("განათლება")
+    exp_pos = html.find("რელევანტური პრაქტიკული გამოცდილება")
+    assert edu_pos != -1 and exp_pos != -1 and edu_pos < exp_pos
+    assert "Test Automation" not in html
+

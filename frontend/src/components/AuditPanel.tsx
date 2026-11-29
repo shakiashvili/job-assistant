@@ -422,6 +422,11 @@ export const AuditPanel: React.FC = () => {
   const handleSelectScrapedDbJob = (job: DbJobPosting) => {
     setJobUrl(job.url);
     setJobText(job.description_raw);
+    const combined = `${job.title || ''}\n${job.description_raw || ''}`;
+    const hasGeorgian = /[\u10A0-\u10FF]{4,}/.test(combined);
+    const isPublicGe = (job.portal || '').toLowerCase() === 'hr.gov.ge';
+    const isQaSweTitle = /\b(qa|tester|sdet|automation|developer|software engineer|backend|frontend)\b/i.test(job.title || '');
+    setCvLanguage(isPublicGe || (hasGeorgian && !isQaSweTitle) ? 'ka' : 'en');
     setError(null);
   };
 
