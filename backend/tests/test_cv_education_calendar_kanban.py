@@ -213,7 +213,7 @@ def test_kanban_rejected_status_and_google_calendar_api():
         },
     )
     assert patch_interview.status_code == 200
-    assert patch_interview.json()["status"] == "Technical Interview"
+    assert patch_interview.json()["status"] == "Technical / Role Interview"
     assert patch_interview.json()["interview_date"] is not None
 
     # Create calendar event (falls back cleanly to pre-filled Google Calendar URL if user isn't OAuth connected in CI)

@@ -33,6 +33,7 @@ import {
   SkillVerificationItem,
   SkillVerificationTier,
 } from '../types';
+import { LinkedInAndTelegramPanel } from './GrowthWidgets';
 
 const DEFAULT_GROUND_TRUTH: GroundTruth = {
   candidate: {
@@ -1902,6 +1903,8 @@ export const ProfileVault: React.FC = () => {
           </div>
         </div>
       )}
+      {/* LinkedIn Profile Optimizer (EN / KA) & Telegram Instant Alerts */}
+      <LinkedInAndTelegramPanel defaultRole={data.candidate.headline || ''} />
     </div>
   );
 };

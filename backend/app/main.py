@@ -30,6 +30,7 @@ from .services.storage_service import storage_service
 from .routers.audit import router as audit_router
 from .routers.answers import router as answers_router
 from .routers.ground_truth import router as ground_truth_router
+from .routers.lifecycle import router as lifecycle_router
 from .routers.tracker import router as tracker_router
 from .routers.jobs import router as jobs_router
 from .routers.auth import router as auth_router
@@ -210,6 +211,7 @@ app.include_router(jobs_router)
 app.include_router(audit_router)
 app.include_router(answers_router)
 app.include_router(ground_truth_router)
+app.include_router(lifecycle_router)
 app.include_router(tracker_router)
 app.include_router(extension_router)
 if ENABLE_B2B_HUB:

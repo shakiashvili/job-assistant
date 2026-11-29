@@ -27,11 +27,14 @@ import {
   exportCoverLetterFile,
 } from '../services/api';
 import { DbJobPosting, CVVersionItem, BulletDiffItem, ATSParseReport } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
+import { CVLiveMatchAndABPanel } from './GrowthWidgets';
 
 export const CVVariantManager: React.FC = () => {
+  const { lang } = useLanguage();
   const [myCvs, setMyCvs] = useState<Array<{ filename: string; url: string; ext: string; size_kb: number }>>([]);
   const [uploading, setUploading] = useState(false);
-  const [cvLanguage, setCvLanguage] = useState<'en' | 'ka'>('en');
+  const [cvLanguage, setCvLanguage] = useState<'en' | 'ka'>(lang);
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
   const [targetRole, setTargetRole] = useState('');
   const [targetCompany, setTargetCompany] = useState('');
@@ -83,6 +86,10 @@ export const CVVariantManager: React.FC = () => {
   const outputRef = useRef<HTMLDivElement | null>(null);
   const letterPreviewRef = useRef<HTMLDivElement | null>(null);
   const activeVersionIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCvLanguage(lang);
+  }, [lang]);
 
   useEffect(() => {
     loadInitial();
@@ -1406,6 +1413,15 @@ export const CVVariantManager: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </div>
+              {/* Live ATS Keyword Match Heatmap & CV A/B Callback Analytics */}
+              <div className="lg:col-span-2 pt-2">
+                <CVLiveMatchAndABPanel
+                  versionId={activeVersion?.id}
+                  jobTitle={targetRole || activeVersion?.target_role || ''}
+                  jobDescription={customJobDescription}
+                  liveText={`${editHeadline} ${editSummary} ${editSkillsText} ${editWorkBulletsText} ${editEducationText} ${editProjectsText}`}
+                />
               </div>
             </div>
           )}

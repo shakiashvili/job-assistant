@@ -19,6 +19,7 @@ import {
   deleteActionPlan,
 } from '../services/api';
 import { SkillActionPlan } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
 
 function isSafeHttpUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) return false;
@@ -31,6 +32,7 @@ function isSafeHttpUrl(rawUrl?: string | null): boolean {
 }
 
 export const ActionPlanView: React.FC = () => {
+  const { t } = useLanguage();
   const [plans, setPlans] = useState<SkillActionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -133,7 +135,7 @@ export const ActionPlanView: React.FC = () => {
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg sm:text-xl font-bold text-white">AI Skill Gap & Interactive Roadmaps</h2>
+              <h2 className="text-lg sm:text-xl font-bold text-white">{t('plans.title')}</h2>
               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800">
                 14-Day Accelerator
               </span>

@@ -208,9 +208,15 @@ class ApplicationItem(BaseModel):
     jd_snapshot: Optional[Dict[str, Any]] = None
     cv_pdf_url: Optional[str] = None
     cv_version_id: Optional[int] = None
+    calendar_event_id: Optional[str] = None
+    prep_calendar_event_id: Optional[str] = None
+    rejection_stage: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    offer_details: Optional[Dict[str, Any]] = None
     cover_letter_text: Optional[str] = None
     variant_used: Optional[str] = "tailored"
     applied_date: Optional[str] = None
+    updated_at: Optional[str] = None
     outcome: Optional[str] = None
     notes: Optional[str] = None
 
@@ -234,6 +240,11 @@ class ApplicationCreate(BaseModel):
     company_reviews: Optional[int] = None
     cv_pdf_url: Optional[str] = None
     cv_version_id: Optional[int] = None
+    calendar_event_id: Optional[str] = None
+    prep_calendar_event_id: Optional[str] = None
+    rejection_stage: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    offer_details: Optional[Dict[str, Any]] = None
     cover_letter_text: Optional[str] = None
     variant_used: Optional[str] = "tailored"
     applied_date: Optional[str] = None
@@ -258,6 +269,11 @@ class ApplicationUpdate(BaseModel):
     recruiter_name: Optional[str] = None
     recruiter_email: Optional[str] = None
     company_reviews: Optional[int] = None
+    calendar_event_id: Optional[str] = None
+    prep_calendar_event_id: Optional[str] = None
+    rejection_stage: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    offer_details: Optional[Dict[str, Any]] = None
     cv_pdf_url: Optional[str] = None
     cv_version_id: Optional[int] = None
     cover_letter_text: Optional[str] = None

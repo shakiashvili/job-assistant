@@ -605,13 +605,18 @@ export const createApplicationCalendarEvent = (
     description?: string;
     location?: string;
     attendee_email?: string;
+    invite_recruiter?: boolean;
+    create_prep_reminder?: boolean;
+    time_zone?: string;
   }
 ): Promise<{
   created_in_google_calendar: boolean;
   oauth_connected: boolean;
   needs_oauth: boolean;
   event_id?: string | null;
+  prep_event_id?: string | null;
   html_link: string;
+  prep_html_link?: string;
   google_calendar_template_url: string;
   start_iso: string;
   end_iso: string;
@@ -696,8 +701,37 @@ export const dispatchApplicationEmail = (
   params: { recipient_email?: string; subject?: string; body_text?: string; mode: 'draft' | 'send' }
 ): Promise<any> => apiJson(`/applications/${appId}/send-email`, { method: 'POST', body: params, errorMessage: 'Failed to dispatch application email' });
 
-export const prepareInterview = (appId: string, roundType = 'HR_SCREEN'): Promise<InterviewBrief> =>
-  apiJson(`/applications/${appId}/prepare-interview`, { method: 'POST', body: { round_type: roundType }, errorMessage: 'Failed to generate interview intelligence' });
+export const prepareInterview = (
+  appId: string,
+  roundType = 'HR_SCREEN',
+  language: 'en' | 'ka' = 'en',
+  forceRefresh = false
+): Promise<InterviewBrief> =>
+  apiJson(`/applications/${appId}/prepare-interview`, {
+    method: 'POST',
+    body: { round_type: roundType, language, force_refresh: forceRefresh },
+    errorMessage: 'Failed to generate interview intelligence',
+  });
+
+export async function downloadInterviewCheatSheetPdf(
+  appId: string,
+  roundType = 'HR_SCREEN',
+  language: 'en' | 'ka' = 'en'
+): Promise<void> {
+  const res = await apiFetch(
+    `${API_BASE}/applications/${encodeURIComponent(appId)}/interview-cheat-sheet.pdf?round_type=${encodeURIComponent(roundType)}&language=${encodeURIComponent(language)}`
+  );
+  if (!res.ok) throw new Error('Failed to download 1-page Interview Cheat Sheet PDF');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Interview_CheatSheet_${appId}_${roundType}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 export const fetchApplicationInterviews = (appId: string): Promise<any[]> =>
   apiJson(`/applications/${appId}/interviews`, { fallbackValue: [] });
@@ -784,6 +818,9 @@ export const syncGmailStatusSuggestions = (): Promise<{
     email_subject: string;
     email_from: string;
     email_snippet: string;
+    detected_interview_datetime?: string | null;
+    detected_round_type?: string | null;
+    detected_meeting_link?: string | null;
   }>;
 }> =>
   apiJson('/applications/gmail/sync-suggestions', {
@@ -911,14 +948,15 @@ export const submitMockInterviewAnswer = (
   appId: string,
   roundId: number,
   questionId: number,
-  answerText: string
+  answerText: string,
+  language: 'en' | 'ka' = 'en'
 ): Promise<{
   evaluation: import('../types').MockAnswerEvaluation;
   mock_progress: NonNullable<InterviewBrief['mock_progress']>;
 }> =>
   apiJson(`/applications/${encodeURIComponent(appId)}/interviews/${roundId}/mock-answer`, {
     method: 'POST',
-    body: { question_id: questionId, answer_text: answerText },
+    body: { question_id: questionId, answer_text: answerText, language },
     errorMessage: 'Failed to evaluate mock interview answer',
   });
 
@@ -967,3 +1005,199 @@ export const generateB2BInvoice = (payload: {
   language: 'en' | 'ka';
 }): Promise<B2BInvoiceResponse> =>
   apiJson('/b2b/invoice-preview', { method: 'POST', body: payload, errorMessage: 'Failed to generate B2B invoice' });
+
+// --- Hiring Lifecycle: Assessments, Contacts CRM, Offers, Weekly OS, Telegram, ATS Match & LinkedIn ---
+
+export const fetchApplicationAssessments = (
+  appId: string
+): Promise<import('../types').AssessmentTaskItem[]> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/assessments`, { fallbackValue: [] });
+
+export const createAssessmentTask = (
+  appId: string,
+  payload: { title: string; brief_text: string; deadline_at?: string; language?: 'en' | 'ka' }
+): Promise<import('../types').AssessmentTaskItem> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/assessments`, {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to create assessment workspace',
+  });
+
+export const updateAssessmentTask = (
+  appId: string,
+  taskId: number,
+  payload: {
+    status?: string;
+    submission_notes?: string;
+    deadline_at?: string;
+    checklist_json?: Array<{ item: string; done?: boolean; hours?: number }>;
+  }
+): Promise<import('../types').AssessmentTaskItem> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/assessments/${taskId}`, {
+    method: 'PATCH',
+    body: payload,
+    errorMessage: 'Failed to update assessment task',
+  });
+
+export const reviewAssessmentDraft = (
+  appId: string,
+  taskId: number,
+  draftNotes: string,
+  language: 'en' | 'ka' = 'en'
+): Promise<{
+  readiness_score: number;
+  strengths: string[];
+  gaps: string[];
+  improvements: string[];
+  submission_checklist?: string[];
+}> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/assessments/${taskId}/review`, {
+    method: 'POST',
+    body: { draft_notes: draftNotes, language },
+    errorMessage: 'Failed to review assessment draft',
+  });
+
+export const syncAssessmentCalendar = (
+  appId: string,
+  taskId: number
+): Promise<{ message?: string; html_link?: string; google_calendar_template_url?: string }> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/assessments/${taskId}/calendar-sync`, {
+    method: 'POST',
+    body: {},
+    errorMessage: 'Failed to sync assessment deadline to Google Calendar',
+  });
+
+export const fetchNetworkingContacts = (): Promise<import('../types').NetworkingContactItem[]> =>
+  apiJson('/contacts', { fallbackValue: [] });
+
+export const createNetworkingContact = (payload: {
+  company: string;
+  name: string;
+  role_title?: string;
+  linkedin_url?: string;
+  email?: string;
+  contact_type?: 'RECRUITER' | 'HIRING_MANAGER' | 'REFERRAL' | 'ALUMNI';
+  application_id?: number | null;
+  notes?: string;
+}): Promise<import('../types').NetworkingContactItem> =>
+  apiJson('/contacts', { method: 'POST', body: payload, errorMessage: 'Failed to save contact' });
+
+export const updateNetworkingContact = (
+  contactId: number,
+  payload: Partial<import('../types').NetworkingContactItem>
+): Promise<import('../types').NetworkingContactItem> =>
+  apiJson(`/contacts/${contactId}`, { method: 'PATCH', body: payload, errorMessage: 'Failed to update contact' });
+
+export const deleteNetworkingContact = (contactId: number): Promise<void> =>
+  apiVoid(`/contacts/${contactId}`, 'DELETE', 'Failed to delete contact');
+
+export const generateContactOutreach = (payload: {
+  contact_name: string;
+  contact_role?: string;
+  company: string;
+  target_role?: string;
+  message_type?: 'linkedin_connection_note' | 'hiring_manager_dm' | 'referral_request' | 'post_interview_thank_you' | 'five_day_followup';
+  language?: 'en' | 'ka';
+}): Promise<{
+  subject: string;
+  body: string;
+  message_type: string;
+  language: string;
+}> =>
+  apiJson('/contacts/generate-outreach', {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to generate outreach message',
+  });
+
+export const compareOffers = (
+  offers: import('../types').OfferCompareItemInput[]
+): Promise<import('../types').OfferCompareResponse> =>
+  apiJson('/applications/offer-compare', {
+    method: 'POST',
+    body: { offers },
+    errorMessage: 'Failed to compare offers',
+  });
+
+export const createRejectionFeedbackDraft = (
+  appId: string,
+  payload: { rejection_stage?: string; rejection_reason?: string; language?: 'en' | 'ka' }
+): Promise<{ subject: string; body_text: string; gmail_compose_url: string; recipient_email: string }> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/rejection-feedback-draft`, {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to generate rejection feedback email',
+  });
+
+export const createOfferCounterDraft = (
+  appId: string,
+  payload: { offered_salary?: string; target_salary?: string; currency?: string; language?: 'en' | 'ka'; key_leverage?: string }
+): Promise<{ subject: string; body_text: string; gmail_compose_url: string; recipient_email: string }> =>
+  apiJson(`/applications/${encodeURIComponent(appId)}/offer-counter-draft`, {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to generate offer counter-proposal draft',
+  });
+
+export const fetchWeeklyOS = (): Promise<import('../types').WeeklyOSResponse> =>
+  apiJson('/applications/weekly-os', { errorMessage: 'Failed to load Weekly Job-Search OS metrics' });
+
+export const updateWeeklyGoals = (goals: {
+  tailored_applications: number;
+  recruiter_outreaches: number;
+  mock_answers: number;
+  skill_milestones: number;
+}): Promise<{ status: string; weekly_goals: typeof goals }> =>
+  apiJson('/applications/weekly-os/goals', {
+    method: 'PUT',
+    body: goals,
+    errorMessage: 'Failed to save weekly goals',
+  });
+
+export const fetchTelegramStatus = (): Promise<import('../types').TelegramStatusResponse> =>
+  apiJson('/notifications/telegram/status', {
+    fallbackValue: { bot_configured: false, connected: false, telegram_chat_id: null, telegram_min_score: 80 },
+  });
+
+export const connectTelegramAlerts = (
+  telegram_chat_id: string,
+  telegram_min_score = 80,
+  preferred_language: 'en' | 'ka' = 'en'
+): Promise<{ status: string; bot_configured: boolean; telegram_chat_id: string; telegram_min_score: number }> =>
+  apiJson('/notifications/telegram/connect', {
+    method: 'POST',
+    body: { telegram_chat_id, telegram_min_score, preferred_language },
+    errorMessage: 'Failed to save Telegram alert settings',
+  });
+
+export const sendTelegramTestAlert = (): Promise<{ sent?: boolean; status?: string; detail?: string }> =>
+  apiJson('/notifications/telegram/test', {
+    method: 'POST',
+    body: {},
+    errorMessage: 'Failed to send Telegram test alert',
+  });
+
+export const scoreCvVersionMatch = (
+  versionId: number,
+  payload: { job_id?: number; job_title?: string; job_description?: string; structured_json?: Record<string, any> }
+): Promise<import('../types').CVMatchScoreResponse> =>
+  apiJson(`/cv-versions/${versionId}/match-score`, {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to score CV match against JD',
+  });
+
+export const fetchCvAbAnalytics = (): Promise<import('../types').CVABAnalyticsResponse> =>
+  apiJson('/cv-versions/analytics/ab', {
+    fallbackValue: { variants: [], best_performing: null, total_tracked_applications: 0 },
+  });
+
+export const optimizeLinkedInProfile = (
+  target_role = '',
+  language: 'en' | 'ka' = 'en'
+): Promise<import('../types').LinkedInOptimizeResponse> =>
+  apiJson('/profile/optimize-linkedin', {
+    method: 'POST',
+    body: { target_role, language },
+    errorMessage: 'Failed to optimize LinkedIn profile',
+  });

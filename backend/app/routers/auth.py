@@ -740,6 +740,10 @@ def google_callback(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user for OAuth callback not found.")
 
     token_data = gmail_service.exchange_code_for_token(code)
+    if not isinstance(token_data, dict) or "error" in token_data or not token_data.get("access_token"):
+        logger.warning("Google OAuth token exchange returned error for user '%s'", mask_email(user.email))
+        return RedirectResponse(url=f"{FRONTEND_URL}?google_auth=error")
+
     user.gmail_oauth_token = token_data
     session.add(user)
     session.commit()

@@ -21,6 +21,8 @@ import {
 import { fetchCandidateAnalytics, fetchIntegrationsStatus } from '../services/api';
 import { CandidateAnalyticsResponse, UserProfile } from '../types';
 import { NavTab } from './Navbar';
+import { WeeklyMomentumFunnelWidget } from './GrowthWidgets';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface DashboardHomeProps {
   user: UserProfile;
@@ -28,6 +30,7 @@ interface DashboardHomeProps {
 }
 
 export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }) => {
+  const { lang } = useLanguage();
   const [analytics, setAnalytics] = useState<CandidateAnalyticsResponse | null>(null);
   const [integrations, setIntegrations] = useState<Awaited<ReturnType<typeof fetchIntegrationsStatus>> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,7 +87,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
             <span>Career Command Center</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-white">
-            Welcome back, {user.full_name || user.email}
+            {lang === 'ka' ? 'კეთილი იყოს თქვენი დაბრუნება,' : 'Welcome back,'} {user.full_name || user.email}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400">
             Track profile readiness, matched vacancies, tailored CVs, and active applications across every portal.
@@ -450,6 +453,8 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           </div>
         </div>
       )}
+      {/* Weekly Momentum Goal Ring & Hiring Conversion Funnel */}
+      <WeeklyMomentumFunnelWidget onGoTracker={() => onNavigate('tracker')} />
     </div>
   );
 };

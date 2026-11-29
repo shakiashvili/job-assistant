@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from pathlib import Path
@@ -982,6 +983,249 @@ def list_cv_versions(current_user: User = Depends(get_current_user)):
             .order_by(CVVersion.updated_at.desc())
         ).all()
         return {"items": [_serialize_cv_version(r) for r in rows]}
+
+
+@router.get("/cv-versions/analytics/ab")
+def get_cv_ab_analytics(current_user: User = Depends(get_current_user)):
+    """Compares callback/interview conversion rates across the user's CV versions and editions."""
+    from ..db.models import ApplicationTracker
+
+    interview_stages = {
+        "HR Screening",
+        "Assessment / Case",
+        "Technical / Role Interview",
+        "Cultural Fit / Final Round",
+        "Interview",
+        "Offer",
+    }
+    with Session(engine) as session:
+        versions = session.exec(
+            select(CVVersion).where(CVVersion.user_id == current_user.id)
+        ).all()
+        apps = session.exec(
+            select(ApplicationTracker).where(ApplicationTracker.user_id == current_user.id)
+        ).all()
+
+    by_ver_id = {v.id: v for v in versions if v.id is not None}
+    buckets: Dict[str, Dict[str, Any]] = {}
+
+    for v in versions:
+        key = f"cv:{v.id}"
+        sec = v.structured_content or {}
+        buckets[key] = {
+            "cv_version_id": v.id,
+            "label": v.title,
+            "edition": v.edition,
+            "language": v.cv_language,
+            "headline": str(sec.get("headline") or v.target_role or ""),
+            "applications": 0,
+            "callbacks": 0,
+            "offers": 0,
+            "rejections": 0,
+            "callback_rate_pct": 0.0,
+        }
+
+    for app_row in apps:
+        if app_row.status == "Discovered":
+            continue
+        if app_row.cv_version_id and app_row.cv_version_id in by_ver_id:
+            key = f"cv:{app_row.cv_version_id}"
+        else:
+            ed = (app_row.cv_variant or "Unlinked / General CV").strip() or "Unlinked / General CV"
+            key = f"variant:{ed}"
+            if key not in buckets:
+                buckets[key] = {
+                    "cv_version_id": None,
+                    "label": ed,
+                    "edition": ed,
+                    "language": "en",
+                    "headline": ed,
+                    "applications": 0,
+                    "callbacks": 0,
+                    "offers": 0,
+                    "rejections": 0,
+                    "callback_rate_pct": 0.0,
+                }
+        b = buckets[key]
+        b["applications"] += 1
+        if app_row.status in interview_stages:
+            b["callbacks"] += 1
+        if app_row.status == "Offer":
+            b["offers"] += 1
+        if app_row.status == "Rejected":
+            b["rejections"] += 1
+
+    variants = []
+    for b in buckets.values():
+        apps_n = b["applications"]
+        b["callback_rate_pct"] = round((b["callbacks"] / apps_n) * 100.0, 1) if apps_n > 0 else 0.0
+        variants.append(b)
+    variants.sort(key=lambda item: (item["callback_rate_pct"], item["applications"]), reverse=True)
+    best = next((v for v in variants if v["applications"] > 0), None)
+    return {
+        "variants": variants,
+        "best_performing": best,
+        "total_tracked_applications": sum(v["applications"] for v in variants),
+    }
+
+
+class CVMatchScoreRequest(BaseModel):
+    job_id: Optional[int] = None
+    job_title: Optional[str] = ""
+    job_description: Optional[str] = ""
+    structured_json: Optional[Dict[str, Any]] = None
+
+
+@router.post("/cv-versions/{version_id}/match-score")
+def score_cv_version_match(
+    version_id: int,
+    req: CVMatchScoreRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Computes live ATS keyword match score & heatmap for a CV version against a job or pasted JD."""
+    from ..db.models import JobPosting
+    from ..services.ats_checker import score_cv_against_jd
+
+    with Session(engine) as session:
+        ver = session.get(CVVersion, version_id)
+        if not ver or ver.user_id != current_user.id:
+            raise HTTPException(status_code=404, detail="CV version not found.")
+        job_title = (req.job_title or ver.target_role or "").strip()
+        job_desc = (req.job_description or "").strip()
+        target_jid = req.job_id or getattr(ver, "job_posting_id", None)
+        if target_jid and not job_desc:
+            job = session.get(JobPosting, target_jid)
+            if job and (job.user_id is None or job.user_id == current_user.id):
+                job_title = job_title or job.title
+                job_desc = job.description_raw or ""
+        sections = req.structured_json if isinstance(req.structured_json, dict) and req.structured_json else (ver.structured_content or {})
+        result = score_cv_against_jd(sections, job_title=job_title, job_description=job_desc)
+        return {
+            "version_id": ver.id,
+            "job_title": job_title,
+            **result,
+        }
+
+
+class LinkedInOptimizeRequest(BaseModel):
+    target_role: Optional[str] = ""
+    language: str = "en"
+
+
+@router.post("/profile/optimize-linkedin")
+def optimize_linkedin_profile(
+    req: LinkedInOptimizeRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Generates truth-locked LinkedIn Headlines, About section, Featured Projects, and Top 15 Skills (EN/KA)."""
+    from ..prompts import render_prompt_template
+    from ..services.gemini_service import gemini_service
+
+    lang = "ka" if str(req.language or "en").lower().startswith("ka") else "en"
+    gt = ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id)
+    cand = gt.get("candidate") or {}
+    full_name = str(cand.get("full_name") or current_user.full_name or "Candidate").strip()
+    skills = [str(s).strip() for s in (gt.get("skills") or []) if str(s).strip()]
+    work_history = gt.get("work_history") or []
+    education = gt.get("education") or []
+    projects = gt.get("projects") or []
+    target_role = (
+        (req.target_role or "").strip()
+        or str(cand.get("target_role") or "").strip()
+        or (str(work_history[0].get("role") or work_history[0].get("title") or "").strip() if work_history else "")
+        or "Professional Specialist"
+    )
+
+    if gemini_service.is_available:
+        try:
+            prompt, _prompt_ver = render_prompt_template(
+                "linkedin_optimize",
+                language="Georgian (ქართული)" if lang == "ka" else "English",
+                target_role=target_role,
+                candidate_json=json.dumps(
+                    {
+                        "candidate": cand,
+                        "skills": skills[:35],
+                        "work_history": work_history[:5],
+                        "education": education[:4],
+                        "projects": projects[:5],
+                    },
+                    ensure_ascii=False,
+                )[:6500],
+            )
+            parsed = gemini_service._call_gemini_json(prompt)
+            if isinstance(parsed, dict) and parsed.get("headlines") and parsed.get("about_section"):
+                parsed["language"] = lang
+                parsed["target_role"] = target_role
+                parsed["engine"] = f"gemini:{gemini_service.model_name}"
+                return parsed
+        except Exception as exc:
+            logger.warning("LinkedIn optimizer Gemini fallback triggered: %s", exc)
+
+    top_skills = skills[:15]
+    top_three = ", ".join(top_skills[:3]) if top_skills else target_role
+    edu_line = ""
+    if education:
+        e0 = education[0]
+        edu_line = f"{e0.get('degree', '')} — {e0.get('institution', e0.get('school', ''))}".strip(" —")
+    exp_companies = [str(w.get("company") or "").strip() for w in work_history[:3] if w.get("company")]
+
+    if lang == "ka":
+        headlines = [
+            f"{target_role} | {top_three}"[:215],
+            f"{target_role} • პრაქტიკული გამოცდილება: {', '.join(top_skills[:4]) or target_role}"[:215],
+            f"{target_role} | {edu_line or 'შედეგზე ორიენტირებული სპეციალისტი'}"[:215],
+        ]
+        about = (
+            f"ვარ {full_name}, {target_role} მიმართულების სპეციალისტი. "
+            f"ჩემი მთავარი კომპეტენციები მოიცავს: {', '.join(top_skills[:8]) or target_role}. "
+            + (f"პრაქტიკული გამოცდილება მიღებული მაქვს კომპანიებში: {', '.join(exp_companies)}. " if exp_companies else "")
+            + (f"აკადემიური განათლება: {edu_line}. " if edu_line else "")
+            + "ღია ვარ ახალი კარიერული შესაძლებლობებისა და პროფესიული თანამშრომლობისთვის."
+        )
+        bilingual_kw = list(dict.fromkeys([target_role, *top_skills[:10], "Tbilisi", "Georgia", "თბილისი"]))
+    else:
+        headlines = [
+            f"{target_role} | {top_three}"[:215],
+            f"{target_role} focused on {', '.join(top_skills[:4]) or 'measurable impact'}"[:215],
+            f"{target_role} | {edu_line or 'Data-Driven Problem Solver'}"[:215],
+        ]
+        about = (
+            f"I am {full_name}, focused on {target_role} roles where I can apply verified strengths in "
+            f"{', '.join(top_skills[:8]) or target_role}. "
+            + (f"Hands-on track record across {', '.join(exp_companies)}. " if exp_companies else "")
+            + (f"Academic foundation: {edu_line}. " if edu_line else "")
+            + "Open to connecting with hiring managers and teams building high-impact products."
+        )
+        bilingual_kw = list(dict.fromkeys([target_role, *top_skills[:10], "Remote", "Georgia", "Tbilisi"]))
+
+    featured_projects = []
+    for p in projects[:3]:
+        if isinstance(p, dict):
+            featured_projects.append({
+                "title": str(p.get("name") or p.get("title") or "Portfolio Project"),
+                "description": str(p.get("description") or p.get("impact") or ""),
+                "skills_used": [str(x) for x in (p.get("tech") or top_skills[:3])[:4]],
+            })
+    if not featured_projects and work_history:
+        for w in work_history[:2]:
+            bullets = w.get("bullets") or []
+            featured_projects.append({
+                "title": f"{w.get('role') or w.get('title') or target_role} @ {w.get('company') or 'Experience'}",
+                "description": str(bullets[0]) if bullets else f"Delivered key responsibilities in {w.get('role') or target_role}.",
+                "skills_used": top_skills[:4],
+            })
+
+    return {
+        "language": lang,
+        "target_role": target_role,
+        "headlines": headlines,
+        "about_section": about,
+        "featured_projects": featured_projects,
+        "top_15_skills": top_skills,
+        "bilingual_keywords": bilingual_kw,
+        "engine": "deterministic_linkedin_optimizer",
+    }
 
 
 @router.get("/cv-versions/{version_id}/ats-check")

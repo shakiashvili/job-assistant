@@ -191,7 +191,7 @@ def test_feature4_gmail_reply_classifier_sync_approve_undo_and_followup_draft():
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["previous_status"] == "Applied"
-    assert approved.json()["new_status"] == "Technical Interview"
+    assert approved.json()["new_status"] == "Technical / Role Interview"
 
     # Follow-up email draft (+5 days, EN and KA)
     fu_en = client.post(

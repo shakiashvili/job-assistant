@@ -20,6 +20,11 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  ClipboardCheck,
+  Users,
+  Scale,
+  AlertTriangle,
+  Award,
 } from 'lucide-react';
 import {
   fetchApplications,
@@ -39,29 +44,53 @@ import {
 import { ApplicationItem, GoogleCalendarEventResponse, GoogleCalendarStatus } from '../types';
 import { InterviewPrepModal } from './InterviewPrepModal';
 import { EmailDispatchModal } from './EmailDispatchModal';
+import {
+  AssessmentWorkspaceModal,
+  ContactsCrmPanel,
+  OfferNegotiationModal,
+  RejectionPostMortemModal,
+} from './LifecycleDrawers';
+import { useLanguage } from '../contexts/LanguageContext';
 
 export const KANBAN_STAGES = [
   'Discovered',
   'Applied',
   'HR Screening',
-  'Technical Interview',
+  'Assessment / Case',
+  'Technical / Role Interview',
+  'Cultural Fit / Final Round',
   'Offer',
   'Rejected',
 ] as const;
 
 const INTERVIEW_STAGES: ReadonlySet<KanbanStage> = new Set([
   'HR Screening',
-  'Technical Interview',
+  'Assessment / Case',
+  'Technical / Role Interview',
+  'Cultural Fit / Final Round',
 ]);
+
+const STAGE_TO_ROUND: Record<string, string> = {
+  'HR Screening': 'HR_SCREEN',
+  'Assessment / Case': 'ASSESSMENT_CASE',
+  'Technical / Role Interview': 'TECH_INTERVIEW',
+  'Cultural Fit / Final Round': 'FINAL_ROUND',
+};
 
 export type KanbanStage = typeof KANBAN_STAGES[number];
 
 export const ApplicationTracker: React.FC = () => {
+  const { lang, t } = useLanguage();
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
+  const [activeView, setActiveView] = useState<'board' | 'contacts'>('board');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
-  // Modal states for Copilot, Email & Inline Delete Confirm
+  // Modal states for Copilot, Assessments, Rejection, Offers, Email & Inline Delete Confirm
   const [prepModalApp, setPrepModalApp] = useState<ApplicationItem | null>(null);
+  const [assessmentApp, setAssessmentApp] = useState<ApplicationItem | null>(null);
+  const [rejectionApp, setRejectionApp] = useState<ApplicationItem | null>(null);
+  const [offerApp, setOfferApp] = useState<ApplicationItem | null>(null);
+  const [compareOffersOpen, setCompareOffersOpen] = useState(false);
   const [emailModalApp, setEmailModalApp] = useState<ApplicationItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -70,6 +99,7 @@ export const ApplicationTracker: React.FC = () => {
   const [modalInterviewDate, setModalInterviewDate] = useState('');
   const [modalDurationMins, setModalDurationMins] = useState(45);
   const [modalNotes, setModalNotes] = useState('');
+  const [createPrepBlock, setCreatePrepBlock] = useState(true);
   const [calendarPrompted, setCalendarPrompted] = useState(false);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
   const [calendarResult, setCalendarResult] = useState<GoogleCalendarEventResponse | null>(null);
@@ -95,6 +125,9 @@ export const ApplicationTracker: React.FC = () => {
       email_subject: string;
       email_from: string;
       email_snippet: string;
+      detected_interview_datetime?: string | null;
+      detected_round_type?: string | null;
+      detected_meeting_link?: string | null;
     }>
   >([]);
   const [undoMove, setUndoMove] = useState<{
@@ -134,7 +167,9 @@ export const ApplicationTracker: React.FC = () => {
     if (status === 'Saved' || status === 'STAGED' || status === 'Discovered') return 'Discovered';
     if (status === 'Applied' || status === 'SUBMITTED') return 'Applied';
     if (status === 'HR Screening' || status === 'HR_SCREEN' || status === 'Interviewing' || status === 'INTERVIEW') return 'HR Screening';
-    if (status === 'Technical Interview' || status === 'TECH_INTERVIEW' || status === 'FINAL_INTERVIEW' || status === 'Final Interview') return 'Technical Interview';
+    if (status === 'Assessment / Case' || status === 'Assessment' || status === 'ASSESSMENT' || status === 'ASSESSMENT_CASE') return 'Assessment / Case';
+    if (status === 'Technical / Role Interview' || status === 'Technical Interview' || status === 'TECH_INTERVIEW') return 'Technical / Role Interview';
+    if (status === 'Cultural Fit / Final Round' || status === 'FINAL_INTERVIEW' || status === 'FINAL_ROUND' || status === 'Final Interview') return 'Cultural Fit / Final Round';
     if (status === 'Rejected' || status === 'REJECTED') return 'Rejected';
     if (status === 'Offer' || status === 'OFFER' || status === 'Offer / Rejected') return 'Offer';
     return 'Discovered';
@@ -263,6 +298,9 @@ export const ApplicationTracker: React.FC = () => {
         duration_minutes: modalDurationMins,
         summary: `Interview (${editingApp.status}): ${editingApp.role} at ${editingApp.company}`,
         description: modalNotes || `Track stage: ${editingApp.status}\nRole: ${editingApp.role}\nCompany: ${editingApp.company}`,
+        create_prep_reminder: createPrepBlock,
+        invite_recruiter: false,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
       });
       setCalendarResult(resp);
     } catch (err: any) {
@@ -337,7 +375,7 @@ export const ApplicationTracker: React.FC = () => {
   const handleDraftFollowUp = async (app: ApplicationItem) => {
     setFollowUpBusyId(app.id);
     try {
-      const res = await createFollowUpDraft(app.id, { days_since_applied: 5, language: 'en', save_to_gmail: true });
+      const res = await createFollowUpDraft(app.id, { days_since_applied: 5, language: lang, save_to_gmail: true });
       if (res.gmail_compose_url) {
         window.open(res.gmail_compose_url, '_blank', 'noopener,noreferrer');
       }
@@ -386,31 +424,67 @@ export const ApplicationTracker: React.FC = () => {
     'Discovered': 'border-cyan-500/35 text-cyan-300 bg-cyan-950/30',
     'Applied': 'border-indigo-500/35 text-indigo-300 bg-indigo-950/30',
     'HR Screening': 'border-amber-500/35 text-amber-300 bg-amber-950/30',
-    'Technical Interview': 'border-violet-500/35 text-violet-300 bg-violet-950/30',
+    'Assessment / Case': 'border-sky-500/35 text-sky-300 bg-sky-950/30',
+    'Technical / Role Interview': 'border-violet-500/35 text-violet-300 bg-violet-950/30',
+    'Cultural Fit / Final Round': 'border-fuchsia-500/35 text-fuchsia-300 bg-fuchsia-950/30',
     'Offer': 'border-emerald-500/40 text-emerald-300 bg-emerald-950/35',
     'Rejected': 'border-rose-500/40 text-rose-300 bg-rose-950/35',
   };
+
+  const staleApps = applications.filter((a) => {
+    const st = normalizeStage(a.status);
+    if (st !== 'Applied' && st !== 'HR Screening') return false;
+    const refDate = a.updated_at || a.applied_date;
+    if (!refDate) return false;
+    const ms = Date.now() - new Date(refDate).getTime();
+    return Number.isFinite(ms) && ms >= 5 * 24 * 60 * 60 * 1000;
+  });
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 p-6 rounded-2xl shadow-sm">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
               <LayoutDashboard className="w-5 h-5 text-emerald-400" />
-              Visual Kanban Application Pipeline
+              {t('tracker.title')}
             </h2>
             <span className="hidden sm:inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-700/50">
-              Drag &amp; Drop + Google Calendar
+              8-Stage Lifecycle + Calendar + CRM
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Drag cards across <strong>Discovered &rarr; Applied &rarr; HR Screening &rarr; Technical Interview &rarr; Offer</strong> or <strong>Rejected</strong>. Moving to an interview stage suggests syncing with Google Calendar.
-          </p>
+          <div className="flex items-center gap-2 mt-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveView('board')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                activeView === 'board' ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" /> {t('tracker.boardTab')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('contacts')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                activeView === 'contacts' ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" /> {t('tracker.contactsTab')}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setCompareOffersOpen(true)}
+            className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-emerald-200 bg-emerald-950/60 hover:bg-emerald-900/70 border border-emerald-700/50 transition-all"
+          >
+            <Scale className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{t('tracker.compareOffers')}</span>
+          </button>
           <button
             type="button"
             onClick={handleSyncGmailReplies}
@@ -419,7 +493,7 @@ export const ApplicationTracker: React.FC = () => {
             title="Scan Gmail inbox for employer replies and suggest stage moves (human-approved)"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-sky-400 ${syncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>{syncBusy ? 'Scanning Gmail...' : 'Sync Gmail Replies'}</span>
+            <span>{syncBusy ? 'Scanning Gmail...' : t('tracker.gmailSync')}</span>
           </button>
           <button
             type="button"
@@ -441,6 +515,32 @@ export const ApplicationTracker: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* 5+ Day Stale-Application Follow-Up Reminder Banner */}
+      {staleApps.length > 0 && activeView === 'board' && (
+        <div className="p-4 rounded-2xl bg-amber-950/35 border border-amber-700/50 space-y-2.5 text-xs">
+          <div className="font-bold text-amber-300 flex items-center gap-2">
+            <Clock className="w-4 h-4" />
+            <span>{t('tracker.staleBannerTitle')} ({staleApps.length})</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {staleApps.slice(0, 6).map((sa) => (
+              <div key={sa.id} className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-amber-800/50">
+                <span className="text-white font-semibold">{sa.company}</span>
+                <span className="text-slate-400 truncate max-w-[160px]">{sa.role}</span>
+                <button
+                  type="button"
+                  disabled={followUpBusyId === sa.id}
+                  onClick={() => handleDraftFollowUp(sa)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-semibold"
+                >
+                  {t('tracker.followUpBtn')}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Gmail Reply Sync Suggestions (Human-Approved + 1-Click Undo) */}
       {(syncNotice || undoMove || gmailSuggestions.length > 0) && (
@@ -483,6 +583,16 @@ export const ApplicationTracker: React.FC = () => {
                 <div className="text-[11px] text-slate-400 truncate">
                   {s.email_subject} — {s.email_snippet}
                 </div>
+                {(s.detected_interview_datetime || s.detected_meeting_link) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-emerald-300">
+                    {s.detected_interview_datetime && <span>Detected slot: <strong>{s.detected_interview_datetime}</strong></span>}
+                    {s.detected_meeting_link && (
+                      <a href={s.detected_meeting_link} target="_blank" rel="noopener noreferrer" className="underline text-cyan-300">
+                        Meeting Link
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 <button
@@ -492,6 +602,24 @@ export const ApplicationTracker: React.FC = () => {
                 >
                   Approve Move
                 </button>
+                {s.detected_interview_datetime && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleApproveSuggestion(s);
+                      const found = applications.find((a) => a.id === s.application_id);
+                      if (found) {
+                        openInterviewModal(
+                          { ...found, interview_date: s.detected_interview_datetime || found.interview_date, notes: s.detected_meeting_link ? `${found.notes || ''}\nMeeting: ${s.detected_meeting_link}`.trim() : found.notes },
+                          true
+                        );
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-semibold"
+                  >
+                    Approve &amp; Calendar
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setGmailSuggestions((prev) => prev.filter((item) => item.application_id !== s.application_id))}
@@ -505,13 +633,17 @@ export const ApplicationTracker: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Swipe Peek Hint (visible only on mobile viewports) */}
-      <div className="xl:hidden text-center text-[11px] text-slate-400 font-medium">
-        &larr; Swipe horizontally or drag cards between stages &rarr;
+      {activeView === 'contacts' ? (
+        <ContactsCrmPanel applications={applications} />
+      ) : (
+        <>
+      {/* Mobile Swipe Peek Hint */}
+      <div className="text-center text-[11px] text-slate-400 font-medium">
+        &larr; Scroll horizontally or drag cards across all 8 hiring stages &rarr;
       </div>
 
-      {/* 6-Column Kanban Board with Drag-and-Drop + Mobile Horizontal Snap Scrolling */}
-      <div className="snap-x snap-mandatory flex overflow-x-auto space-x-3.5 pb-4 xl:grid xl:grid-cols-6 xl:gap-3 xl:space-x-0">
+      {/* 8-Column Kanban Board with Drag-and-Drop + Smooth Horizontal Scroll */}
+      <div className="snap-x snap-mandatory flex overflow-x-auto space-x-3.5 pb-4">
         {KANBAN_STAGES.map((stage, stageIdx) => {
           const colApps = applications.filter((a) => normalizeStage(a.status) === stage);
           const isDropTarget = dragOverStage === stage;
@@ -527,7 +659,7 @@ export const ApplicationTracker: React.FC = () => {
                 if (dragOverStage === stage) setDragOverStage(null);
               }}
               onDrop={(e) => handleColumnDrop(e, stage)}
-              className={`snap-center w-[82vw] sm:w-72 xl:w-auto flex-shrink-0 rounded-2xl p-3 flex flex-col min-h-[540px] transition-all border ${
+              className={`snap-center w-[82vw] sm:w-72 flex-shrink-0 rounded-2xl p-3 flex flex-col min-h-[540px] transition-all border ${
                 isDropTarget
                   ? 'bg-emerald-950/25 border-emerald-400 ring-2 ring-emerald-500/40 shadow-lg shadow-emerald-500/10'
                   : stage === 'Rejected'
@@ -539,7 +671,7 @@ export const ApplicationTracker: React.FC = () => {
               <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-800">
                 <div className="flex items-center gap-1.5">
                   <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${stageBadgeStyles[stage]}`}>
-                    {stage}
+                    {t(`stage.${stage}`, stage)}
                   </span>
                 </div>
                 <span className="text-xs font-semibold text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
@@ -620,6 +752,54 @@ export const ApplicationTracker: React.FC = () => {
                         <p className="text-[10px] text-slate-400 line-clamp-2 bg-slate-900/40 p-1.5 rounded border border-slate-800/60 leading-relaxed">
                           {app.notes}
                         </p>
+                      )}
+
+                      {/* Contextual Stage Action Banner */}
+                      {stage === 'Assessment / Case' && (
+                        <button
+                          type="button"
+                          onClick={() => setAssessmentApp(app)}
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-sky-950/70 hover:bg-sky-900/80 border border-sky-700/60 text-sky-200 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <ClipboardCheck className="w-3.5 h-3.5" /> {t('tracker.assessmentBtn')}
+                        </button>
+                      )}
+                      {(stage === 'HR Screening' || stage === 'Technical / Role Interview' || stage === 'Cultural Fit / Final Round') && (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPrepModalApp(app)}
+                            className="flex-1 py-1.5 px-2 rounded-lg bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-700/60 text-indigo-200 text-[10px] font-semibold flex items-center justify-center gap-1"
+                          >
+                            <Sparkles className="w-3 h-3" /> {t('tracker.prepInterviewBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openInterviewModal(app, true)}
+                            className="py-1.5 px-2 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[10px] font-semibold flex items-center gap-1"
+                            title="Schedule Interview + T-24h Prep Reminder"
+                          >
+                            <CalendarPlus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                      {stage === 'Offer' && (
+                        <button
+                          type="button"
+                          onClick={() => setOfferApp(app)}
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <Award className="w-3.5 h-3.5" /> {t('tracker.offerBtn')}
+                        </button>
+                      )}
+                      {stage === 'Rejected' && (
+                        <button
+                          type="button"
+                          onClick={() => setRejectionApp(app)}
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-amber-950/70 hover:bg-amber-900/80 border border-amber-700/60 text-amber-200 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" /> {t('tracker.rejectionBtn')}
+                        </button>
                       )}
 
                       {/* Card Actions: Interview Prep, Gmail Dispatch, PDF Download, Stage Shift */}
@@ -767,6 +947,8 @@ export const ApplicationTracker: React.FC = () => {
           );
         })}
       </div>
+        </>
+      )}
 
       {/* Interview Prep Modal */}
       {prepModalApp && (
@@ -776,8 +958,25 @@ export const ApplicationTracker: React.FC = () => {
           appId={prepModalApp.id}
           companyName={prepModalApp.company}
           jobTitle={prepModalApp.role}
+          initialRoundType={STAGE_TO_ROUND[normalizeStage(prepModalApp.status)] || 'HR_SCREEN'}
         />
       )}
+
+      {/* Take-Home Assessment / Case Study Copilot */}
+      <AssessmentWorkspaceModal app={assessmentApp} onClose={() => setAssessmentApp(null)} />
+
+      {/* Rejection Post-Mortem Drawer */}
+      <RejectionPostMortemModal app={rejectionApp} onClose={() => setRejectionApp(null)} onUpdated={loadApps} />
+
+      {/* Offer & Negotiation / Side-by-Side Offer Comparator */}
+      <OfferNegotiationModal
+        app={offerApp}
+        compareOnly={compareOffersOpen && !offerApp}
+        onClose={() => {
+          setOfferApp(null);
+          setCompareOffersOpen(false);
+        }}
+      />
 
       {/* Gmail Email Dispatch Modal */}
       {emailModalApp && (
@@ -879,6 +1078,15 @@ export const ApplicationTracker: React.FC = () => {
                     </button>
                   )}
                 </div>
+
+                <label className="flex items-center gap-2 text-[11px] text-emerald-300 pt-1">
+                  <input
+                    type="checkbox"
+                    checked={createPrepBlock}
+                    onChange={(e) => setCreatePrepBlock(e.target.checked)}
+                  />
+                  <span>Also schedule a T-24h 45-min Interview Prep &amp; Mock Drill reminder block</span>
+                </label>
 
                 {calendarErr && <p className="text-[11px] text-rose-400">{calendarErr}</p>}
 

@@ -30,17 +30,46 @@
     if (host.includes("myworkdayjobs.com")) return "workday";
     if (host.includes("greenhouse.io")) return "greenhouse";
     if (host.includes("lever.co")) return "lever";
+    if (host.includes("ashbyhq.com")) return "ashby";
+    if (host.includes("workable.com")) return "workable";
+    if (host.includes("smartrecruiters.com")) return "smartrecruiters";
+    if (host.includes("bamboohr.com")) return "bamboohr";
+    if (host.includes("recruitee.com")) return "recruitee";
     if (host.includes("djinni.co")) return "djinni.co";
     if (host.includes("dou.ua")) return "dou.ua";
     if (host.includes("remotive.com")) return "remotive.com";
     if (host.includes("himalayas.app")) return "himalayas.app";
     if (host.includes("remoteok.com")) return "remoteok.com";
+    if (host.includes("weworkremotely.com")) return "weworkremotely.com";
+    if (host.includes("wellfound.com")) return "wellfound.com";
     if (host.includes("vacancy.hr.gov.ge") || host.includes("hr.gov.ge")) return "hr.gov.ge";
+    if (host.includes("studentjob.ge")) return "studentjob.ge";
+    if (host.includes("jobs.ss.ge")) return "jobs.ss.ge";
+    if (host.includes("myjobs.ge")) return "myjobs.ge";
     if (host.includes("jobs.ge") || url.includes("jobs.ge")) return "jobs.ge";
     if (host.includes("headhunter.ge")) return "headhunter.ge";
     if (host.includes("hr.ge")) return "hr.ge";
     if (host.includes("justjoin.it")) return "justjoin.it";
     return "generic";
+  }
+
+  function mapAutofillFieldKey(label, name, portal) {
+    const blob = `${label || ""} ${name || ""}`.toLowerCase().trim();
+    if (!blob) return "unknown";
+    if (/(first[\s_-]?name|given[\s_-]?name|სახელი)/.test(blob) && !/გვარი|last/.test(blob)) return "first_name";
+    if (/(last[\s_-]?name|surname|family[\s_-]?name|გვარი)/.test(blob)) return "last_name";
+    if (/(full[\s_-]?name|სახელი და გვარი|კანდიდატის სახელი)/.test(blob)) return "full_name";
+    if (/(e-?mail|ელ[\s.-]?ფოსტა|მეილი)/.test(blob)) return "email";
+    if (/(phone|mobile|tel|ტელეფონ|მობილურ)/.test(blob)) return "phone";
+    if (/(linkedin)/.test(blob)) return "linkedin";
+    if (/(github|gitlab|portfolio|website|ვებ)/.test(blob)) return "portfolio";
+    if (/(city|location|address|ქალაქი|მისამართი)/.test(blob)) return "location";
+    if (/(salary|compensation|ანაზღაურ|ხელფას)/.test(blob)) return "salary";
+    if (/(cover[\s_-]?letter|motivation|სამოტივაციო|მოტივაცია)/.test(blob)) return "cover_letter";
+    if (/(education|university|degree|განათლება|უნივერსიტეტ|ფაკულტეტ)/.test(blob)) return "education";
+    if (/(experience|work[\s_-]?history|გამოცდილება|სამუშაო)/.test(blob)) return "work_experience";
+    if (portal === "hr.gov.ge" && /(პირადი ნომერი|personal[\s_-]?id|id[\s_-]?number)/.test(blob)) return "personal_id_manual";
+    return "custom";
   }
 
   function extractContactEmail(doc, rawPageText) {
@@ -104,6 +133,40 @@
         (doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content") || "");
       location = firstText([".location", ".posting-categories .location"], doc);
       jobDescription = firstText(["#content", ".posting-page", ".section-wrapper"], doc);
+    } else if (portal === "ashby") {
+      jobTitle = firstText(["h1.ashby-job-posting-heading", '[data-testid="job-title"]', "h1"], doc);
+      const pathOrg = (locationObj.pathname || "").split("/").filter(Boolean)[0] || "";
+      companyName = firstText([".ashby-company-name", "header img[alt]"], doc) ||
+        (doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content") || "") ||
+        (pathOrg ? pathOrg.charAt(0).toUpperCase() + pathOrg.slice(1) : "");
+      location = firstText(['[data-testid="job-location"]', ".ashby-job-posting-brief-list", ".location"], doc);
+      jobDescription = firstText([".ashby-job-posting-brief-description", "main", "article"], doc);
+    } else if (portal === "workable") {
+      jobTitle = firstText(['[data-ui="job-title"]', "h1"], doc);
+      companyName = firstText(['[data-ui="company-name"]', ".company-name"], doc) ||
+        (doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content") || "");
+      location = firstText(['[data-ui="job-location"]', ".job-location"], doc);
+      jobDescription = firstText(['[data-ui="job-description"]', "main", "section"], doc);
+    } else if (portal === "smartrecruiters") {
+      jobTitle = firstText(["h1.job-title", '[itemprop="title"]', "h1"], doc);
+      companyName = firstText(['[itemprop="hiringOrganization"]', ".header-logo img[alt]", ".company-name"], doc) ||
+        (doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content") || "");
+      location = firstText(["spl-job-location", '[itemprop="jobLocation"]', ".job-location"], doc);
+      jobDescription = firstText(['[itemprop="description"]', ".job-sections", "main"], doc);
+    } else if (portal === "bamboohr") {
+      jobTitle = firstText(["h2.BambooHR-ATS-Header", ".fabric-job-title", "h1", "h2"], doc);
+      const sub = (locationObj.hostname || "").split(".")[0] || "";
+      companyName = firstText([".company-name", "header img[alt]"], doc) ||
+        (sub && sub !== "www" ? sub.charAt(0).toUpperCase() + sub.slice(1) : "");
+      location = firstText([".BambooHR-ATS-Location", ".job-location"], doc);
+      jobDescription = firstText([".BambooHR-ATS-Description", ".job-description", "main"], doc);
+    } else if (portal === "recruitee") {
+      jobTitle = firstText(["h1.job-title", ".offer-title", "h1"], doc);
+      const sub = (locationObj.hostname || "").split(".")[0] || "";
+      companyName = firstText([".company-name", "header img[alt]"], doc) ||
+        (sub && sub !== "www" ? sub.charAt(0).toUpperCase() + sub.slice(1) : "");
+      location = firstText([".job-location", ".offer-location"], doc);
+      jobDescription = firstText([".job-description", ".offer-description", "main"], doc);
     } else if (portal === "dou.ua") {
       jobTitle = firstText(["h1.g-h2", ".b-vacancy h1", "h1"], doc);
       companyName = firstText([".b-compinfo .l-n a", ".b-compinfo .l-n", ".comp-name a", ".company-name"], doc);
@@ -141,10 +204,14 @@
       location = firstText(['[data-qa="vacancy-view-location"]', '[data-qa="vacancy-view-raw-address"]'], doc) || "Georgia";
       jobDescription = firstText(['[data-qa="vacancy-description"]', ".vacancy-description", "main"], doc);
     } else if (portal === "hr.gov.ge") {
-      jobTitle = firstText(["h1", ".vacancy-title", ".job-title"], doc);
-      companyName = firstText([".organization-name", ".agency-name", ".company-name"], doc);
-      location = "Georgia";
-      jobDescription = firstText([".vacancy-details", ".description", "main"], doc);
+      jobTitle =
+        firstText(["h1", ".vacancy-title", ".job-title", ".position-title"], doc) ||
+        (bodyText.match(/(?:თანამდებობის დასახელება|პოზიცია)\s*:\s*([^\n]{3,140})/i)?.[1] || "").trim();
+      companyName =
+        firstText([".organization-name", ".agency-name", ".company-name"], doc) ||
+        (bodyText.match(/(?:ორგანიზაცია|დაწესებულება)\s*:\s*([^\n]{2,140})/i)?.[1] || "").trim();
+      location = (bodyText.match(/(?:ადგილმდებარეობა)\s*:\s*([^\n]{2,80})/i)?.[1] || "Georgia").trim();
+      jobDescription = firstText([".vacancy-details", ".description", "main", "#vacancy-container"], doc) || bodyText;
     } else {
       const rawTitle = firstText(["h1.job-title", "h1", ".vacancy-title", ".job-header h2", "h2"], doc);
       jobTitle = rawTitle && !GENERIC_PORTAL_NAMES.has(rawTitle.toLowerCase()) ? rawTitle : "";
@@ -190,6 +257,7 @@
     cleanText,
     firstText,
     detectPortalFromUrl,
+    mapAutofillFieldKey,
     extractContactEmail,
     extractJobContextFromDocument,
   };

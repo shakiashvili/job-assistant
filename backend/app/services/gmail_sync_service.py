@@ -56,9 +56,72 @@ _STAGE_RULES: List[Tuple[str, float, Tuple[str, ...]]] = [
 ]
 
 
+_MEETING_LINK_RE = re.compile(
+    r"https?://(?:meet\.google\.com/[a-z0-9\-]+|(?:[a-z0-9\-]+\.)?zoom\.us/j/[0-9A-Za-z?=&_\-]+|teams\.microsoft\.com/l/meetup-join/[^\s\"'<>]+)",
+    re.IGNORECASE,
+)
+_INTERVIEW_DT_PATTERNS = (
+    re.compile(r"\b(20\d{2}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})\b"),
+    re.compile(r"\b(\d{1,2}[./]\d{1,2}[./]20\d{2})\s+(?:at\s+)?(\d{1,2}:\d{2})\b", re.IGNORECASE),
+    re.compile(
+        r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s*20\d{2})?)\s+(?:at\s+)?(\d{1,2}:\d{2}(?:\s*[AP]M)?)\b",
+        re.IGNORECASE,
+    ),
+)
+
+_STAGE_TO_ROUND_TYPE = {
+    "HR Screening": "HR_SCREEN",
+    "Assessment": "ASSESSMENT_CASE",
+    "Assessment / Case": "ASSESSMENT_CASE",
+    "Technical Interview": "TECH_INTERVIEW",
+    "Technical / Role Interview": "TECH_INTERVIEW",
+    "Final Interview": "FINAL_ROUND",
+    "Cultural Fit / Final Round": "FINAL_ROUND",
+}
+
+
+def extract_interview_signals(subject: str, snippet: str = "", body: str = "") -> Dict[str, Optional[str]]:
+    """Extracts detected interview date/time, meeting link (Meet/Zoom/Teams), and round type from employer email text."""
+    raw = f"{subject}\n{snippet}\n{body}"
+    low = raw.lower()
+    link_m = _MEETING_LINK_RE.search(raw)
+    meeting_link = link_m.group(0).rstrip(".,);") if link_m else None
+
+    detected_dt: Optional[str] = None
+    for pat in _INTERVIEW_DT_PATTERNS:
+        m = pat.search(raw)
+        if m:
+            detected_dt = f"{m.group(1)} {m.group(2)}".strip()
+            break
+
+    round_type: Optional[str] = None
+    if any(k in low for k in ("final round", "cultural fit", "culture fit", "executive", "ფინალური")):
+        round_type = "FINAL_ROUND"
+    elif any(k in low for k in ("technical", "coding", "system design", "ტექნიკური")):
+        round_type = "TECH_INTERVIEW"
+    elif any(k in low for k in ("assessment", "case study", "take-home", "assignment", "დავალება")):
+        round_type = "ASSESSMENT_CASE"
+    elif any(k in low for k in ("hr", "screening", "introductory", "recruiter", "გასაუბრებ")):
+        round_type = "HR_SCREEN"
+
+    return {
+        "detected_interview_datetime": detected_dt,
+        "detected_meeting_link": meeting_link,
+        "detected_round_type": round_type,
+    }
+
+
 def classify_employer_email(subject: str, snippet: str = "", body: str = "") -> Dict[str, Any]:
-    """Deterministically classifies an employer reply into a Kanban stage suggestion."""
+    """Deterministically classifies an employer reply into a Kanban stage suggestion + interview signals."""
     haystack = f"{subject}\n{snippet}\n{body}".lower()
+    signals = extract_interview_signals(subject, snippet, body)
+    if any(k in haystack for k in ("final round", "cultural fit", "culture interview", "ფინალური გასაუბრება")):
+        return {
+            "suggested_status": "Cultural Fit / Final Round",
+            "confidence": 0.89,
+            "matched_signal": "final_round",
+            **signals,
+        }
     for stage, confidence, markers in _STAGE_RULES:
         for marker in markers:
             if marker in haystack:
@@ -66,8 +129,11 @@ def classify_employer_email(subject: str, snippet: str = "", body: str = "") -> 
                     "suggested_status": stage,
                     "confidence": confidence,
                     "matched_signal": marker,
+                    "detected_round_type": signals["detected_round_type"] or _STAGE_TO_ROUND_TYPE.get(stage),
+                    "detected_interview_datetime": signals["detected_interview_datetime"],
+                    "detected_meeting_link": signals["detected_meeting_link"],
                 }
-    return {"suggested_status": None, "confidence": 0.0, "matched_signal": ""}
+    return {"suggested_status": None, "confidence": 0.0, "matched_signal": "", **signals}
 
 
 def _normalize_company_tokens(name: str) -> List[str]:
@@ -165,6 +231,9 @@ def build_status_suggestions(
                     "suggested_status": suggested,
                     "confidence": cls["confidence"],
                     "matched_signal": cls["matched_signal"],
+                    "detected_interview_datetime": cls.get("detected_interview_datetime"),
+                    "detected_round_type": cls.get("detected_round_type"),
+                    "detected_meeting_link": cls.get("detected_meeting_link"),
                     "email_subject": str(msg.get("subject") or "")[:180],
                     "email_from": str(msg.get("from") or "")[:120],
                     "email_snippet": str(msg.get("snippet") or "")[:240],
@@ -213,4 +282,92 @@ def build_followup_email_draft(
         "body_text": body,
         "gmail_compose_url": compose_url,
         "recommended_cadence_days": days_since_applied,
+    }
+
+
+def build_rejection_feedback_draft(
+    app: ApplicationItem,
+    user: User,
+    *,
+    stage: str = "Interview",
+    language: str = "en",
+) -> Dict[str, Any]:
+    """Generates a polite post-rejection feedback request email in EN or KA."""
+    cand_name = (user.full_name or "Candidate").strip()
+    recipient = (app.recruiter_email or "").strip()
+    if language == "ka":
+        subject = f"მადლობა და უკუკავშირის თხოვნა: {app.role} — {cand_name}"
+        body = (
+            f"მოგესალმებით, {app.company}-ის გუნდს,\n\n"
+            f"მადლობა დროისა და „{app.role}“ პოზიციაზე განხილვისთვის ({stage} ეტაპი). "
+            f"მიუხედავად იმისა, რომ ამ ეტაპზე თანამშრომლობა ვერ შედგა, ძალიან დავაფასებდი 1–2 მოკლე რჩევას, "
+            f"რომელი უნარების ან გამოცდილების გაძლიერება დამეხმარება მომავალში მსგავს როლებზე.\n\n"
+            f"წარმატებებს გისურვებთ!\n\nპატივისცემით,\n{cand_name}"
+        )
+    else:
+        subject = f"Thank you & brief feedback request — {app.role} ({cand_name})"
+        body = (
+            f"Dear {app.company} Hiring Team,\n\n"
+            f"Thank you for taking the time to review my candidacy for the {app.role} role ({stage}). "
+            f"While I am disappointed we will not be moving forward right now, I remain very impressed by your team. "
+            f"If you have a brief moment, I would greatly appreciate 1–2 lines of feedback on any skills or areas I could strengthen for future roles.\n\n"
+            f"Wishing you a smooth hiring process,\n{cand_name}"
+        )
+    compose_url = (
+        f"https://mail.google.com/mail/?view=cm&fs=1&to={quote(recipient)}&su={quote(subject)}&body={quote(body)}"
+    )
+    return {
+        "application_id": app.id,
+        "recipient_email": recipient,
+        "subject": subject,
+        "body_text": body,
+        "gmail_compose_url": compose_url,
+    }
+
+
+def build_offer_counter_draft(
+    app: ApplicationItem,
+    user: User,
+    *,
+    offered_salary: str = "",
+    target_salary: str = "",
+    rationale: str = "",
+    language: str = "en",
+) -> Dict[str, Any]:
+    """Generates a polite, grounded salary counter-offer / negotiation email draft in EN or KA."""
+    cand_name = (user.full_name or "Candidate").strip()
+    recipient = (app.recruiter_email or "").strip()
+    offer_str = offered_salary or app.salary_offered or "the proposed package"
+    target_str = target_salary or app.salary_expected or "a revised compensation level"
+    extra_reason = rationale.strip()
+    if language == "ka":
+        subject = f"შეთავაზების განხილვა: {app.role} — {cand_name}"
+        reason_line = f" {extra_reason}" if extra_reason else ""
+        body = (
+            f"მოგესალმებით, {app.company}-ის გუნდს,\n\n"
+            f"დიდი მადლობა „{app.role}“ პოზიციაზე შეთავაზებისთვის ({offer_str})! ძალიან მოხარული ვარ თქვენს გუნდში ჩართვის შესაძლებლობით.\n\n"
+            f"ბაზრის დიაპაზონისა და როლის პასუხისმგებლობების გათვალისწინებით,{reason_line} "
+            f"მაინტერესებს, თუ არსებობს მოქნილობა ანაზღაურების {target_str}-მდე გადახედვის მიმართულებით. "
+            f"სიამოვნებით განვიხილავ დეტალებს მოკლე ზარზე.\n\nპატივისცემით,\n{cand_name}"
+        )
+    else:
+        subject = f"Offer Discussion — {app.role} ({cand_name})"
+        reason_line = f" {extra_reason}" if extra_reason else ""
+        body = (
+            f"Dear {app.company} Hiring Team,\n\n"
+            f"Thank you very much for extending the offer for the {app.role} position ({offer_str}) — I am genuinely excited about joining the team.\n\n"
+            f"After reviewing the full scope of the role and current market benchmarks,{reason_line} "
+            f"I wanted to ask if there is flexibility to adjust the base compensation closer to {target_str}. "
+            f"I would be happy to jump on a brief call to align on the final details.\n\n"
+            f"Warm regards,\n{cand_name}"
+        )
+    compose_url = (
+        f"https://mail.google.com/mail/?view=cm&fs=1&to={quote(recipient)}&su={quote(subject)}&body={quote(body)}"
+    )
+    return {
+        "application_id": app.id,
+        "recipient_email": recipient,
+        "subject": subject,
+        "body_text": body,
+        "gmail_compose_url": compose_url,
     }

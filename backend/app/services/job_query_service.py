@@ -10,6 +10,7 @@ from sqlmodel import Session, and_, col, or_, select
 from ..db.database import engine, init_db
 from ..db.models import ApplicationRecord, ApplicationTracker, JobPosting, SavedJob, User, UserJobMatch, utc_now
 from ..db.profile_repository import ground_truth_store
+from .company_validator import company_validator
 from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
@@ -56,8 +57,9 @@ EMPLOYMENT_PATTERNS: Dict[str, List[str]] = {
 }
 
 B2B_PORTALS = [
-    "remotive.com", "himalayas.app", "remoteok.com", "djinni.co",
-    "dou.ua", "justjoin.it", "greenhouse.io", "lever.co",
+    "remotive.com", "himalayas.app", "remoteok.com", "weworkremotely.com", "wellfound.com",
+    "djinni.co", "dou.ua", "justjoin.it", "greenhouse.io", "lever.co",
+    "ashbyhq.com", "workable.com", "smartrecruiters.com", "recruitee.com", "bamboohr.com",
 ]
 
 
@@ -206,7 +208,8 @@ PRE_APPLIED_TRACKER_STATUSES: Tuple[str, ...] = (
 POST_DISCOVERED_MATCH_STATUSES: Tuple[str, ...] = (
     "APPLIED", "SUBMITTED", "HR_SCREEN", "HR Screening",
     "INTERVIEW", "INTERVIEWING", "TECH_INTERVIEW", "Technical Interview",
-    "FINAL_INTERVIEW", "FINAL_ROUND", "ASSESSMENT", "Assessment",
+    "Technical / Role Interview", "Cultural Fit / Final Round",
+    "FINAL_INTERVIEW", "FINAL_ROUND", "ASSESSMENT", "Assessment", "Assessment / Case",
     "OFFER", "Offer", "REJECTED", "Rejected", "Applied", "Interviewing",
 )
 
@@ -419,6 +422,12 @@ def _serialize_job_row(
     dumped["missing_skills"] = missing_sk
     dumped["match_explanation"] = gate_expl
     dumped["gaps"] = gaps
+    trust_info = company_validator.compute_vacancy_trust_score(dumped)
+    dumped["trust_score"] = trust_info["trust_score"]
+    dumped["trust_badge"] = trust_info["trust_badge"]
+    dumped["ghost_job_flags"] = trust_info["ghost_job_flags"]
+    dumped["posting_age_days"] = trust_info["posting_age_days"]
+    dumped["verify_links"] = trust_info["verify_links"]
     dumped["recommendation_breakdown"] = {
         "overall_relevance_score": round(float(dumped.get("suitability_score") or 0.0), 1),
         "score_disclaimer": "Heuristic profile-to-vacancy fit score (not a hiring probability).",
