@@ -1,6 +1,6 @@
 {
-  "version": "2026-11-v1",
-  "description": "30 labelled multi-industry job/profile pairs for offline matcher accuracy, seniority-gate precision/recall, and zero-fabrication groundedness evaluation.",
+  "version": "2026-11-v2",
+  "description": "42 labelled multi-industry, Georgian-language, and 0-experience university graduate job/profile pairs for offline matcher accuracy, seniority-gate precision/recall, and zero-fabrication groundedness evaluation.",
   "profiles": {
     "junior_qa": {
       "full_name": "Nino Kvaratskhelia",
@@ -66,6 +66,58 @@
       "spoken_languages": ["Georgian (Native)", "English (C1)"],
       "employers": ["MagtiCom", "Silknet"],
       "education": ["Free University of Tbilisi, Business Administration"]
+    },
+    "grad_econ_zero_exp": {
+      "full_name": "Ana Kiknadze",
+      "target_industry": "finance_accounting",
+      "primary_role": "Economics Graduate",
+      "years_experience": 0.0,
+      "seniority_level": "Entry",
+      "max_allowed_years": 1.0,
+      "eligible_internships": true,
+      "all_skills": ["Economics", "Statistics", "Econometrics", "Financial Analysis", "Excel", "Public Policy"],
+      "spoken_languages": ["Georgian (Native)", "English (C1)"],
+      "employers": [],
+      "education": ["Tbilisi State University (TSU), Faculty of Economics and Business, B.Sc. in Economics"]
+    },
+    "grad_law_ka": {
+      "full_name": "Davit Maisuradze",
+      "target_industry": "legal_compliance",
+      "primary_role": "Junior Legal Specialist",
+      "years_experience": 0.5,
+      "seniority_level": "Junior",
+      "max_allowed_years": 1.5,
+      "eligible_internships": true,
+      "all_skills": ["Legal Research", "Contract Drafting", "Civil Law", "Administrative Law", "Compliance", "Georgian Legislation"],
+      "spoken_languages": ["Georgian (Native)", "English (B2)"],
+      "employers": ["Tbilisi Legal Clinic"],
+      "education": ["Tbilisi State University (TSU), Faculty of Law"]
+    },
+    "junior_pharmacy": {
+      "full_name": "Nino Tsiklauri",
+      "target_industry": "pharmacy_biotech",
+      "primary_role": "Junior Pharmacist",
+      "years_experience": 1.0,
+      "seniority_level": "Junior",
+      "max_allowed_years": 2.0,
+      "eligible_internships": true,
+      "all_skills": ["Pharmacology", "Pharmacy Dispensing", "GMP", "Pharmacovigilance", "Clinical Documentation", "Patient Counseling"],
+      "spoken_languages": ["Georgian (Native)", "English (B2)"],
+      "employers": ["Aversi Pharma"],
+      "education": ["Tbilisi State Medical University (TSMU), Faculty of Pharmacy"]
+    },
+    "junior_civil_eng": {
+      "full_name": "Levan Gogsadze",
+      "target_industry": "engineering_construction",
+      "primary_role": "Junior Civil Engineer",
+      "years_experience": 1.2,
+      "seniority_level": "Junior",
+      "max_allowed_years": 2.0,
+      "eligible_internships": true,
+      "all_skills": ["AutoCAD", "Revit", "Structural Analysis", "Construction Estimation", "Site Supervision", "BIM"],
+      "spoken_languages": ["Georgian (Native)", "English (B2)"],
+      "employers": ["Anagi Construction"],
+      "education": ["Georgian Technical University (GTU), Faculty of Construction"]
     }
   },
   "cases": [
@@ -102,6 +154,22 @@
     {"id": "hr_01", "profile": "mid_hr", "portal": "jobs.ge", "company": "Wolt Georgia", "title": "Talent Acquisition Specialist", "description": "Manage full-cycle recruiting, ATS pipelines, structured interviews, and employee onboarding. 2-3 years experience.", "expected_seniority_pass": true, "expected_domain_pass": true},
     {"id": "hr_02", "profile": "mid_hr", "portal": "hr.ge", "company": "Glovo", "title": "People Operations & HR Generalist", "description": "Coordinate onboarding, HRIS records, recruiting workflows, and employee engagement.", "expected_seniority_pass": true, "expected_domain_pass": true},
     {"id": "hr_03", "profile": "mid_hr", "portal": "jobs.ge", "company": "GlobalBank", "title": "VP of Human Resources", "description": "Executive HR leadership over 5,000 employees. 10+ years required.", "expected_seniority_pass": false, "expected_domain_pass": true},
-    {"id": "hr_04", "profile": "mid_hr", "portal": "jobs.ge", "company": "BuildCo", "title": "Structural Civil Engineer", "description": "Design reinforced concrete bridges using AutoCAD and structural load calculations.", "expected_seniority_pass": true, "expected_domain_pass": false}
+    {"id": "hr_04", "profile": "mid_hr", "portal": "jobs.ge", "company": "BuildCo", "title": "Structural Civil Engineer", "description": "Design reinforced concrete bridges using AutoCAD and structural load calculations.", "expected_seniority_pass": true, "expected_domain_pass": false},
+
+    {"id": "grad_01", "profile": "grad_econ_zero_exp", "portal": "hr.gov.ge", "company": "საქართველოს ფინანსთა სამინისტრო", "title": "ეკონომიკური ანალიზის სამსახურის სტაჟიორი", "description": "სტაჟირება ეკონომიკის და ფინანსების მიმართულებით სტუდენტებისა და კურსდამთავრებულებისთვის. მოთხოვნები: ეკონომიკა, სტატისტიკა, Excel, ანალიტიკური ანგარიშგება.", "expected_seniority_pass": true, "expected_domain_pass": true},
+    {"id": "grad_02", "profile": "grad_econ_zero_exp", "portal": "jobs.ge", "company": "TBC Bank", "title": "Junior Banking & Credit Analyst Intern", "description": "Entry-level internship for economics graduates: financial analysis, Excel modeling, and credit portfolio support.", "expected_seniority_pass": true, "expected_domain_pass": true},
+    {"id": "grad_03", "profile": "grad_econ_zero_exp", "portal": "jobs.ge", "company": "Liberty Bank", "title": "Senior Risk Director", "description": "Lead bank-wide risk framework with 8+ years of executive banking experience.", "expected_seniority_pass": false, "expected_domain_pass": true},
+    {"id": "grad_04", "profile": "grad_econ_zero_exp", "portal": "jobs.ge", "company": "MedCenter", "title": "Licensed Surgical Nurse", "description": "Operating room nursing, patient triage, anesthesia assistance, and clinical sterilization.", "expected_seniority_pass": true, "expected_domain_pass": false},
+
+    {"id": "law_01", "profile": "grad_law_ka", "portal": "jobs.ge", "company": "BGI Legal", "title": "უმცროსი იურისტი (Junior Lawyer)", "description": "ხელშეკრულებების მომზადება, სამართლებრივი კვლევა, სამოქალაქო და ადმინისტრაციული სამართალი. გამოცდილება 0-1 წელი.", "expected_seniority_pass": true, "expected_domain_pass": true},
+    {"id": "law_02", "profile": "grad_law_ka", "portal": "hr.gov.ge", "company": "საქართველოს იუსტიციის სამინისტრო", "title": "სამართლებრივი უზრუნველყოფის სტაჟიორი", "description": "საჯარო სამსახურის სტაჟირება იურიდიული ფაკულტეტის კურსდამთავრებულებისთვის, კანონმდებლობისა და შესაბამისობის ანალიზი.", "expected_seniority_pass": true, "expected_domain_pass": true},
+    {"id": "law_03", "profile": "grad_law_ka", "portal": "jobs.ge", "company": "Dentons Georgia", "title": "Senior Managing Legal Counsel", "description": "Minimum 7+ years post-bar corporate M&A leadership.", "expected_seniority_pass": false, "expected_domain_pass": true},
+
+    {"id": "pharma_01", "profile": "junior_pharmacy", "portal": "jobs.ge", "company": "PSP Pharma", "title": "ფარმაცევტი / კონსულტანტი (Pharmacist)", "description": "მედიკამენტების გაცემა, ფარმაკოლოგიური კონსულტაცია, GMP/GDP სტანდარტების დაცვა. 0-1 წელი გამოცდილება.", "expected_seniority_pass": true, "expected_domain_pass": true},
+    {"id": "pharma_02", "profile": "junior_pharmacy", "portal": "jobs.ge", "company": "GPC Pharmacy", "title": "Head of Regulatory Pharmacovigilance", "description": "Lead regional regulatory affairs with 6+ years pharmaceutical management experience.", "expected_seniority_pass": false, "expected_domain_pass": true},
+    {"id": "pharma_03", "profile": "junior_pharmacy", "portal": "jobs.ge", "company": "DevStudio", "title": "Senior Kubernetes DevOps Engineer", "description": "Manage AWS EKS clusters, Terraform modules, and CI/CD pipelines.", "expected_seniority_pass": false, "expected_domain_pass": false},
+
+    {"id": "eng_01", "profile": "junior_civil_eng", "portal": "jobs.ge", "company": "BK Construction", "title": "უმცროსი ინჟინერ-მშენებელი (Junior Civil Engineer)", "description": "AutoCAD და Revit ნახაზების მომზადება, სამშენებლო ხარჯთაღრიცხვა და ობიექტის ზედამხედველობა. 1 წელი გამოცდილება.", "expected_seniority_pass": true, "expected_domain_pass": true},
+    {"id": "eng_02", "profile": "junior_civil_eng", "portal": "jobs.ge", "company": "InfraBuild", "title": "Chief Structural Architect / Construction Director", "description": "Direct mega-infrastructure builds with 10+ years leadership.", "expected_seniority_pass": false, "expected_domain_pass": true}
   ]
 }

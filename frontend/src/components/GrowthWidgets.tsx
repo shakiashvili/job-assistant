@@ -1,0 +1,551 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Target,
+  TrendingUp,
+  AlertTriangle,
+  Sparkles,
+  Copy,
+  Check,
+  Send,
+  Bell,
+  BarChart3,
+  CheckCircle2,
+  XCircle,
+  Save,
+} from 'lucide-react';
+import {
+  connectTelegramAlerts,
+  fetchCvAbAnalytics,
+  fetchTelegramStatus,
+  fetchWeeklyOS,
+  optimizeLinkedInProfile,
+  scoreCvVersionMatch,
+  sendTelegramTestAlert,
+  updateWeeklyGoals,
+} from '../services/api';
+import {
+  CVABAnalyticsResponse,
+  CVMatchScoreResponse,
+  LinkedInOptimizeResponse,
+  TelegramStatusResponse,
+  WeeklyOSResponse,
+} from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
+
+export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> = ({ onGoTracker }) => {
+  const { t } = useLanguage();
+  const [data, setData] = useState<WeeklyOSResponse | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [goals, setGoals] = useState({
+    tailored_applications: 5,
+    recruiter_outreaches: 5,
+    mock_answers: 5,
+    skill_milestones: 5,
+  });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetchWeeklyOS()
+      .then((res) => {
+        setData(res);
+        const mapped: Record<string, number> = {};
+        for (const g of res.weekly_goals || []) mapped[g.key] = g.target;
+        setGoals({
+          tailored_applications: mapped.tailored_applications || 5,
+          recruiter_outreaches: mapped.recruiter_outreaches || 5,
+          mock_answers: mapped.mock_answers || 5,
+          skill_milestones: mapped.skill_milestones || 5,
+        });
+      })
+      .catch(() => setData(null));
+  }, []);
+
+  if (!data) return null;
+
+  const pct = Math.min(100, Math.max(0, data.overall_momentum_pct || 0));
+  const circumference = 2 * Math.PI * 36;
+  const strokeDashoffset = circumference - (pct / 100) * circumference;
+  const maxFunnel = Math.max(1, ...(data.funnel || []).map((s) => s.count));
+
+  const handleSaveGoals = async () => {
+    setSaving(true);
+    try {
+      await updateWeeklyGoals(goals);
+      const refreshed = await fetchWeeklyOS();
+      setData(refreshed);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <Target className="w-4 h-4 text-emerald-400" />
+            <span>{t('dashboard.weeklyTitle')}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300"
+          >
+            {editing ? 'Cancel' : 'Edit Targets'}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-5">
+          <div className="relative w-24 h-24 flex-shrink-0">
+            <svg className="w-24 h-24 -rotate-90" viewBox="0 0 88 88">
+              <circle cx="44" cy="44" r="36" stroke="#1e293b" strokeWidth="8" fill="none" />
+              <circle
+                cx="44"
+                cy="44"
+                r="36"
+                stroke="#10b981"
+                strokeWidth="8"
+                fill="none"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={strokeDashoffset}
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-lg font-extrabold text-white">{pct}%</span>
+              <span className="text-[9px] uppercase text-slate-400">Weekly</span>
+            </div>
+          </div>
+
+          <div className="flex-1 grid grid-cols-2 gap-2 text-xs">
+            {(data.weekly_goals || []).map((g) => (
+              <div key={g.key} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="text-slate-400 text-[10px] uppercase truncate">{g.label}</div>
+                <div className="text-white font-bold">
+                  {g.current} / {g.target}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {editing && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800 text-xs">
+            {(
+              [
+                ['tailored_applications', 'Apps'],
+                ['recruiter_outreaches', 'Outreach'],
+                ['mock_answers', 'Mocks'],
+                ['skill_milestones', 'Skills'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <label key={k} className="space-y-1">
+                <span className="text-[10px] text-slate-400 uppercase">{lbl}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={goals[k]}
+                  onChange={(e) => setGoals((prev) => ({ ...prev, [k]: Number(e.target.value) || 1 }))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                />
+              </label>
+            ))}
+            <div className="col-span-full flex justify-end">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSaveGoals}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+              >
+                <Save className="w-3.5 h-3.5" /> Save Targets
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <TrendingUp className="w-4 h-4 text-cyan-400" />
+            <span>{t('dashboard.funnelTitle')}</span>
+          </div>
+          {onGoTracker && (
+            <button type="button" onClick={onGoTracker} className="text-[11px] font-semibold text-emerald-400 hover:underline">
+              Open Tracker →
+            </button>
+          )}
+        </div>
+        <div className="space-y-2 text-xs">
+          {(data.funnel || []).map((step) => {
+            const barPct = Math.round((step.count / maxFunnel) * 100);
+            return (
+              <div key={step.stage} className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-300">{step.stage}</span>
+                  <span className="font-mono text-slate-400">
+                    {step.count} ({barPct}%)
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-950 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-600 to-cyan-500 rounded-full"
+                    style={{ width: `${Math.max(step.count > 0 ? 6 : 0, Math.min(100, barPct))}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {data.bottleneck && (
+          <div className="pt-2 border-t border-slate-800 text-[11px] text-amber-200 flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
+            <span>
+              <strong>{data.bottleneck.stage}:</strong> {data.bottleneck.message}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ defaultRole = '' }) => {
+  const { lang, t } = useLanguage();
+  const [targetRole, setTargetRole] = useState(defaultRole);
+  const [optLang, setOptLang] = useState<'en' | 'ka'>(lang);
+  const [optRes, setOptRes] = useState<LinkedInOptimizeResponse | null>(null);
+  const [optBusy, setOptBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [tgStatus, setTgStatus] = useState<TelegramStatusResponse | null>(null);
+  const [chatId, setChatId] = useState('');
+  const [minScore, setMinScore] = useState(80);
+  const [tgNotice, setTgNotice] = useState('');
+  const [tgBusy, setTgBusy] = useState(false);
+
+  useEffect(() => {
+    setOptLang(lang);
+  }, [lang]);
+
+  useEffect(() => {
+    if (defaultRole && !targetRole) setTargetRole(defaultRole);
+  }, [defaultRole]);
+
+  useEffect(() => {
+    fetchTelegramStatus()
+      .then((st) => {
+        setTgStatus(st);
+        setChatId(st.telegram_chat_id || '');
+        setMinScore(st.telegram_min_score || 80);
+      })
+      .catch(() => {});
+  }, []);
+
+  const copyText = (key: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const handleOptimize = async () => {
+    setOptBusy(true);
+    try {
+      setOptRes(await optimizeLinkedInProfile(targetRole, optLang));
+    } finally {
+      setOptBusy(false);
+    }
+  };
+
+  const handleSaveTelegram = async () => {
+    setTgBusy(true);
+    setTgNotice('');
+    try {
+      const res = await connectTelegramAlerts(chatId.trim(), minScore, lang);
+      setTgStatus({
+        bot_configured: res.bot_configured,
+        connected: Boolean(res.telegram_chat_id),
+        telegram_chat_id: res.telegram_chat_id,
+        telegram_min_score: res.telegram_min_score,
+      });
+      setTgNotice('Telegram alerts connected!');
+    } catch (e: any) {
+      setTgNotice(e?.message || 'Failed to save Telegram settings');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setTgBusy(true);
+    setTgNotice('');
+    try {
+      const res = await sendTelegramTestAlert();
+      setTgNotice(res.sent || res.status === 'sent' ? 'Test alert sent to your Telegram!' : res.detail || 'Not sent');
+    } catch (e: any) {
+      setTgNotice(e?.message || 'Failed to send Telegram test');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-4">
+      {/* LinkedIn Profile Optimizer */}
+      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-bold text-white text-sm flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-cyan-400" />
+            <span>{t('profile.linkedinTitle')}</span>
+          </div>
+          <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[11px] font-bold">
+            <button type="button" onClick={() => setOptLang('en')} className={`px-2 py-0.5 rounded ${optLang === 'en' ? 'bg-emerald-700 text-white' : 'text-slate-400'}`}>EN</button>
+            <button type="button" onClick={() => setOptLang('ka')} className={`px-2 py-0.5 rounded ${optLang === 'ka' ? 'bg-emerald-700 text-white' : 'text-slate-400'}`}>ქარ</button>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <input
+            value={targetRole}
+            onChange={(e) => setTargetRole(e.target.value)}
+            placeholder="Target LinkedIn role (e.g. Junior Business Analyst, QA Engineer)"
+            className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+          />
+          <button
+            type="button"
+            disabled={optBusy}
+            onClick={handleOptimize}
+            className="px-3.5 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-semibold disabled:opacity-50"
+          >
+            {optBusy ? 'Generating...' : t('profile.linkedinBtn')}
+          </button>
+        </div>
+
+        {optRes && (
+          <div className="space-y-3 pt-2">
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase text-cyan-300">3 SEO-Tuned Headlines</div>
+              {optRes.headlines.map((h, i) => (
+                <div key={i} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800">
+                  <span className="text-slate-200">{h}</span>
+                  <button type="button" onClick={() => copyText(`hl-${i}`, h)} className="text-cyan-400 flex-shrink-0">
+                    {copiedKey === `hl-${i}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-emerald-300">About Section</span>
+                <button type="button" onClick={() => copyText('about', optRes.about_section)} className="text-emerald-400 flex items-center gap-1">
+                  {copiedKey === 'about' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy
+                </button>
+              </div>
+              <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">{optRes.about_section}</p>
+            </div>
+            {optRes.top_15_skills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {optRes.top_15_skills.map((s) => (
+                  <span key={s} className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-200 text-[11px]">
+                    {s}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Telegram Instant Alerts */}
+      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="font-bold text-white text-sm flex items-center gap-2">
+            <Bell className="w-4 h-4 text-emerald-400" />
+            <span>{t('profile.telegramTitle')}</span>
+          </div>
+          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${tgStatus?.connected ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-slate-950 text-slate-400 border-slate-700'}`}>
+            {tgStatus?.connected ? 'Connected' : 'Not Connected'}
+          </span>
+        </div>
+        <p className="text-slate-400">
+          Receive instant Telegram alerts when fresh high-match vacancies land or before scheduled interviews.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase text-slate-400 font-semibold">Telegram Chat ID</span>
+            <input
+              value={chatId}
+              onChange={(e) => setChatId(e.target.value)}
+              placeholder="e.g. 123456789"
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[10px] uppercase text-slate-400 font-semibold">Min Match Score ({minScore}%)</span>
+            <input
+              type="range"
+              min={50}
+              max={95}
+              step={5}
+              value={minScore}
+              onChange={(e) => setMinScore(Number(e.target.value))}
+              className="w-full mt-2 accent-emerald-500"
+            />
+          </label>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={tgBusy}
+            onClick={handleSaveTelegram}
+            className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+          >
+            Save Telegram Settings
+          </button>
+          <button
+            type="button"
+            disabled={tgBusy || !chatId.trim()}
+            onClick={handleTestTelegram}
+            className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1 disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" /> Send Test
+          </button>
+        </div>
+        {tgNotice && <div className="text-emerald-300 text-[11px]">{tgNotice}</div>}
+      </div>
+    </div>
+  );
+};
+
+export const CVLiveMatchAndABPanel: React.FC<{
+  versionId?: number | null;
+  jobTitle?: string;
+  jobDescription?: string;
+  liveText: string;
+}> = ({ versionId, jobTitle = '', jobDescription = '', liveText }) => {
+  const { t } = useLanguage();
+  const [backendScore, setBackendScore] = useState<CVMatchScoreResponse | null>(null);
+  const [abData, setAbData] = useState<CVABAnalyticsResponse | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    fetchCvAbAnalytics().then(setAbData).catch(() => setAbData(null));
+  }, []);
+
+  // Instant client-side keyword heatmap while typing
+  const instantKeywords = useMemo(() => {
+    const raw = `${jobTitle} ${jobDescription}`.trim();
+    if (!raw) return [];
+    const tokens = Array.from(
+      new Set(
+        (raw.match(/[A-Za-z][A-Za-z0-9+#.-]{2,20}|[ა-ჰ]{4,24}/g) || [])
+          .map((w) => w.trim())
+          .filter((w) => !['with', 'that', 'this', 'from', 'your', 'will', 'have', 'role', 'team', 'work', 'experience'].includes(w.toLowerCase()))
+      )
+    ).slice(0, 14);
+    const cvLow = liveText.toLowerCase();
+    return tokens.map((kw) => ({ keyword: kw, matched: cvLow.includes(kw.toLowerCase()) }));
+  }, [jobTitle, jobDescription, liveText]);
+
+  const instantPct = useMemo(() => {
+    if (!instantKeywords.length) return null;
+    const hits = instantKeywords.filter((k) => k.matched).length;
+    return Math.round((hits / instantKeywords.length) * 100);
+  }, [instantKeywords]);
+
+  const runServerScore = async () => {
+    if (!versionId) return;
+    setChecking(true);
+    try {
+      const res = await scoreCvVersionMatch(versionId, {
+        job_title: jobTitle,
+        job_description: jobDescription,
+      });
+      setBackendScore(res);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+      {/* Live ATS Match & Keyword Heatmap */}
+      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-cyan-300 flex items-center gap-1.5">
+            <Target className="w-4 h-4" /> {t('cv.liveMatch')}
+          </span>
+          <div className="flex items-center gap-2">
+            {(backendScore || instantPct !== null) && (
+              <span className="font-mono font-bold text-emerald-300">
+                {backendScore ? `${backendScore.match_score}/100` : `${instantPct}% live`}
+              </span>
+            )}
+            {versionId && (
+              <button
+                type="button"
+                disabled={checking}
+                onClick={runServerScore}
+                className="px-2.5 py-1 rounded-lg bg-cyan-800 hover:bg-cyan-700 text-white text-[11px] font-semibold"
+              >
+                {checking ? '...' : 'Deep ATS Score'}
+              </button>
+            )}
+          </div>
+        </div>
+        {(backendScore?.heatmap || instantKeywords).length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {(backendScore?.heatmap || instantKeywords).map((item) => (
+              <span
+                key={item.keyword}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  item.matched
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700'
+                    : 'bg-rose-950/60 text-rose-300 border-rose-800'
+                }`}
+              >
+                {item.matched ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                {item.keyword}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-slate-400 text-[11px]">
+            Select a vacancy or paste a Job Description above to see live keyword heatmap coverage as you edit.
+          </p>
+        )}
+      </div>
+
+      {/* CV A/B Callback Analytics */}
+      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-indigo-300 flex items-center gap-1.5">
+            <BarChart3 className="w-4 h-4" /> {t('cv.abAnalytics')}
+          </span>
+          {abData?.best_performing && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700 font-bold">
+              Top: {abData.best_performing.label} ({abData.best_performing.callback_rate_pct}%)
+            </span>
+          )}
+        </div>
+        {abData && abData.variants.length > 0 ? (
+          <div className="space-y-1.5 max-h-28 overflow-y-auto pr-1">
+            {abData.variants.slice(0, 4).map((v, idx) => (
+              <div key={idx} className="flex items-center justify-between text-[11px] bg-slate-900 px-2.5 py-1.5 rounded-lg">
+                <span className="text-slate-200 truncate max-w-[180px]">{v.label}</span>
+                <span className="text-slate-400 font-mono">
+                  {v.applications} apps · <strong className="text-emerald-300">{v.callback_rate_pct}%</strong> callbacks
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-slate-400 text-[11px]">
+            Link CV versions to tracked applications to measure which CV headline &amp; edition earns the highest interview callback rate.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};

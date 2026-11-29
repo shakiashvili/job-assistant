@@ -15,7 +15,220 @@ from ..services.matcher_service import matcher_service, skills_match_token
 logger = logging.getLogger(__name__)
 
 
-def _default_docs_url(skill: str) -> str:
+_NON_TECH_SECTOR_RESOURCES: Dict[str, Dict[str, Any]] = {
+    "finance_accounting": {
+        "category": "FINANCE_ACCOUNTING",
+        "docs_url": "https://www.ifrs.org/issued-standards/list-of-standards/",
+        "ge_resource": ("SARAS / RS.ge Accounting & Tax Guides", "https://saras.gov.ge/"),
+        "article_source": "Corporate Finance Institute",
+        "article_url_tpl": "https://corporatefinanceinstitute.com/resources/?s={q}",
+        "secondary_source": "Revenue Service (RS.ge)",
+        "secondary_url": "https://www.rs.ge/",
+        "deliverable": "Prepare a structured financial reconciliation model, IFRS/tax compliance checklist, and executive summary memo.",
+    },
+    "banking_insurance": {
+        "category": "BANKING_INSURANCE",
+        "docs_url": "https://www.nbg.gov.ge/",
+        "ge_resource": ("National Bank of Georgia (NBG) Regulatory Portal", "https://www.nbg.gov.ge/"),
+        "article_source": "Corporate Finance Institute",
+        "article_url_tpl": "https://corporatefinanceinstitute.com/resources/?s={q}",
+        "secondary_source": "Coursera Banking & Risk",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Compile a credit risk assessment rubric, KYC/AML compliance checklist, and client portfolio case brief.",
+    },
+    "legal_compliance": {
+        "category": "LEGAL_PUBLIC",
+        "docs_url": "https://matsne.gov.ge/",
+        "ge_resource": ("Legislative Herald of Georgia (matsne.gov.ge)", "https://matsne.gov.ge/"),
+        "article_source": "Coursera Legal Studies",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "Civil Service Bureau (hr.gov.ge)",
+        "secondary_url": "https://www.hr.gov.ge/",
+        "deliverable": "Draft a structured legal compliance memo, contract redline checklist, and statutory reference brief.",
+    },
+    "public_sector": {
+        "category": "PUBLIC_ADMIN",
+        "docs_url": "https://matsne.gov.ge/",
+        "ge_resource": ("Legislative Herald of Georgia (matsne.gov.ge)", "https://matsne.gov.ge/"),
+        "article_source": "OECD Public Governance",
+        "article_url_tpl": "https://www.oecd.org/en/search.html?q={q}",
+        "secondary_source": "Civil Service Portal (hr.gov.ge)",
+        "secondary_url": "https://www.hr.gov.ge/",
+        "deliverable": "Write a policy analysis brief with verifiable regulatory citations and stakeholder impact assessment.",
+    },
+    "healthcare_medical": {
+        "category": "HEALTHCARE",
+        "docs_url": "https://www.who.int/",
+        "ge_resource": ("Ministry of Health of Georgia (moh.gov.ge)", "https://www.moh.gov.ge/"),
+        "article_source": "PubMed Clinical Literature",
+        "article_url_tpl": "https://pubmed.ncbi.nlm.nih.gov/?term={q}",
+        "secondary_source": "Coursera Health Sciences",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Document an evidence-based clinical protocol checklist and patient-safety quality review note.",
+    },
+    "pharmacy_biotech": {
+        "category": "PHARMACY_BIOTECH",
+        "docs_url": "https://www.who.int/teams/regulation-prequalification",
+        "ge_resource": ("Ministry of Health / Pharmacy Regulation (moh.gov.ge)", "https://www.moh.gov.ge/"),
+        "article_source": "PubMed Pharmacology",
+        "article_url_tpl": "https://pubmed.ncbi.nlm.nih.gov/?term={q}",
+        "secondary_source": "Coursera Biotech & Pharma",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Create a GMP/GDP compliance reference sheet, pharmacovigilance checklist, and SOP summary.",
+    },
+    "logistics_supply_chain": {
+        "category": "LOGISTICS",
+        "docs_url": "https://www.ascm.org/learning-development/",
+        "ge_resource": ("Revenue Service Customs & Trade (rs.ge)", "https://www.rs.ge/"),
+        "article_source": "Coursera Supply Chain",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "ASCM Operations Guides",
+        "secondary_url": "https://www.ascm.org/",
+        "deliverable": "Build an Incoterms shipment tracking template, inventory KPI sheet, and route-cost optimization case study.",
+    },
+    "hospitality_travel": {
+        "category": "HOSPITALITY_TOURISM",
+        "docs_url": "https://www.unwto.org/",
+        "ge_resource": ("Georgian National Tourism Administration", "https://gnta.ge/"),
+        "article_source": "Coursera Hospitality",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "UN Tourism Resources",
+        "secondary_url": "https://www.unwto.org/",
+        "deliverable": "Design a guest-experience SOP, service recovery playbook, and revenue/occupancy tracker.",
+    },
+    "aviation_tourism": {
+        "category": "AVIATION_TOURISM",
+        "docs_url": "https://www.iata.org/en/training/",
+        "ge_resource": ("Georgian Civil Aviation / Tourism Resources", "https://gnta.ge/"),
+        "article_source": "Coursera Travel & Aviation",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "IATA Training Guides",
+        "secondary_url": "https://www.iata.org/en/training/",
+        "deliverable": "Prepare an itinerary & operations checklist, passenger-service escalation SOP, and booking workflow summary.",
+    },
+    "marketing_pr": {
+        "category": "MARKETING",
+        "docs_url": "https://skillshop.exceedlms.com/student/catalog",
+        "ge_resource": ("Google Digital Garage & Skillshop", "https://skillshop.exceedlms.com/student/catalog"),
+        "article_source": "HubSpot Academy",
+        "article_url_tpl": "https://academy.hubspot.com/courses?query={q}",
+        "secondary_source": "Coursera Marketing",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Publish a campaign strategy brief with audience funnel metrics, channel KPIs, and content calendar.",
+    },
+    "media_design": {
+        "category": "MEDIA_DESIGN",
+        "docs_url": "https://help.figma.com/hc/en-us",
+        "ge_resource": ("Design & Creative Systems Hub", "https://www.coursera.org/search?query={q}"),
+        "article_source": "Nielsen Norman Group",
+        "article_url_tpl": "https://www.nngroup.com/search/?q={q}",
+        "secondary_source": "Coursera Design & Media",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Assemble a portfolio case study documenting brief, visual/editorial iterations, and final deliverable.",
+    },
+    "engineering_construction": {
+        "category": "ENGINEERING",
+        "docs_url": "https://www.coursera.org/search?query={q}",
+        "ge_resource": ("Engineering & Technical Standards Reference", "https://matsne.gov.ge/"),
+        "article_source": "Khan Academy Engineering",
+        "article_url_tpl": "https://www.khanacademy.org/search?page_search_query={q}",
+        "secondary_source": "Coursera Engineering",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Produce a technical specification sheet, bill-of-quantities/safety checklist, and project review report.",
+    },
+    "agriculture_food": {
+        "category": "AGRICULTURE_FOOD",
+        "docs_url": "https://www.fao.org/home/en",
+        "ge_resource": ("National Food Agency of Georgia (nfa.gov.ge)", "https://nfa.gov.ge/"),
+        "article_source": "FAO Knowledge Repository",
+        "article_url_tpl": "https://www.fao.org/search/en/?q={q}",
+        "secondary_source": "Coursera Food & Agriculture",
+        "secondary_url": "https://www.coursera.org/search?query={q}",
+        "deliverable": "Create a HACCP food-safety hazard checklist, quality audit log, and seasonal yield plan.",
+    },
+    "education_teaching": {
+        "category": "EDUCATION",
+        "docs_url": "https://www.khanacademy.org/",
+        "ge_resource": ("Ministry of Education & Science (mes.gov.ge)", "https://mes.gov.ge/"),
+        "article_source": "Coursera Teaching & Pedagogy",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "Khan Academy Educator Guides",
+        "secondary_url": "https://www.khanacademy.org/",
+        "deliverable": "Design a structured lesson syllabus, rubric assessment sheet, and interactive student activity pack.",
+    },
+    "sales_bd": {
+        "category": "SALES_BD",
+        "docs_url": "https://academy.hubspot.com/",
+        "ge_resource": ("HubSpot Sales & CRM Academy", "https://academy.hubspot.com/"),
+        "article_source": "Coursera Sales & Negotiation",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "HubSpot Resources",
+        "secondary_url": "https://academy.hubspot.com/",
+        "deliverable": "Build a B2B discovery script, pipeline qualification scorecard, and objection-handling playbook.",
+    },
+    "customer_service": {
+        "category": "CUSTOMER_SERVICE",
+        "docs_url": "https://training.zendesk.com/",
+        "ge_resource": ("Customer Support & CRM Playbooks", "https://academy.hubspot.com/"),
+        "article_source": "Coursera Customer Experience",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "Zendesk CX Guides",
+        "secondary_url": "https://www.zendesk.com/blog/",
+        "deliverable": "Compile a multi-channel SLA escalation matrix, ticket response templates (EN/KA), and CSAT review guide.",
+    },
+    "hr_recruiting": {
+        "category": "HR_PEOPLE",
+        "docs_url": "https://www.shrm.org/topics-tools",
+        "ge_resource": ("Georgian Labor Code (matsne.gov.ge)", "https://matsne.gov.ge/"),
+        "article_source": "Coursera HR & Recruiting",
+        "article_url_tpl": "https://www.coursera.org/search?query={q}",
+        "secondary_source": "SHRM Knowledge Center",
+        "secondary_url": "https://www.shrm.org/",
+        "deliverable": "Build a structured competency interview scorecard, onboarding checklist, and labor-compliance guide.",
+    },
+}
+
+
+def _detect_plan_sector(skill_name: str, role: str) -> str:
+    combined = f"{role} {skill_name}".lower()
+    if any(k in combined for k in ("ifrs", "accounting", "accountant", "ბუღალტ", "ფასს", "tax", "საგადასახადო", "audit", "აუდიტ", "finance", "ფინანს", "oris", "ორისი", "1c", "budget")):
+        return "finance_accounting"
+    if any(k in combined for k in ("bank", "საბანკო", "credit", "კრედიტ", "insurance", "დაზღვევ", "kyc", "aml", "underwrit")):
+        return "banking_insurance"
+    if any(k in combined for k in ("law", "legal", "lawyer", "იურისტ", "სამართალ", "compliance", "contract", "matsne")):
+        return "legal_compliance"
+    if any(k in combined for k in ("public sector", "civil service", "policy", "საჯარო", "სამინისტრო", "მუნიციპალ")):
+        return "public_sector"
+    if any(k in combined for k in ("pharmac", "ფარმაც", "gmp", "gdp", "biotech", "molecular")):
+        return "pharmacy_biotech"
+    if any(k in combined for k in ("doctor", "nurse", "clinical", "medical", "healthcare", "ექიმ", "ექთან", "სამედიცინო")):
+        return "healthcare_medical"
+    if any(k in combined for k in ("logistics", "supply chain", "incoterms", "freight", "customs", "ლოჯისტიკ", "საბაჟო", "sap scm")):
+        return "logistics_supply_chain"
+    if any(k in combined for k in ("aviation", "airline", "flight", "tour operator", "tourism", "ავიაცი", "ტურიზმ")):
+        return "aviation_tourism"
+    if any(k in combined for k in ("hotel", "hospitality", "reception", "front desk", "horeca", "სასტუმრო")):
+        return "hospitality_travel"
+    if any(k in combined for k in ("marketing", "seo", "smm", "google ads", "pr ", "მარკეტინგ", "რეკლამ")):
+        return "marketing_pr"
+    if any(k in combined for k in ("figma", "graphic", "ui/ux", "illustrator", "photoshop", "journalis", "video edit", "დიზაინ", "ჟურნალ")):
+        return "media_design"
+    if any(k in combined for k in ("autocad", "revit", "civil engineer", "construction", "architect", "მშენებლ", "ინჟინერ", "არქიტექტ")):
+        return "engineering_construction"
+    if any(k in combined for k in ("agronom", "agriculture", "food safety", "haccp", "viticulture", "აგრონომ", "სურსათ")):
+        return "agriculture_food"
+    if any(k in combined for k in ("teacher", "tutor", "pedagog", "curriculum", "მასწავლებელ", "პედაგოგ", "ლექტორ")):
+        return "education_teaching"
+    if any(k in combined for k in ("sales", "b2b", "account executive", "გაყიდვ")):
+        return "sales_bd"
+    if any(k in combined for k in ("customer", "call center", "support", "zendesk", "მხარდაჭერ", "ოპერატორ")):
+        return "customer_service"
+    if any(k in combined for k in ("hr ", "human resource", "recruit", "talent acquisition", "ადამიანური რესურს")):
+        return "hr_recruiting"
+    return "tech"
+
+
+def _default_docs_url(skill: str, role: str = "Specialist") -> str:
     low = skill.lower()
     known = {
         "playwright": "https://playwright.dev/docs/intro",
@@ -31,58 +244,96 @@ def _default_docs_url(skill: str) -> str:
         "github actions": "https://docs.github.com/en/actions",
         "selenium": "https://www.selenium.dev/documentation/",
         "pytest": "https://docs.pytest.org/en/stable/",
+        "ifrs": "https://www.ifrs.org/issued-standards/list-of-standards/",
+        "excel": "https://support.microsoft.com/en-us/excel",
+        "power bi": "https://learn.microsoft.com/en-us/power-bi/",
+        "haccp": "https://www.fao.org/food-safety/en/",
+        "autocad": "https://help.autodesk.com/view/ACD/ENU/",
+        "figma": "https://help.figma.com/hc/en-us",
     }
     for k, url in known.items():
         if k in low:
             return url
-    return f"https://roadmap.sh/search?q={quote_plus(skill)}"
+    sector = _detect_plan_sector(skill, role)
+    if sector in _NON_TECH_SECTOR_RESOURCES:
+        return str(_NON_TECH_SECTOR_RESOURCES[sector]["docs_url"]).replace("{q}", quote_plus(skill))
+    return f"https://www.coursera.org/search?query={quote_plus(skill)}"
 
 
 def _build_dynamic_skill_roadmap(skill_name: str, role: str = "Specialist") -> Dict[str, Any]:
     """
-    Domain-agnostic dynamic fallback roadmap generator when Gemini/Search API is offline:
-    builds a structured 7-day learning plan with Official Docs, YouTube Tutorials, and Blog Guides.
+    Multi-sector dynamic fallback roadmap generator when Gemini/Search API is offline:
+    builds a structured 7-day learning plan with domain-appropriate authoritative docs,
+    Georgian/international portals, YouTube Tutorials, and practical case deliverables.
     """
-    docs_url = _default_docs_url(skill_name)
-    yt_q = quote_plus(f"{skill_name} tutorial practical project")
-    yt_deep_q = quote_plus(f"{skill_name} crash course best practices")
-    blog_dev_q = quote_plus(f"{skill_name} guide examples")
-    blog_med_q = quote_plus(f"{skill_name} architecture best practices")
+    sector = _detect_plan_sector(skill_name, role)
+    sector_cfg = _NON_TECH_SECTOR_RESOURCES.get(sector)
+    q = quote_plus(skill_name)
+    docs_url = _default_docs_url(skill_name, role=role)
+    yt_q = quote_plus(f"{skill_name} practical training tutorial")
+    yt_deep_q = quote_plus(f"{skill_name} complete course guide")
 
-    steps = [
-        ("Environment Setup & Core Concepts", f"Install & configure {skill_name} locally and walk through official quickstart exercises."),
-        ("Core Workflows & Syntax Mastery", f"Build 3 foundational {skill_name} examples tailored to {role} real-world scenarios."),
-        ("Error Handling & Edge Cases", f"Practice debugging failures, inspecting logs, and validating negative edge cases in {skill_name}."),
-        ("Real Dataset / API Integration", f"Connect {skill_name} with a staging dataset, REST endpoint, or sandbox workflow."),
-        ("Automation & Repeatable Workflows", f"Automate a repeatable {skill_name} checklist or pipeline step ready for code review."),
-        ("Performance, Security & Quality Review", f"Audit {skill_name} outputs against industry benchmarks and troubleshoot bottlenecks."),
-        ("Portfolio Deliverable & Documentation", f"Publish a clean GitHub/portfolio project showcasing verified {skill_name} competence."),
-    ]
+    if sector_cfg:
+        ge_label, ge_url_tpl = sector_cfg["ge_resource"]
+        art_source = str(sector_cfg["article_source"])
+        art_url = str(sector_cfg["article_url_tpl"]).replace("{q}", q)
+        sec_source = str(ge_label or sector_cfg["secondary_source"])
+        sec_url = str(ge_url_tpl or sector_cfg["secondary_url"]).replace("{q}", q)
+        deliverable = str(sector_cfg["deliverable"])
+        steps = [
+            ("Core Standards & Terminology", f"Review foundational {skill_name} principles, standards, and workflows relevant to {role}."),
+            ("Regulatory & Industry Framework", f"Study official guidelines ({ge_label}) and map core {skill_name} requirements."),
+            ("Practical Case Exercises", f"Complete 3 realistic {skill_name} scenarios reflecting day-to-day {role} responsibilities."),
+            ("Error Detection & Quality Control", f"Practice spotting common {skill_name} compliance/calculation/process errors and resolving edge cases."),
+            ("Real-World Tooling & Templates", f"Build reusable {skill_name} checklists, worksheets, or templates for repeatable execution."),
+            ("Stakeholder Reporting & Review", f"Summarize {skill_name} findings clearly for managers, clients, or auditors."),
+            ("Portfolio Case Deliverable", f"{deliverable} Demonstrate verified {skill_name} readiness."),
+        ]
+        category = str(sector_cfg["category"])
+    else:
+        art_source = "Official & Community Guides"
+        art_url = f"https://www.coursera.org/search?query={q}"
+        sec_source = "Medium Technical Guides"
+        sec_url = f"https://medium.com/search?q={quote_plus(skill_name + ' best practices')}"
+        steps = [
+            ("Setup & Core Concepts", f"Configure {skill_name} locally and walk through official quickstart exercises."),
+            ("Core Workflows & Mastery", f"Build 3 foundational {skill_name} examples tailored to {role} real-world scenarios."),
+            ("Error Handling & Edge Cases", f"Practice debugging failures, inspecting logs, and validating negative edge cases in {skill_name}."),
+            ("Real Dataset / API Integration", f"Connect {skill_name} with a staging dataset, REST endpoint, or sandbox workflow."),
+            ("Automation & Repeatable Workflows", f"Automate a repeatable {skill_name} checklist or pipeline step ready for peer review."),
+            ("Performance, Security & Quality Review", f"Audit {skill_name} outputs against industry benchmarks and troubleshoot bottlenecks."),
+            ("Portfolio Deliverable & Documentation", f"Publish a clean portfolio project or technical case study showcasing verified {skill_name} competence."),
+        ]
+        low = skill_name.lower()
+        category = (
+            "DEVOPS" if any(k in low for k in ("docker", "kubernetes", "ci", "aws", "cloud"))
+            else ("API" if any(k in low for k in ("api", "graphql", "postman", "sql")) else "CORE_GAP")
+        )
 
     milestones = []
     for idx, (stage, task_desc) in enumerate(steps, start=1):
         yt_list = [
             {
                 "title": f"{skill_name}: {stage} (Video Walkthrough)",
-                "channel": "YouTube Engineering Tutorials",
+                "channel": "YouTube Professional Training",
                 "url": f"https://www.youtube.com/results?search_query={quote_plus(f'{skill_name} {stage} tutorial')}",
             },
             {
-                "title": f"{skill_name} Full Crash Course & Hands-On Lab",
-                "channel": "YouTube Tech Deep Dive",
+                "title": f"{skill_name} Full Course & Practical Guide",
+                "channel": "YouTube Deep Dive",
                 "url": f"https://www.youtube.com/results?search_query={yt_deep_q}",
             },
         ]
         blogs_list = [
             {
-                "title": f"{skill_name} Practical Guide: {stage}",
-                "source": "DEV Community",
-                "url": f"https://dev.to/search?q={blog_dev_q}",
+                "title": f"{skill_name}: {stage}",
+                "source": art_source,
+                "url": art_url,
             },
             {
-                "title": f"{skill_name} Production Best Practices",
-                "source": "Engineering Blogs",
-                "url": f"https://medium.com/search?q={blog_med_q}",
+                "title": f"{skill_name} Reference & Standards",
+                "source": sec_source,
+                "url": sec_url,
             },
         ]
         milestones.append(
@@ -97,11 +348,6 @@ def _build_dynamic_skill_roadmap(skill_name: str, role: str = "Specialist") -> D
             }
         )
 
-    low = skill_name.lower()
-    category = (
-        "DEVOPS" if any(k in low for k in ("docker", "kubernetes", "ci", "aws", "cloud"))
-        else ("API" if any(k in low for k in ("api", "graphql", "postman", "sql")) else "CORE_GAP")
-    )
     return {
         "skill_name": skill_name,
         "category": category,
@@ -183,14 +429,32 @@ class PlanService:
             top_gaps.insert(0, "AI-Assisted QA & LLM Test Engineering")
         if not top_gaps:
             # Suggest domain-appropriate growth areas if 0 gaps exist yet in DB
-            if "logistics" in role_low or "supply" in role_low:
-                top_gaps = ["SAP SCM", "SQL Analytics", "Power BI"]
-            elif "finance" in role_low or "account" in role_low:
-                top_gaps = ["IFRS Reporting", "Python Financial Modeling", "Power BI"]
+            sector = _detect_plan_sector("", primary_role)
+            sector_defaults: Dict[str, List[str]] = {
+                "logistics_supply_chain": ["SAP SCM", "Incoterms & Customs Compliance", "Supply Chain Analytics"],
+                "finance_accounting": ["IFRS Financial Reporting", "Georgian Tax Code (RS.ge)", "Financial Modeling"],
+                "banking_insurance": ["Credit Risk Assessment", "KYC / AML Compliance", "NBG Regulatory Reporting"],
+                "legal_compliance": ["Contract Drafting & Redlining", "Georgian Administrative & Civil Law", "Regulatory Compliance"],
+                "public_sector": ["Public Policy Analysis", "Administrative Law (matsne.gov.ge)", "Stakeholder Reporting"],
+                "healthcare_medical": ["Evidence-Based Clinical Protocols", "Patient Safety & Quality Audit", "Medical Documentation"],
+                "pharmacy_biotech": ["GMP / GDP Regulatory Standards", "Pharmacovigilance", "Clinical Pharmacology"],
+                "hospitality_travel": ["Revenue Management & PMS", "Guest Experience SOPs", "Service Recovery"],
+                "aviation_tourism": ["IATA Operations & Ticketing", "Tour Operations Management", "Customer Escalation Handling"],
+                "marketing_pr": ["Performance Marketing & GA4", "Content & Brand Strategy", "Campaign Funnel Analytics"],
+                "media_design": ["Design Systems & Figma", "Editorial & Visual Storytelling", "UX Research"],
+                "engineering_construction": ["AutoCAD & BIM Fundamentals", "Project Cost Estimation", "Construction Safety Standards"],
+                "agriculture_food": ["HACCP Food Safety Compliance", "Quality Assurance in Agro-Production", "Sustainable Yield Planning"],
+                "education_teaching": ["Modern Curriculum Design", "Formative Assessment Rubrics", "Interactive Classroom Methods"],
+                "sales_bd": ["Consultative B2B Discovery", "CRM Pipeline Management", "Commercial Negotiation"],
+                "customer_service": ["Multi-Channel SLA & Escalation", "CRM & Zendesk Workflows", "Conflict Resolution"],
+                "hr_recruiting": ["Structured Competency Interviewing", "Georgian Labor Law Compliance", "People Analytics"],
+            }
+            if sector in sector_defaults:
+                top_gaps = sector_defaults[sector]
             elif is_qa_profile:
                 top_gaps = ["AI-Assisted QA & LLM Test Engineering", "Docker", "k6 Performance Testing"]
             else:
-                top_gaps = ["SQL & Data Literacy", "Workflow Automation", "Cross-Functional Documentation"]
+                top_gaps = ["Data Literacy & Analytical Reporting", "Structured Problem Solving", "Professional Documentation"]
 
         plans_data: List[Dict[str, Any]] = []
         if gemini_service.is_available:
@@ -213,7 +477,7 @@ class PlanService:
             skill_lbl = str(pd.get("skill_name") or top_gaps[0])
             for m in milestones:
                 if isinstance(m, dict):
-                    m.setdefault("resource_url", _default_docs_url(skill_lbl))
+                    m.setdefault("resource_url", _default_docs_url(skill_lbl, role=primary_role))
                     if not m.get("youtube_videos"):
                         m["youtube_videos"] = [
                             {
@@ -223,11 +487,17 @@ class PlanService:
                             }
                         ]
                     if not m.get("blog_posts"):
+                        sector = _detect_plan_sector(skill_lbl, primary_role)
+                        sec_cfg = _NON_TECH_SECTOR_RESOURCES.get(sector)
                         m["blog_posts"] = [
                             {
-                                "title": f"{skill_lbl} Technical Guide",
-                                "source": "DEV Community",
-                                "url": f"https://dev.to/search?q={quote_plus(skill_lbl)}",
+                                "title": f"{skill_lbl} Practical Guide",
+                                "source": str(sec_cfg["article_source"]) if sec_cfg else "Coursera Guides",
+                                "url": (
+                                    str(sec_cfg["article_url_tpl"]).replace("{q}", quote_plus(skill_lbl))
+                                    if sec_cfg
+                                    else f"https://www.coursera.org/search?query={quote_plus(skill_lbl)}"
+                                ),
                             }
                         ]
                     m.setdefault("tutorial_url", m["youtube_videos"][0]["url"])
@@ -305,12 +575,32 @@ Return ONLY a valid JSON array of objects with keys: skill_name, category, days_
         plan.is_completed = all_done
         flag_modified(plan, "milestones")
         session.add(plan)
+        session.commit()
+        session.refresh(plan)
 
         if all_done:
             self._ingest_mastered_skill(plan.skill_name, session, user_id=plan.user_id)
 
+        return plan
+
+    def complete_and_verify_plan(self, plan: SkillActionPlan, session: Session) -> SkillActionPlan:
+        """Marks every milestone completed, completes the plan, and promotes the skill to Verified Skills."""
+        milestones = copy.deepcopy(list(plan.milestones or []))
+        for m in milestones:
+            if isinstance(m, dict):
+                m["completed"] = True
+        plan.milestones = milestones
+        plan.is_completed = True
+        flag_modified(plan, "milestones")
+        session.add(plan)
         session.commit()
         session.refresh(plan)
+        self._ingest_mastered_skill(
+            plan.skill_name,
+            session,
+            user_id=plan.user_id,
+            evidence=f"Completed {len(milestones) or plan.days_to_learn}-day Action Plan ({plan.category})",
+        )
         return plan
 
     def _ingest_mastered_skill(
@@ -318,6 +608,7 @@ Return ONLY a valid JSON array of objects with keys: skill_name, category, days_
         skill_name: str,
         session: Session,
         user_id: Optional[int] = None,
+        evidence: Optional[str] = None,
     ) -> None:
         try:
             stmt = select(CandidateProfile)
@@ -339,9 +630,23 @@ Return ONLY a valid JSON array of objects with keys: skill_name, category, days_
             owner_user = session.get(User, user_id) if user_id is not None else None
             owner_email = owner_user.email if owner_user else None
             gt = profile_repository.get_data(owner_email=owner_email, user_id=user_id)
-            gt_core = gt.setdefault("skills", {}).setdefault("core", [])
-            if skill_name not in gt_core:
+            skills_dict = gt.setdefault("skills", {})
+            gt_core = skills_dict.setdefault("core", [])
+            updated = False
+            if not any(str(s).strip().lower() == skill_name.strip().lower() for s in gt_core):
                 gt_core.append(skill_name)
+                updated = True
+            verifs = list(skills_dict.get("verifications") or [])
+            if not any(isinstance(v, dict) and str(v.get("name") or "").strip().lower() == skill_name.strip().lower() for v in verifs):
+                verifs.append({
+                    "name": skill_name,
+                    "tier": "verified_certified",
+                    "proficiency": "proficient",
+                    "evidence": evidence or "Completed Skill Gap Action Plan",
+                })
+                skills_dict["verifications"] = verifs
+                updated = True
+            if updated:
                 profile_repository.update_data(gt, owner_email=owner_email, user_id=user_id)
         except Exception as e:
             logger.warning(f"Error updating candidate profile with completed skill: {e}")

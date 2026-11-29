@@ -50,15 +50,33 @@ export interface WorkHistoryItem {
 export interface EducationItem {
   degree: string;
   institution: string;
+  faculty?: string;
   location?: string;
   dates?: string;
   graduation_year?: number;
   gpa?: string;
   modules?: string[];
+  coursework?: string[];
+  relevant_subjects?: string[];
+  thesis_topic?: string;
+  is_recent_graduate?: boolean;
   focus?: string;
   field_of_study?: string;
   start_year?: string;
   end_year?: string;
+}
+
+export type SkillVerificationTier =
+  | 'verified_work'
+  | 'verified_academic'
+  | 'verified_certified'
+  | 'self_declared';
+
+export interface SkillVerificationItem {
+  name: string;
+  tier: SkillVerificationTier;
+  evidence?: string;
+  proficiency?: string;
 }
 
 export interface ProjectItem {
@@ -99,6 +117,8 @@ export interface ProfileIntelligenceResponse {
   timeline_warnings: Array<{ section: string; severity: string; message: string }>;
   profile_status: 'draft' | 'reviewed' | 'ready' | string;
   provenance: Record<string, any>;
+  skill_verifications?: SkillVerificationItem[];
+  tier_summary?: Record<string, number>;
   counts: {
     skills: number;
     work_history: number;
@@ -148,6 +168,7 @@ export interface GroundTruth {
     core: string[];
     secondary: string[];
     by_category?: Record<string, string[]>;
+    verifications?: SkillVerificationItem[];
   };
   work_history: WorkHistoryItem[];
   education: EducationItem[];
@@ -261,6 +282,16 @@ export interface DbJobPosting {
   normalized_monthly_max?: number | null;
   is_ignored?: boolean;
   dismiss_reason?: string | null;
+  trust_score?: number;
+  trust_badge?: 'VERIFIED_HIGH' | 'STANDARD' | 'CAUTION' | 'GHOST_RISK' | string;
+  ghost_job_flags?: string[];
+  posting_age_days?: number | null;
+  verify_links?: {
+    linkedin_company?: string;
+    linkedin_hiring_managers?: string;
+    glassdoor?: string;
+    ge_registry?: string;
+  };
   recommendation_breakdown?: {
     overall_relevance_score: number;
     score_disclaimer: string;
@@ -476,16 +507,31 @@ export interface ApplicationItem {
   role: string;
   portal?: string;
   url: string;
-  status: 'Discovered' | 'Applied' | 'HR Screening' | 'Technical Interview' | 'Offer / Rejected' | string;
+  status:
+    | 'Discovered'
+    | 'Applied'
+    | 'HR Screening'
+    | 'Assessment / Case'
+    | 'Technical / Role Interview'
+    | 'Cultural Fit / Final Round'
+    | 'Offer'
+    | 'Rejected'
+    | string;
   match_score?: number;
   ats_score?: number;
   recruiter_score?: number;
   salary_estimate?: string | null;
   interview_date?: string | null;
+  calendar_event_id?: string | null;
+  prep_calendar_event_id?: string | null;
+  rejection_stage?: string | null;
+  rejection_reason?: string | null;
+  offer_details?: Record<string, any> | null;
   company_reviews?: number;
   cv_pdf_url?: string;
   variant_used?: string;
   applied_date?: string | null;
+  updated_at?: string | null;
   notes?: string | null;
 }
 
@@ -553,10 +599,19 @@ export interface MockAnswerEvaluation {
   answer_text: string;
   relevance_score: number;
   word_count: number;
+  rubric_scores?: {
+    accuracy: number;
+    star_structure: number;
+    clarity: number;
+    conciseness: number;
+  };
   star_coverage: { situation: boolean; task: boolean; action: boolean; result: boolean };
   covered_verified_skills: string[];
   missing_points: string[];
   improvement_suggestions: string[];
+  followup_probe?: string;
+  stronger_rewrite?: string;
+  engine?: string;
   evaluated_at: string;
 }
 
@@ -566,8 +621,25 @@ export interface InterviewBrief {
   company_name: string;
   job_title: string;
   round_type: string;
+  language?: 'en' | 'ka' | string;
   status: string;
   company_intel: string;
+  company_dossier?: {
+    mission_and_model?: string;
+    product_or_service?: string;
+    role_scope?: string;
+    hiring_signals?: string[];
+    red_flags_to_probe?: string[];
+  };
+  stage_playbook?:
+    | string[]
+    | {
+        label?: string;
+        duration?: string;
+        focus?: string;
+        checklist?: string[];
+      };
+  previous_round_context?: string[];
   predicted_questions: PredictedQuestion[];
   technical_glossary?: Array<{ term: string; definition: string }>;
   follow_up_questions?: string[];
@@ -836,4 +908,138 @@ export interface NotificationItem {
   is_read: boolean;
   created_at: string;
 }
+
+export interface AssessmentTaskItem {
+  id: number;
+  application_id: number;
+  title: string;
+  brief_text: string;
+  deadline_at?: string | null;
+  status: 'IN_PROGRESS' | 'SUBMITTED' | 'REVIEWED' | string;
+  checklist_json?: Array<{ item: string; done?: boolean; hours?: number }>;
+  edge_cases_json?: string[];
+  rubric_json?: Array<{ criterion: string; weight?: string } | string>;
+  submission_notes?: string | null;
+  calendar_event_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface NetworkingContactItem {
+  id: number;
+  application_id?: number | null;
+  company: string;
+  name: string;
+  role_title: string;
+  linkedin_url?: string | null;
+  email?: string | null;
+  contact_type: 'RECRUITER' | 'HIRING_MANAGER' | 'REFERRAL' | 'ALUMNI' | string;
+  status: string;
+  last_contacted_at?: string | null;
+  next_followup_at?: string | null;
+  notes?: string | null;
+}
+
+export interface OfferCompareItemInput {
+  label: string;
+  company?: string;
+  monthly_gross: number;
+  currency: 'GEL' | 'USD' | 'EUR';
+  contract_type: 'LOCAL_EMPLOYMENT' | 'REMOTE_B2B_IE';
+  annual_bonus_original?: number;
+  health_insurance_gel_monthly?: number;
+  pto_days?: number;
+  remote_mode?: 'REMOTE' | 'HYBRID' | 'ONSITE';
+}
+
+export interface OfferCompareResultItem {
+  label: string;
+  company?: string;
+  contract_type: string;
+  currency: string;
+  monthly_gross_original: number;
+  monthly_gross_gel: number;
+  effective_tax_rate_pct: number;
+  monthly_net_gel: number;
+  monthly_net_usd: number;
+  total_annual_value_gel: number;
+  remote_mode?: string;
+}
+
+export interface OfferCompareResponse {
+  offers: OfferCompareResultItem[];
+  recommended_label: string;
+  disclaimer?: string;
+}
+
+export interface WeeklyOSResponse {
+  overall_momentum_pct: number;
+  weekly_goals: Array<{
+    key: 'tailored_applications' | 'recruiter_outreaches' | 'mock_answers' | 'skill_milestones' | string;
+    label: string;
+    current: number;
+    target: number;
+  }>;
+  funnel: Array<{ stage: string; count: number }>;
+  bottleneck: { stage: string; message: string };
+}
+
+export interface TelegramStatusResponse {
+  bot_configured: boolean;
+  connected: boolean;
+  telegram_chat_id: string | null;
+  telegram_min_score: number;
+  preferred_language?: string;
+}
+
+export interface CVMatchScoreResponse {
+  version_id: number;
+  job_title: string;
+  match_score: number;
+  keyword_coverage_pct: number;
+  matched_keywords: string[];
+  missing_keywords: string[];
+  heatmap: Array<{ keyword: string; matched: boolean; occurrences: number; priority: string }>;
+  checks: {
+    has_summary: boolean;
+    has_skills: boolean;
+    has_experience_or_education: boolean;
+    has_quantified_metrics: boolean;
+    metrics_detected: number;
+  };
+  suggestions: string[];
+}
+
+export interface CVABAnalyticsResponse {
+  variants: Array<{
+    cv_version_id: number | null;
+    label: string;
+    edition: string;
+    language: string;
+    headline: string;
+    applications: number;
+    callbacks: number;
+    offers: number;
+    rejections: number;
+    callback_rate_pct: number;
+  }>;
+  best_performing: {
+    label: string;
+    callback_rate_pct: number;
+    applications: number;
+  } | null;
+  total_tracked_applications: number;
+}
+
+export interface LinkedInOptimizeResponse {
+  language: 'en' | 'ka' | string;
+  target_role: string;
+  headlines: string[];
+  about_section: string;
+  featured_projects: Array<{ title: string; description: string; skills_used: string[] }>;
+  top_15_skills: string[];
+  bilingual_keywords: string[];
+  engine: string;
+}
+
 

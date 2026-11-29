@@ -948,7 +948,7 @@ def test_fresh_database_alembic_upgrade_head_clean(tmp_path):
         assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
         rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
         assert rev == expected_head
-        assert rev == "e7f4a21c9b83"
+        assert rev == "a1d6f89c3b20"
     eng.dispose()
 
 

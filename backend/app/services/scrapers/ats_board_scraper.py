@@ -165,5 +165,314 @@ class LeverScraper(BasePortalScraper):
         return _sort_newest(merged, cap=30)
 
 
+class AshbyScraper(BasePortalScraper):
+    """Scrapes public Ashby ATS boards via official posting-api JSON endpoint."""
+
+    portal_name = "ashbyhq.com"
+    DEFAULT_BOARDS = ["linear", "vercel", "notion", "ramp", "deel", "posthog"]
+
+    async def _scrape_board(
+        self, board: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        api_url = f"https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true"
+        data = await self.fetch_json(api_url, timeout=9.0)
+        if not isinstance(data, dict):
+            return []
+        items: List[Dict[str, Any]] = []
+        for job in data.get("jobs") or []:
+            title = str(job.get("title") or "").strip()
+            if not title:
+                continue
+            dept = str(job.get("department") or job.get("team") or "").strip()
+            loc_name = str(job.get("location") or ("Remote" if job.get("isRemote") else "Global")).strip()
+            desc = str(job.get("descriptionPlain") or job.get("descriptionHtml") or "").strip()
+            if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
+                continue
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=desc or f"{title} {dept} {loc_name}",
+                location_text=loc_name, portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            pub_dt, pub_str = parse_portal_published_at(job.get("publishedAt"))
+            items.append({
+                "portal": self.portal_name,
+                "external_id": f"ashby-{board}-{job.get('id', '')}",
+                "title": title,
+                "company": board.capitalize(),
+                "url": str(job.get("jobUrl") or job.get("applyUrl") or api_url).strip(),
+                "market": "GLOBAL_REMOTE",
+                "is_remote": bool(job.get("isRemote")) or is_rem,
+                "location": loc_name,
+                "description_raw": (desc or f"{title} at {board.capitalize()} ({dept})")[:4000],
+                "detected_languages": langs,
+                "posting_date": pub_str,
+                "published_at": pub_dt,
+                "status": "DISCOVERED",
+            })
+        return _sort_newest(items, cap=10)
+
+    async def scrape(
+        self, allow_network: bool = True, boards: Optional[List[str]] = None,
+        domain_keywords: Optional[List[str]] = None, candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        kw_lower = [k.lower() for k in (domain_keywords or []) if k]
+        batches = await asyncio.gather(
+            *(self._scrape_board(b, kw_lower, candidate_languages) for b in (boards or self.DEFAULT_BOARDS)[:6]),
+            return_exceptions=True,
+        )
+        return _sort_newest([it for b in batches if isinstance(b, list) for it in b], cap=25)
+
+
+class WorkableScraper(BasePortalScraper):
+    """Scrapes public Workable ATS career boards via Workable's public accounts JSON API."""
+
+    portal_name = "workable.com"
+    DEFAULT_ACCOUNTS = ["hotjar", "payfit", "pleo", "remote", "preply"]
+
+    async def _scrape_account(
+        self, account: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        api_url = f"https://apply.workable.com/api/v1/widget/accounts/{account}"
+        data = await self.fetch_json(api_url, timeout=9.0)
+        if not isinstance(data, dict):
+            return []
+        items: List[Dict[str, Any]] = []
+        for job in data.get("jobs") or []:
+            title = str(job.get("title") or "").strip()
+            if not title:
+                continue
+            dept = str(job.get("department") or "").strip()
+            loc_name = ", ".join(str(x) for x in (job.get("city"), job.get("country")) if x) or ("Remote" if job.get("telecommuting") else "Global")
+            if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
+                continue
+            desc = f"{title} | Department: {dept or 'General'} | Location: {loc_name}"
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=desc, location_text=loc_name,
+                portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            pub_dt, pub_str = parse_portal_published_at(job.get("published_on"))
+            items.append({
+                "portal": self.portal_name,
+                "external_id": f"workable-{account}-{job.get('shortcode', '')}",
+                "title": title,
+                "company": account.capitalize(),
+                "url": str(job.get("url") or f"https://apply.workable.com/{account}/j/{job.get('shortcode', '')}/").strip(),
+                "market": "GLOBAL_REMOTE",
+                "is_remote": bool(job.get("telecommuting")) or is_rem,
+                "location": loc_name,
+                "description_raw": desc[:4000],
+                "detected_languages": langs,
+                "posting_date": pub_str,
+                "published_at": pub_dt,
+                "status": "DISCOVERED",
+            })
+        return _sort_newest(items, cap=10)
+
+    async def scrape(
+        self, allow_network: bool = True, accounts: Optional[List[str]] = None,
+        domain_keywords: Optional[List[str]] = None, candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        kw_lower = [k.lower() for k in (domain_keywords or []) if k]
+        batches = await asyncio.gather(
+            *(self._scrape_account(a, kw_lower, candidate_languages) for a in (accounts or self.DEFAULT_ACCOUNTS)[:5]),
+            return_exceptions=True,
+        )
+        return _sort_newest([it for b in batches if isinstance(b, list) for it in b], cap=25)
+
+
+class SmartRecruitersScraper(BasePortalScraper):
+    """Scrapes public SmartRecruiters enterprise posting APIs."""
+
+    portal_name = "smartrecruiters.com"
+    DEFAULT_COMPANIES = ["Visa", "BoschGroup", "Skechers", "Wise", "Twitter"]
+
+    async def _scrape_company(
+        self, comp: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        api_url = f"https://api.smartrecruiters.com/v1/companies/{comp}/postings?limit=40"
+        data = await self.fetch_json(api_url, timeout=9.0)
+        if not isinstance(data, dict):
+            return []
+        items: List[Dict[str, Any]] = []
+        for post in data.get("content") or []:
+            title = str(post.get("name") or "").strip()
+            if not title:
+                continue
+            dept = str((post.get("department") or {}).get("label") or "").strip()
+            loc_obj = post.get("location") or {}
+            loc_name = ", ".join(str(x) for x in (loc_obj.get("city"), loc_obj.get("country")) if x) or "Remote"
+            if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
+                continue
+            desc = f"{title} | Department: {dept or 'General'} | Location: {loc_name}"
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=desc, location_text=loc_name,
+                portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            pub_dt, pub_str = parse_portal_published_at(post.get("releasedDate"))
+            items.append({
+                "portal": self.portal_name,
+                "external_id": f"sr-{comp.lower()}-{post.get('id', '')}",
+                "title": title,
+                "company": str((post.get("company") or {}).get("name") or comp),
+                "url": f"https://jobs.smartrecruiters.com/{comp}/{post.get('id', '')}",
+                "market": "GLOBAL_REMOTE",
+                "is_remote": bool(loc_obj.get("remote")) or is_rem,
+                "location": loc_name,
+                "description_raw": desc[:4000],
+                "detected_languages": langs,
+                "posting_date": pub_str,
+                "published_at": pub_dt,
+                "status": "DISCOVERED",
+            })
+        return _sort_newest(items, cap=10)
+
+    async def scrape(
+        self, allow_network: bool = True, companies: Optional[List[str]] = None,
+        domain_keywords: Optional[List[str]] = None, candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        kw_lower = [k.lower() for k in (domain_keywords or []) if k]
+        batches = await asyncio.gather(
+            *(self._scrape_company(c, kw_lower, candidate_languages) for c in (companies or self.DEFAULT_COMPANIES)[:5]),
+            return_exceptions=True,
+        )
+        return _sort_newest([it for b in batches if isinstance(b, list) for it in b], cap=25)
+
+
+class RecruiteeScraper(BasePortalScraper):
+    """Scrapes public Recruitee career JSON feeds."""
+
+    portal_name = "recruitee.com"
+    DEFAULT_COMPANIES = ["mollie", "miro", "personio", "bunq"]
+
+    async def _scrape_company(
+        self, comp: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        api_url = f"https://{comp}.recruitee.com/api/offers/"
+        data = await self.fetch_json(api_url, timeout=8.0)
+        if not isinstance(data, dict):
+            return []
+        items: List[Dict[str, Any]] = []
+        for offer in data.get("offers") or []:
+            title = str(offer.get("title") or "").strip()
+            if not title:
+                continue
+            dept = str(offer.get("department") or "").strip()
+            loc_name = str(offer.get("location") or offer.get("city") or "Remote").strip()
+            if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
+                continue
+            desc = str(offer.get("description") or f"{title} at {comp.capitalize()} ({loc_name})")
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=desc, location_text=loc_name,
+                portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            pub_dt, pub_str = parse_portal_published_at(offer.get("published_at") or offer.get("created_at"))
+            items.append({
+                "portal": self.portal_name,
+                "external_id": f"recruitee-{comp}-{offer.get('id', '')}",
+                "title": title,
+                "company": comp.capitalize(),
+                "url": str(offer.get("careers_url") or api_url).strip(),
+                "market": "GLOBAL_REMOTE",
+                "is_remote": bool(offer.get("remote")) or is_rem,
+                "location": loc_name,
+                "description_raw": desc[:4000],
+                "detected_languages": langs,
+                "posting_date": pub_str,
+                "published_at": pub_dt,
+                "status": "DISCOVERED",
+            })
+        return _sort_newest(items, cap=10)
+
+    async def scrape(
+        self, allow_network: bool = True, companies: Optional[List[str]] = None,
+        domain_keywords: Optional[List[str]] = None, candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        kw_lower = [k.lower() for k in (domain_keywords or []) if k]
+        batches = await asyncio.gather(
+            *(self._scrape_company(c, kw_lower, candidate_languages) for c in (companies or self.DEFAULT_COMPANIES)[:4]),
+            return_exceptions=True,
+        )
+        return _sort_newest([it for b in batches if isinstance(b, list) for it in b], cap=20)
+
+
+class BambooHRScraper(BasePortalScraper):
+    """Scrapes public BambooHR company career JSON lists."""
+
+    portal_name = "bamboohr.com"
+    DEFAULT_COMPANIES = ["bamboohr", "zapier", "doist", "buffer"]
+
+    async def _scrape_company(
+        self, comp: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        api_url = f"https://{comp}.bamboohr.com/careers/list"
+        data = await self.fetch_json(api_url, timeout=8.0)
+        if not isinstance(data, dict):
+            return []
+        items: List[Dict[str, Any]] = []
+        for job in data.get("result") or []:
+            title = str(job.get("jobOpeningName") or "").strip()
+            if not title:
+                continue
+            dept = str(job.get("departmentLabel") or "").strip()
+            loc_obj = job.get("location") or {}
+            loc_name = ", ".join(str(x) for x in (loc_obj.get("city"), loc_obj.get("state")) if x) or ("Remote" if job.get("isRemote") else "Global")
+            if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
+                continue
+            desc = f"{title} | Department: {dept or 'General'} | Location: {loc_name}"
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=desc, location_text=loc_name,
+                portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            items.append({
+                "portal": self.portal_name,
+                "external_id": f"bamboohr-{comp}-{job.get('id', '')}",
+                "title": title,
+                "company": comp.capitalize(),
+                "url": f"https://{comp}.bamboohr.com/careers/{job.get('id', '')}",
+                "market": "GLOBAL_REMOTE",
+                "is_remote": bool(job.get("isRemote")) or is_rem,
+                "location": loc_name,
+                "description_raw": desc[:4000],
+                "detected_languages": langs,
+                "status": "DISCOVERED",
+            })
+        return items[:10]
+
+    async def scrape(
+        self, allow_network: bool = True, companies: Optional[List[str]] = None,
+        domain_keywords: Optional[List[str]] = None, candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        kw_lower = [k.lower() for k in (domain_keywords or []) if k]
+        batches = await asyncio.gather(
+            *(self._scrape_company(c, kw_lower, candidate_languages) for c in (companies or self.DEFAULT_COMPANIES)[:4]),
+            return_exceptions=True,
+        )
+        return _sort_newest([it for b in batches if isinstance(b, list) for it in b], cap=20)
+
+
 greenhouse_scraper = GreenhouseScraper()
 lever_scraper = LeverScraper()
+ashby_scraper = AshbyScraper()
+workable_scraper = WorkableScraper()
+smartrecruiters_scraper = SmartRecruitersScraper()
+recruitee_scraper = RecruiteeScraper()
+bamboohr_scraper = BambooHRScraper()

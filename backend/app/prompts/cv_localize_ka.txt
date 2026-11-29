@@ -32,13 +32,17 @@ Return STRICT JSON matching this exact schema:
     {{
       "degree": "Localized Georgian degree",
       "institution": "Localized Georgian institution name",
-      "details": "Localized Georgian coursework/focus"
+      "faculty": "Localized Georgian faculty/school name (if present)",
+      "details": "Localized Georgian coursework/focus",
+      "modules": ["Localized module 1", "Localized module 2"]
     }}
   ],
   "projects": [
     {{
       "name": "Localized Georgian project title",
-      "description": "Localized Georgian project description"
+      "description": "Localized Georgian project description",
+      "highlights": ["Localized project bullet 1"]
     }}
-  ]
+  ],
+  "certifications": ["Localized certification 1"]
 }}

@@ -205,5 +205,113 @@ class CompanyValidatorService:
             cons=["No cached third-party review metrics"]
         )
 
+    def compute_vacancy_trust_score(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Scores vacancy authenticity (0-100) and flags ghost-job / scam red flags.
+        Returns trust_score, trust_badge, ghost_job_flags, and quick-verify links.
+        """
+        from datetime import datetime, UTC
+        from urllib.parse import quote_plus
+
+        company = str(job.get("company") or "").strip()
+        title = str(job.get("title") or "").strip()
+        desc = str(job.get("description_raw") or "").strip()
+        portal = str(job.get("portal") or "").lower()
+        market = str(job.get("market") or "").upper()
+        email = str(job.get("target_email") or "").strip().lower()
+        low_blob = f"{title} {desc}".lower()
+
+        score = 72
+        flags: list[str] = []
+
+        # 1. Verified employer reputation boost or blacklist penalty
+        val = self.validate_company(company, desc)
+        if val.reputation == "VERIFIED":
+            score += 18
+        elif val.reputation == "BLACKLISTED":
+            score -= 35
+            flags.append("Employer flagged in low-review / blacklist check")
+
+        # 2. Public-sector or direct-career portal authenticity boost
+        if portal in ("hr.gov.ge", "ge_direct_careers", "greenhouse.io", "lever.co", "ashbyhq.com"):
+            score += 10
+
+        # 3. Posting age / Ghost-job staleness check
+        age_days: int | None = None
+        raw_dt = job.get("published_at") or job.get("posting_date")
+        if raw_dt:
+            try:
+                if isinstance(raw_dt, datetime):
+                    dt = raw_dt if raw_dt.tzinfo else raw_dt.replace(tzinfo=UTC)
+                else:
+                    s = str(raw_dt).strip()[:19].replace("Z", "")
+                    dt = datetime.fromisoformat(s).replace(tzinfo=UTC)
+                age_days = max(0, (datetime.now(UTC) - dt).days)
+            except Exception:
+                age_days = None
+        if age_days is not None:
+            if age_days >= 60:
+                score -= 28
+                flags.append(f"Open for {age_days}+ days — elevated ghost-job risk")
+            elif age_days >= 35:
+                score -= 14
+                flags.append(f"Posted {age_days} days ago — verify role is still actively hiring")
+            elif age_days <= 7:
+                score += 6
+
+        # 4. Salary transparency & JD specificity
+        if job.get("salary_min") or job.get("salary_max"):
+            score += 6
+        if len(desc) < 90:
+            score -= 12
+            flags.append("Very short or vague job description (<90 chars)")
+
+        # 5. Free webmail recruiter / scam / MLM signals
+        free_domains = ("@gmail.com", "@yahoo.com", "@mail.ru", "@bk.ru", "@inbox.ru", "@hotmail.com")
+        if email and any(email.endswith(d) for d in free_domains):
+            score -= 10
+            flags.append("Uses personal/free email address instead of a company domain")
+
+        scam_patterns = [
+            (r"upfront\s+fee|registration\s+fee|pay\s+to\s+apply|წინასწარ.*გადახდა", "Mentions upfront fee / payment to apply"),
+            (r"unlimited\s+income|easy\s+money|get\s+rich|MLM|crypto\s+signals", "Contains high-risk vague income / MLM phrasing"),
+            (r"whatsapp\s+only|telegram\s+only|contact\s+on\s+whatsapp", "Requests off-platform messaging-only recruitment"),
+        ]
+        for pat, label in scam_patterns:
+            if re.search(pat, low_blob, re.I):
+                score -= 25
+                flags.append(label)
+
+        if not company or company.lower() in ("unknown", "unknown company", "confidential", "hiring company"):
+            score -= 10
+            flags.append("Confidential or unnamed employer")
+
+        final_score = max(5, min(100, score))
+        if final_score >= 82 and not flags:
+            badge = "VERIFIED_HIGH"
+        elif final_score >= 65:
+            badge = "STANDARD"
+        elif final_score >= 45:
+            badge = "CAUTION"
+        else:
+            badge = "GHOST_RISK"
+
+        comp_q = quote_plus(company or title)
+        verify_links: Dict[str, str] = {
+            "linkedin_company": f"https://www.linkedin.com/search/results/companies/?keywords={comp_q}",
+            "linkedin_hiring_managers": f"https://www.linkedin.com/search/results/people/?keywords={quote_plus((company + ' recruiter OR hiring manager').strip())}",
+            "glassdoor": f"https://www.glassdoor.com/Search/results.htm?keyword={comp_q}",
+        }
+        if market.startswith("GE") or portal.endswith(".ge") or portal == "ge_direct_careers":
+            verify_links["ge_registry"] = "https://enreg.reestri.gov.ge/"
+
+        return {
+            "trust_score": final_score,
+            "trust_badge": badge,
+            "ghost_job_flags": flags,
+            "posting_age_days": age_days,
+            "verify_links": verify_links,
+        }
+
 
 company_validator = CompanyValidatorService()

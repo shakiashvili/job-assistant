@@ -11,8 +11,15 @@ import {
   Flame,
   ArrowRight,
 } from 'lucide-react';
-import { fetchActionPlans, generateActionPlans, toggleMilestone, deleteActionPlan } from '../services/api';
+import {
+  fetchActionPlans,
+  generateActionPlans,
+  toggleMilestone,
+  completeAndVerifyActionPlan,
+  deleteActionPlan,
+} from '../services/api';
 import { SkillActionPlan } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
 
 function isSafeHttpUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) return false;
@@ -25,9 +32,12 @@ function isSafeHttpUrl(rawUrl?: string | null): boolean {
 }
 
 export const ActionPlanView: React.FC = () => {
+  const { t } = useLanguage();
   const [plans, setPlans] = useState<SkillActionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [verifyingPlanId, setVerifyingPlanId] = useState<number | null>(null);
+  const [verifiedBanner, setVerifiedBanner] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -100,6 +110,21 @@ export const ActionPlanView: React.FC = () => {
     }
   };
 
+  const handleCompleteAndVerify = async (plan: SkillActionPlan) => {
+    setVerifyingPlanId(plan.id);
+    setError(null);
+    setVerifiedBanner(null);
+    try {
+      const updated = await completeAndVerifyActionPlan(plan.id);
+      setPlans((prev) => prev.map((p) => (p.id === plan.id ? updated : p)));
+      setVerifiedBanner(`"${plan.skill_name}" marked completed and promoted to your Profile Vault Verified Skills!`);
+    } catch (err: any) {
+      setError(err.message || 'Failed to mark plan completed');
+    } finally {
+      setVerifyingPlanId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -110,7 +135,7 @@ export const ActionPlanView: React.FC = () => {
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg sm:text-xl font-bold text-white">AI Skill Gap & Interactive Roadmaps</h2>
+              <h2 className="text-lg sm:text-xl font-bold text-white">{t('plans.title')}</h2>
               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800">
                 14-Day Accelerator
               </span>
@@ -144,6 +169,13 @@ export const ActionPlanView: React.FC = () => {
       {error && (
         <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-900/60 text-rose-300 text-xs">
           {error}
+        </div>
+      )}
+
+      {verifiedBanner && (
+        <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-800/70 text-emerald-300 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+          <span>{verifiedBanner}</span>
         </div>
       )}
 
@@ -326,12 +358,29 @@ export const ActionPlanView: React.FC = () => {
               </div>
             </div>
 
-            {plan.is_completed && (
+            {plan.is_completed ? (
               <div className="mt-4 p-3 rounded-xl bg-emerald-950/40 border border-emerald-800/60 text-emerald-300 text-xs flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
                 <span className="text-[11px] leading-snug">
-                  Skill automatically synchronized with your active profile. All future CVs will showcase this capability.
+                  Skill synchronized with your Profile Vault Verified Skills (Certified tier). Future CVs & audits will include it.
                 </span>
+              </div>
+            ) : (
+              <div className="mt-4 pt-3 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => handleCompleteAndVerify(plan)}
+                  disabled={verifyingPlanId === plan.id}
+                  className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-700/90 hover:bg-emerald-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>
+                    {verifyingPlanId === plan.id
+                      ? 'Verifying Skill...'
+                      : 'Mark Completed & Add to Verified Skills'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </div>

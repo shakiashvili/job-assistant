@@ -8,7 +8,35 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_CV_EXTENSIONS = (".pdf", ".docx", ".md", ".txt")
 MAX_DOCX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024  # 25 MB zip-bomb safety ceiling
-MAX_DOCX_ZIP_ENTRIES = 2000
+MAX_DOCX_ZIP_ENTRIES = 500
+
+
+def validate_docx_archive_bytes(content: bytes) -> None:
+    """
+    Validates a .docx ZIP archive against zip-bomb attacks, excessive entry counts,
+    and path-traversal member names before saving or parsing.
+    """
+    if not content or not content.startswith(b"PK"):
+        raise ValueError("Invalid DOCX header: file is not a valid Word .docx archive.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            infos = zf.infolist()
+            if len(infos) == 0:
+                raise ValueError("Word .docx archive is empty.")
+            if len(infos) > MAX_DOCX_ZIP_ENTRIES:
+                raise ValueError(f"Word .docx archive contains too many entries (max {MAX_DOCX_ZIP_ENTRIES}).")
+            total_uncompressed = 0
+            for info in infos:
+                name_norm = info.filename.replace("\\", "/")
+                if name_norm.startswith("/") or ".." in name_norm.split("/"):
+                    raise ValueError("Word .docx archive contains an unsafe entry path.")
+                if info.file_size < 0:
+                    raise ValueError("Word .docx archive contains an invalid entry size.")
+                total_uncompressed += int(info.file_size)
+                if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise ValueError("Word .docx archive exceeds safe uncompressed size limit (25 MB).")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Corrupted or invalid Word .docx ZIP archive: {exc}") from exc
 
 
 class CVParserService:
@@ -65,16 +93,8 @@ class CVParserService:
             )
 
         if ext == ".docx":
-            if not content.startswith(b"PK"):
-                raise ValueError("Invalid DOCX header: file is not a valid Word .docx archive.")
+            validate_docx_archive_bytes(content)
             try:
-                with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                    infos = zf.infolist()
-                    if len(infos) > MAX_DOCX_ZIP_ENTRIES:
-                        raise ValueError("Word .docx archive contains too many entries.")
-                    total_uncompressed = sum(info.file_size for info in infos)
-                    if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
-                        raise ValueError("Word .docx archive exceeds safe uncompressed size limit (25 MB).")
                 from docx import Document
 
                 doc = Document(io.BytesIO(content))

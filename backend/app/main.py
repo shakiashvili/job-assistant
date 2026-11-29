@@ -3,7 +3,7 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -19,6 +19,8 @@ from .config import (
     IS_PRODUCTION,
 )
 from .db.database import engine, init_db
+from .db.models import User
+from .services.auth_service import decode_access_token, get_current_admin
 from .services.digest_scheduler import daily_digest_scheduler
 from .services.gemini_service import gemini_service
 from .services.observability import log_structured_request, runtime_metrics
@@ -28,6 +30,7 @@ from .services.storage_service import storage_service
 from .routers.audit import router as audit_router
 from .routers.answers import router as answers_router
 from .routers.ground_truth import router as ground_truth_router
+from .routers.lifecycle import router as lifecycle_router
 from .routers.tracker import router as tracker_router
 from .routers.jobs import router as jobs_router
 from .routers.auth import router as auth_router
@@ -123,6 +126,14 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("X-XSS-Protection", "0")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; font-src 'self' data:; "
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+        ),
+    )
     if IS_PRODUCTION:
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
@@ -200,6 +211,7 @@ app.include_router(jobs_router)
 app.include_router(audit_router)
 app.include_router(answers_router)
 app.include_router(ground_truth_router)
+app.include_router(lifecycle_router)
 app.include_router(tracker_router)
 app.include_router(extension_router)
 if ENABLE_B2B_HUB:
@@ -224,52 +236,78 @@ def liveness_check():
     return {"status": "alive"}
 
 
+def _is_admin_request(request: Request) -> bool:
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if not auth_hdr.lower().startswith("bearer "):
+        return False
+    payload = decode_access_token(auth_hdr[7:].strip())
+    return bool(payload and payload.get("is_admin") is True)
+
+
 @app.get("/readyz")
 @app.get("/health")
 @app.get("/api/health")
 @app.get("/api/health/ready")
-def healthcheck():
-    """Readiness probe that runs a live `SELECT 1` database check and returns HTTP 503 if unreachable."""
+def healthcheck(request: Request):
+    """Readiness probe running `SELECT 1`; detailed internal diagnostics require admin authentication."""
+    is_admin = _is_admin_request(request)
     db_type = "sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql"
+    storage_status = storage_service.get_storage_status()
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as exc:
         logger.error("Readiness database connectivity check failed: %s", exc)
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "unhealthy",
+        unhealthy_body: dict = {
+            "status": "unhealthy",
+            "database_reachable": False,
+            "storage": {"durable": bool(storage_status.get("durable"))},
+        }
+        if is_admin:
+            unhealthy_body.update({
                 "database": "unreachable",
                 "database_type": db_type,
-                "database_reachable": False,
-                "storage": storage_service.get_storage_status(),
+                "storage": storage_status,
                 "scrape_worker_mode": SCRAPE_WORKER_MODE,
                 "b2b_hub_enabled": ENABLE_B2B_HUB,
-            },
-        )
+            })
+        return JSONResponse(status_code=503, content=unhealthy_body)
 
     ai_health = gemini_service.get_provider_health()
-    return {
+    body: dict = {
         "status": "healthy",
-        "database": db_type,
         "database_reachable": True,
-        "storage": storage_service.get_storage_status(),
-        "scrape_worker_mode": SCRAPE_WORKER_MODE,
-        "b2b_hub_enabled": ENABLE_B2B_HUB,
+        "storage": {"durable": bool(storage_status.get("durable"))},
         "gemini": {
-            "model": GEMINI_MODEL,
-            "fast_model": GEMINI_FAST_MODEL,
             "connected": gemini_service.is_available,
-            "mode": f"live_{GEMINI_MODEL}" if gemini_service.is_available else "ground_truth_heuristic_engine",
+            "mode": "live_llm" if gemini_service.is_available else "ground_truth_heuristic_engine",
         },
-        "ai": ai_health,
+        "ai": {
+            "connected": bool(ai_health.get("connected")),
+            "active_provider": ai_health.get("active_provider", "deterministic"),
+            "mode": ai_health.get("mode", "ground_truth_heuristic_engine"),
+        },
     }
+    if is_admin:
+        body.update({
+            "database": db_type,
+            "storage": storage_status,
+            "scrape_worker_mode": SCRAPE_WORKER_MODE,
+            "b2b_hub_enabled": ENABLE_B2B_HUB,
+            "gemini": {
+                "model": GEMINI_MODEL,
+                "fast_model": GEMINI_FAST_MODEL,
+                "connected": gemini_service.is_available,
+                "mode": f"live_{GEMINI_MODEL}" if gemini_service.is_available else "ground_truth_heuristic_engine",
+            },
+            "ai": ai_health,
+        })
+    return body
 
 
 @app.get("/api/metrics")
-def operational_metrics():
-    """Returns lightweight runtime HTTP, scraper health, and feature-flag operational metrics."""
+def operational_metrics(_current_admin: User = Depends(get_current_admin)):
+    """Returns runtime HTTP, scraper health, and feature-flag operational metrics (Admin-only)."""
     sources = scraper_orchestrator.get_source_health()
     zero_alerts = [s["portal"] for s in sources if s.get("zero_run_alert")]
     failing = [s["portal"] for s in sources if s.get("status") in ("error", "timeout")]

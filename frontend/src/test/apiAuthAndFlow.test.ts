@@ -1,8 +1,13 @@
-import { describe, it, expect, vi } from 'vitest';
-import { apiFetch, loginUser, logoutUser, BACKEND_ORIGIN } from '../services/api';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { apiFetch, getAccessToken, setAccessToken, loginUser, logoutUser, BACKEND_ORIGIN } from '../services/api';
 
-describe('API Auth, Single-Flight Refresh, and Logout', () => {
-  it('loginUser stores access token cleanly without storing refresh token in localStorage', async () => {
+describe('API Auth, Memory-Only JWT, Single-Flight Refresh, and Logout', () => {
+  beforeEach(() => {
+    setAccessToken(null);
+  });
+
+  it('loginUser stores access token strictly in memory and never persists JWTs in localStorage', async () => {
+    localStorage.setItem('talentflow_token', 'legacy-leaked-token');
     localStorage.setItem('talentflow_refresh_token', 'legacy-stale-token');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
@@ -24,7 +29,8 @@ describe('API Auth, Single-Flight Refresh, and Logout', () => {
 
     const auth = await loginUser('nino@example.ge', 'StrongPass123!');
     expect(auth.user.email).toBe('nino@example.ge');
-    expect(localStorage.getItem('talentflow_token')).toBe('access-jwt-123');
+    expect(getAccessToken()).toBe('access-jwt-123');
+    expect(localStorage.getItem('talentflow_token')).toBeNull();
     expect(localStorage.getItem('talentflow_refresh_token')).toBeNull();
     expect(fetchSpy).toHaveBeenCalledWith(
       `${BACKEND_ORIGIN}/api/auth/login`,
@@ -32,8 +38,8 @@ describe('API Auth, Single-Flight Refresh, and Logout', () => {
     );
   });
 
-  it('apiFetch refreshes token via HttpOnly cookie on 401 and retries original request', async () => {
-    localStorage.setItem('talentflow_token', 'expired-access-token');
+  it('apiFetch refreshes token via HttpOnly cookie on 401 and retries original request using in-memory JWT', async () => {
+    setAccessToken('expired-access-token');
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))
@@ -51,14 +57,15 @@ describe('API Auth, Single-Flight Refresh, and Logout', () => {
 
     const res = await apiFetch(`${BACKEND_ORIGIN}/api/applications`);
     expect(res.status).toBe(200);
-    expect(localStorage.getItem('talentflow_token')).toBe('fresh-access-token');
+    expect(getAccessToken()).toBe('fresh-access-token');
+    expect(localStorage.getItem('talentflow_token')).toBeNull();
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(fetchSpy.mock.calls[1][0]).toBe(`${BACKEND_ORIGIN}/api/auth/refresh`);
     expect(fetchSpy.mock.calls[1][1]).toEqual(expect.objectContaining({ credentials: 'include' }));
   });
 
-  it('dispatches talentflow:auth-expired and logs out when refresh fails, and logoutUser revokes server cookie', async () => {
-    localStorage.setItem('talentflow_token', 'expired-access-token');
+  it('dispatches talentflow:auth-expired and clears memory token when refresh fails, and logoutUser revokes server session', async () => {
+    setAccessToken('expired-access-token');
     const expiredSpy = vi.fn();
     window.addEventListener('talentflow:auth-expired', expiredSpy);
 
@@ -66,11 +73,12 @@ describe('API Auth, Single-Flight Refresh, and Logout', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))
       .mockResolvedValueOnce(new Response('Refresh Expired', { status: 401 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'logged_out' }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
 
     const res = await apiFetch(`${BACKEND_ORIGIN}/api/ground-truth`);
     expect(res.status).toBe(401);
     expect(expiredSpy).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).toBeNull();
     expect(localStorage.getItem('talentflow_token')).toBeNull();
 
     logoutUser();

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import {
   X,
@@ -7,19 +7,27 @@ import {
   ChevronUp,
   Building2,
   CheckCircle,
-  HelpCircle,
   Save,
-  Briefcase,
   AlertCircle,
   BookOpen,
+  Mic,
+  MicOff,
+  Download,
+  RefreshCw,
+  Clock,
+  HelpCircle,
+  Layers,
+  Trash2,
 } from 'lucide-react';
 import {
   prepareInterview,
   updateInterviewNotes,
   submitMockInterviewAnswer,
   deleteInterviewRound,
+  downloadInterviewCheatSheetPdf,
 } from '../services/api';
 import { InterviewBrief, MockAnswerEvaluation } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface InterviewPrepModalProps {
   isOpen: boolean;
@@ -27,7 +35,16 @@ interface InterviewPrepModalProps {
   appId: string;
   companyName: string;
   jobTitle: string;
+  initialRoundType?: string;
 }
+
+const ROUND_TABS = [
+  { id: 'HR_SCREEN', labelEn: 'HR Screening', labelKa: 'HR გასაუბრება' },
+  { id: 'ASSESSMENT_CASE', labelEn: 'Assessment / Case', labelKa: 'დავალება / ქეისი' },
+  { id: 'TECH_INTERVIEW', labelEn: 'Technical / Role', labelKa: 'ტექნიკური / პროფილური' },
+  { id: 'CULTURAL_FIT', labelEn: 'Cultural Fit', labelKa: 'გუნდთან შეხვედრა' },
+  { id: 'FINAL_ROUND', labelEn: 'Final / Offer', labelKa: 'ფინალური რაუნდი' },
+];
 
 export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
   isOpen,
@@ -35,8 +52,11 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
   appId,
   companyName,
   jobTitle,
+  initialRoundType = 'HR_SCREEN',
 }) => {
-  const [roundType, setRoundType] = useState<string>('HR_SCREEN');
+  const { lang, t } = useLanguage();
+  const [prepLang, setPrepLang] = useState<'en' | 'ka'>(lang);
+  const [roundType, setRoundType] = useState<string>(initialRoundType);
   const [modeTab, setModeTab] = useState<'brief' | 'mock'>('brief');
   const [brief, setBrief] = useState<InterviewBrief | null>(null);
   const [expandedQuestion, setExpandedQuestion] = useState<number | null>(null);
@@ -46,22 +66,96 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
   const [latestMockEval, setLatestMockEval] = useState<MockAnswerEvaluation | null>(null);
   const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false);
   const [savingNotes, setSavingNotes] = useState<boolean>(false);
   const [notesSaved, setNotesSaved] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Web Speech API + 60-90s Pacing Timer + WPM
+  const [isRecording, setIsRecording] = useState(false);
+  const [speechUnsupported, setSpeechUnsupported] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const recognitionRef = useRef<any>(null);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setPrepLang(lang);
+  }, [lang]);
+
+  useEffect(() => {
+    if (isOpen && initialRoundType) {
+      setRoundType(initialRoundType);
+    }
+  }, [isOpen, initialRoundType]);
+
   useEffect(() => {
     if (isOpen && appId) {
-      loadInterviewBrief(roundType);
+      loadInterviewBrief(roundType, prepLang, false);
     }
-  }, [isOpen, appId, roundType]);
+    return () => {
+      stopVoiceRecording();
+    };
+  }, [isOpen, appId, roundType, prepLang]);
 
-  const loadInterviewBrief = async (round: string) => {
+  const stopVoiceRecording = () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setIsRecording(false);
+  };
+
+  const toggleVoiceRecording = () => {
+    if (isRecording) {
+      stopVoiceRecording();
+      return;
+    }
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setSpeechUnsupported(true);
+      return;
+    }
+    setSpeechUnsupported(false);
+    const recognition = new SpeechRec();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = prepLang === 'ka' ? 'ka-GE' : 'en-US';
+    recognition.onresult = (event: any) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += `${event.results[i][0].transcript} `;
+      }
+      setMockAnswerText(transcript.trim());
+    };
+    recognition.onerror = () => {
+      stopVoiceRecording();
+    };
+    recognition.onend = () => {
+      stopVoiceRecording();
+    };
+    recognitionRef.current = recognition;
+    setElapsedSec(0);
+    setIsRecording(true);
+    recognition.start();
+    timerRef.current = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+  };
+
+  const loadInterviewBrief = async (round: string, language: 'en' | 'ka', forceRefresh = false) => {
     setLoading(true);
     setError(null);
     setNotesSaved(false);
     try {
-      const data = await prepareInterview(appId, round);
+      const data = await prepareInterview(appId, round, language, forceRefresh);
       setBrief(data);
       setNotes(data.candidate_notes || '');
       setMockIndex(0);
@@ -95,16 +189,35 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
     if (!brief || !mockAnswerText.trim()) return;
     const currentQ = brief.predicted_questions[mockIndex];
     if (!currentQ) return;
+    stopVoiceRecording();
     setMockSubmitting(true);
     setError(null);
     try {
-      const res = await submitMockInterviewAnswer(appId, brief.round_id, currentQ.id, mockAnswerText.trim());
+      const res = await submitMockInterviewAnswer(
+        appId,
+        brief.round_id,
+        currentQ.id,
+        mockAnswerText.trim(),
+        prepLang
+      );
       setLatestMockEval(res.evaluation);
       setBrief({ ...brief, mock_progress: res.mock_progress });
     } catch (err: any) {
       setError(err.message || 'Failed to evaluate mock answer');
     } finally {
       setMockSubmitting(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      await downloadInterviewCheatSheetPdf(appId, roundType, prepLang);
+    } catch (err: any) {
+      setError(err.message || 'Failed to download PDF cheat sheet');
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
@@ -123,6 +236,17 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
 
   if (!isOpen) return null;
 
+  const wordCount = mockAnswerText.trim() ? mockAnswerText.trim().split(/\s+/).length : 0;
+  const wpm = elapsedSec >= 5 && wordCount > 0 ? Math.round((wordCount / elapsedSec) * 60) : 0;
+  const pacingColor =
+    elapsedSec === 0
+      ? 'text-slate-400'
+      : elapsedSec < 45
+      ? 'text-amber-300'
+      : elapsedSec <= 95
+      ? 'text-emerald-400'
+      : 'text-rose-400';
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
@@ -130,42 +254,72 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
       aria-modal="true"
       aria-labelledby="interview-prep-dialog-title"
     >
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto">
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/80 gap-3">
+        <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-wrap items-center justify-between bg-slate-950/80 gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-700 to-teal-700 flex items-center justify-center text-white flex-shrink-0 shadow-md shadow-emerald-500/20">
               <Sparkles className="w-5 h-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 id="interview-prep-dialog-title" className="text-base sm:text-lg font-bold text-white truncate">
-                Interview Copilot: {companyName}
+                {t('interview.title')}: {companyName}
               </h2>
               <p className="text-xs text-slate-300 truncate">
-                Role: <span className="text-slate-100">{jobTitle}</span>
+                {prepLang === 'ka' ? 'პოზიცია:' : 'Role:'} <span className="text-slate-100">{jobTitle}</span>
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close interview preparation dialog"
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 flex-shrink-0"
-          >
-            <X className="w-5 h-5" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setPrepLang('en')}
+                className={`px-2 py-1 rounded ${prepLang === 'en' ? 'bg-emerald-700 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrepLang('ka')}
+                className={`px-2 py-1 rounded ${prepLang === 'ka' ? 'bg-emerald-700 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                ქარ
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={downloadingPdf || loading}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{downloadingPdf ? '...' : t('interview.downloadCheatSheet')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => loadInterviewBrief(roundType, prepLang, true)}
+              disabled={loading}
+              title="Regenerate with latest CV & notes"
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close interview preparation dialog"
+              className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 flex-shrink-0"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         {/* Round Selector Tabs + Brief / Mock Mode Switcher */}
         <div className="p-3 bg-slate-950 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 overflow-x-auto">
-            {[
-              { id: 'HR_SCREEN', label: 'HR Screening' },
-              { id: 'TECH_INTERVIEW', label: 'Technical / Role' },
-              { id: 'ANALYTICAL', label: 'Analytical / Case' },
-              { id: 'MANAGERIAL', label: 'Managerial' },
-              { id: 'FINAL_ROUND', label: 'Final Round' },
-            ].map((tab) => (
+            {ROUND_TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -176,7 +330,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                     : 'text-slate-400 hover:text-white hover:bg-slate-900'
                 }`}
               >
-                {tab.label}
+                {prepLang === 'ka' ? tab.labelKa : tab.labelEn}
               </button>
             ))}
           </div>
@@ -188,7 +342,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                 modeTab === 'brief' ? 'bg-slate-800 text-emerald-300' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Prep Brief
+              {prepLang === 'ka' ? 'მომზადების გეგმა' : 'Prep Brief'}
             </button>
             <button
               type="button"
@@ -197,7 +351,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                 modeTab === 'mock' ? 'bg-slate-800 text-cyan-300' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Interactive Mock ({brief?.mock_progress?.answered_count ?? 0}/{brief?.predicted_questions?.length ?? 0})
+              {t('interview.mockCoach')} ({brief?.mock_progress?.answered_count ?? 0}/{brief?.predicted_questions?.length ?? 0})
             </button>
           </div>
         </div>
@@ -207,8 +361,16 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
           {loading && (
             <div className="py-16 text-center space-y-3">
               <Sparkles className="w-8 h-8 text-emerald-400 animate-spin mx-auto" />
-              <div className="text-sm font-semibold text-white">Synthesizing Company Intel & 10 Questions...</div>
-              <p className="text-xs text-slate-400">Analyzing engineering stack clues and generating STAR frameworks</p>
+              <div className="text-sm font-semibold text-white">
+                {prepLang === 'ka'
+                  ? 'ვამზადებთ კომპანიის დოსიეს და ინტერვიუს კითხვებს...'
+                  : 'Synthesizing Company Dossier, Stage Playbook & STAR Questions...'}
+              </div>
+              <p className="text-xs text-slate-400">
+                {prepLang === 'ka'
+                  ? 'ვეყრდნობით თქვენს რეალურ CV-ს, განათლებას და გამოცდილებას'
+                  : 'Grounding all answers in your verified Profile Vault, Education & linked CV'}
+              </p>
             </div>
           )}
 
@@ -229,24 +391,36 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
               <div className="space-y-4">
                 <div className="flex items-center justify-between text-xs text-slate-300">
                   <span>
-                    Question <strong>{mockIndex + 1}</strong> of <strong>{brief.predicted_questions.length}</strong>
+                    {prepLang === 'ka' ? 'კითხვა' : 'Question'} <strong>{mockIndex + 1}</strong> / <strong>{brief.predicted_questions.length}</strong>
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={mockIndex === 0}
-                      onClick={() => { setMockIndex((i) => Math.max(0, i - 1)); setMockAnswerText(''); setLatestMockEval(null); }}
+                      onClick={() => {
+                        stopVoiceRecording();
+                        setMockIndex((i) => Math.max(0, i - 1));
+                        setMockAnswerText('');
+                        setElapsedSec(0);
+                        setLatestMockEval(null);
+                      }}
                       className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 disabled:opacity-40"
                     >
-                      Previous
+                      {prepLang === 'ka' ? 'წინა' : 'Previous'}
                     </button>
                     <button
                       type="button"
                       disabled={mockIndex >= brief.predicted_questions.length - 1}
-                      onClick={() => { setMockIndex((i) => Math.min(brief.predicted_questions.length - 1, i + 1)); setMockAnswerText(''); setLatestMockEval(null); }}
+                      onClick={() => {
+                        stopVoiceRecording();
+                        setMockIndex((i) => Math.min(brief.predicted_questions.length - 1, i + 1));
+                        setMockAnswerText('');
+                        setElapsedSec(0);
+                        setLatestMockEval(null);
+                      }}
                       className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 disabled:opacity-40"
                     >
-                      Next Question
+                      {prepLang === 'ka' ? 'შემდეგი' : 'Next Question'}
                     </button>
                   </div>
                 </div>
@@ -258,11 +432,47 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                     <div className="text-sm font-semibold text-white">{currentQ.question}</div>
                   </div>
                 )}
+
+                {/* Voice Recording + 60-90s Pacing Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleVoiceRecording}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                        isRecording
+                          ? 'bg-rose-600 hover:bg-rose-500 text-white animate-pulse'
+                          : 'bg-emerald-700 hover:bg-emerald-600 text-white'
+                      }`}
+                    >
+                      {isRecording ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                      <span>{isRecording ? t('interview.voiceStop') : t('interview.voiceStart')}</span>
+                    </button>
+                    {speechUnsupported && (
+                      <span className="text-[11px] text-amber-300">
+                        Voice dictation requires Chrome/Edge — type your answer below.
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 font-mono text-[11px]">
+                    <span className={`flex items-center gap-1 font-bold ${pacingColor}`}>
+                      <Clock className="w-3.5 h-3.5" />
+                      {elapsedSec}s <span className="text-slate-500">(target 60–90s)</span>
+                    </span>
+                    <span className="text-slate-300">{wordCount} words</span>
+                    {wpm > 0 && <span className="text-cyan-300">{wpm} WPM</span>}
+                  </div>
+                </div>
+
                 <textarea
                   rows={5}
                   value={mockAnswerText}
                   onChange={(e) => setMockAnswerText(e.target.value)}
-                  placeholder="Write your own answer using real examples from your experience (Situation, Task, Action, Result)..."
+                  placeholder={
+                    prepLang === 'ka'
+                      ? 'დაწერეთ ან ჩაწერეთ ხმით თქვენი პასუხი STAR მეთოდით (სიტუაცია, ამოცანა, მოქმედება, შედეგი)...'
+                      : 'Speak or write your answer using real examples (Situation, Task, Action, Result)...'
+                  }
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-cyan-500"
                 />
                 <div className="flex justify-end">
@@ -272,15 +482,35 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                     onClick={handleSubmitMockAnswer}
                     className="px-4 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-600 text-white text-xs font-semibold disabled:opacity-50"
                   >
-                    {mockSubmitting ? 'Evaluating...' : 'Evaluate My Answer'}
+                    {mockSubmitting
+                      ? prepLang === 'ka' ? 'ფასდება...' : 'Evaluating...'
+                      : prepLang === 'ka' ? 'შეაფასე ჩემი პასუხი (AI Coach)' : 'Evaluate My Answer (AI Coach)'}
                   </button>
                 </div>
+
                 {savedEval && (
-                  <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-xs">
+                  <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">Grounded Answer Evaluation</span>
-                      <span className="font-mono font-bold text-emerald-300">{savedEval.relevance_score}/100</span>
+                      <span className="font-bold text-white">AI Interview Coach Feedback</span>
+                      <span className="font-mono font-bold text-emerald-300 text-sm">{savedEval.relevance_score}/100</span>
                     </div>
+
+                    {savedEval.rubric_scores && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {[
+                          ['Accuracy', savedEval.rubric_scores.accuracy],
+                          ['STAR', savedEval.rubric_scores.star_structure],
+                          ['Clarity', savedEval.rubric_scores.clarity],
+                          ['Conciseness', savedEval.rubric_scores.conciseness],
+                        ].map(([lbl, val]) => (
+                          <div key={String(lbl)} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-center">
+                            <div className="text-[10px] uppercase text-slate-400">{lbl}</div>
+                            <div className="text-sm font-bold text-cyan-300">{val}/25</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap gap-2 text-[11px]">
                       {(['situation', 'task', 'action', 'result'] as const).map((k) => (
                         <span
@@ -295,18 +525,41 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                         </span>
                       ))}
                     </div>
+
+                    {savedEval.followup_probe && (
+                      <div className="p-3 rounded-lg bg-indigo-950/40 border border-indigo-800/60 text-indigo-200">
+                        <div className="font-bold text-[11px] uppercase text-indigo-300 mb-0.5">
+                          Interviewer Follow-Up Probe
+                        </div>
+                        <p>{savedEval.followup_probe}</p>
+                      </div>
+                    )}
+
+                    {savedEval.stronger_rewrite && (
+                      <div className="p-3 rounded-lg bg-emerald-950/30 border border-emerald-800/60 text-emerald-100">
+                        <div className="font-bold text-[11px] uppercase text-emerald-300 mb-0.5">
+                          Grounded Stronger Rewrite (Zero Fabricated Facts)
+                        </div>
+                        <p className="leading-relaxed">{savedEval.stronger_rewrite}</p>
+                      </div>
+                    )}
+
                     {savedEval.missing_points.length > 0 && (
                       <div className="text-amber-300 space-y-0.5">
                         <div className="font-semibold">Missing points:</div>
                         <ul className="list-disc pl-4">
-                          {savedEval.missing_points.map((mp, idx) => <li key={idx}>{mp}</li>)}
+                          {savedEval.missing_points.map((mp, idx) => (
+                            <li key={idx}>{mp}</li>
+                          ))}
                         </ul>
                       </div>
                     )}
                     <div className="text-slate-300 space-y-0.5">
-                      <div className="font-semibold text-cyan-300">Coaching suggestions (without inventing experience):</div>
+                      <div className="font-semibold text-cyan-300">Coaching suggestions:</div>
                       <ul className="list-disc pl-4">
-                        {savedEval.improvement_suggestions.map((sg, idx) => <li key={idx}>{sg}</li>)}
+                        {savedEval.improvement_suggestions.map((sg, idx) => (
+                          <li key={idx}>{sg}</li>
+                        ))}
                       </ul>
                     </div>
                   </div>
@@ -317,7 +570,103 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
 
           {!loading && brief && modeTab === 'brief' && (
             <>
-              {(brief.prep_plan && brief.prep_plan.length > 0) && (
+              {/* Previous Round Continuity Banner */}
+              {brief.previous_round_context && brief.previous_round_context.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-800/60 text-xs space-y-1">
+                  <div className="font-bold text-indigo-300 uppercase tracking-wider text-[11px]">
+                    {t('interview.continuity')}
+                  </div>
+                  <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                    {brief.previous_round_context.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Stage Playbook */}
+              {brief.stage_playbook && (Array.isArray(brief.stage_playbook) ? brief.stage_playbook.length > 0 : true) && (
+                <div className="p-4 rounded-xl bg-slate-950 border border-emerald-800/50 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-emerald-400 uppercase tracking-wider text-[11px]">
+                      <Layers className="w-4 h-4" />
+                      <span>
+                        {t('interview.playbook')}
+                        {!Array.isArray(brief.stage_playbook) && brief.stage_playbook.label ? `: ${brief.stage_playbook.label}` : ''}
+                      </span>
+                    </div>
+                    {!Array.isArray(brief.stage_playbook) && brief.stage_playbook.duration && (
+                      <span className="text-[11px] font-mono text-slate-400">{brief.stage_playbook.duration}</span>
+                    )}
+                  </div>
+                  {!Array.isArray(brief.stage_playbook) && brief.stage_playbook.focus && (
+                    <p className="text-slate-200">{brief.stage_playbook.focus}</p>
+                  )}
+                  {(() => {
+                    const list = Array.isArray(brief.stage_playbook)
+                      ? brief.stage_playbook
+                      : brief.stage_playbook.checklist || [];
+                    return list.length > 0 ? (
+                      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-slate-300">
+                        {list.map((c: string, idx: number) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <CheckCircle className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                            <span>{c}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null;
+                  })()}
+                </div>
+              )}
+
+              {/* Company & Role Dossier */}
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-emerald-400 uppercase tracking-wider text-[11px]">
+                  <Building2 className="w-4 h-4" />
+                  <span>{t('interview.dossier')}</span>
+                </div>
+                <p className="text-slate-300 leading-relaxed">{brief.company_intel}</p>
+                {brief.company_dossier && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    {brief.company_dossier.mission_and_model && (
+                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                        <div className="text-[10px] font-bold uppercase text-cyan-400 mb-0.5">Business Model & Mission</div>
+                        <div className="text-slate-300">{brief.company_dossier.mission_and_model}</div>
+                      </div>
+                    )}
+                    {brief.company_dossier.role_scope && (
+                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                        <div className="text-[10px] font-bold uppercase text-cyan-400 mb-0.5">Role Scope & Expectations</div>
+                        <div className="text-slate-300">{brief.company_dossier.role_scope}</div>
+                      </div>
+                    )}
+                    {brief.company_dossier.hiring_signals && brief.company_dossier.hiring_signals.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                        <div className="text-[10px] font-bold uppercase text-emerald-400 mb-1">Key Hiring Signals</div>
+                        <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                          {brief.company_dossier.hiring_signals.map((sig, i) => (
+                            <li key={i}>{sig}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {brief.company_dossier.red_flags_to_probe && brief.company_dossier.red_flags_to_probe.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                        <div className="text-[10px] font-bold uppercase text-amber-400 mb-1">Areas to Clarify / Probe</div>
+                        <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                          {brief.company_dossier.red_flags_to_probe.map((rf, i) => (
+                            <li key={i}>{rf}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Vacancy-Specific Prep Plan */}
+              {brief.prep_plan && brief.prep_plan.length > 0 && (
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
                   <div className="font-bold text-cyan-300 uppercase tracking-wider text-[11px]">
                     Vacancy-Specific Preparation Plan
@@ -334,26 +683,16 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                   )}
                 </div>
               )}
-              {/* Company Intel Overview */}
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                  <Building2 className="w-4 h-4" />
-                  <span>Company Intelligence & Engineering Culture</span>
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {brief.company_intel}
-                </p>
-              </div>
 
-              {/* 10 Predicted Questions Accordion */}
+              {/* Predicted Questions Accordion */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                     <BookOpen className="w-4 h-4 text-indigo-400" />
-                    <span>10 Targeted Questions & Winning STAR Strategies</span>
+                    <span>{t('interview.questions')}</span>
                   </h3>
                   <span className="text-[11px] text-slate-400">
-                    {brief.predicted_questions.length} questions prepared
+                    {brief.predicted_questions.length} prepared
                   </span>
                 </div>
 
@@ -371,24 +710,12 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                           className="w-full text-left p-3.5 flex items-start justify-between gap-3 hover:bg-slate-800/40"
                         >
                           <div className="flex items-start gap-2.5 min-w-0">
-                            <span className="text-[11px] font-bold text-emerald-400 font-mono pt-0.5">
-                              #{q.id}
-                            </span>
+                            <span className="text-[11px] font-bold text-emerald-400 font-mono pt-0.5">#{q.id}</span>
                             <div className="min-w-0">
-                              <span
-                                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded mr-2 ${
-                                  q.category === 'Technical'
-                                    ? 'bg-blue-950 text-blue-300 border border-blue-800'
-                                    : q.category === 'Behavioral'
-                                    ? 'bg-purple-950 text-purple-300 border border-purple-800'
-                                    : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                                }`}
-                              >
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded mr-2 bg-blue-950 text-blue-300 border border-blue-800">
                                 {q.category}
                               </span>
-                              <span className="text-xs font-semibold text-white leading-snug">
-                                {q.question}
-                              </span>
+                              <span className="text-xs font-semibold text-white leading-snug">{q.question}</span>
                             </div>
                           </div>
                           {isExpanded ? (
@@ -397,48 +724,24 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                             <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5" />
                           )}
                         </button>
-
                         {isExpanded && q.star_strategy && (
                           <div className="p-3.5 pt-0 border-t border-slate-800/60 space-y-2 bg-slate-900/40 text-xs">
-                            <div className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider mb-1 pt-2">
-                              STAR Framework Answer Strategy
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-2">
                               <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
-                                <span className="font-bold text-amber-400 uppercase text-[10px] block mb-0.5">
-                                  Situation (Context)
-                                </span>
-                                <span className="text-slate-300 leading-relaxed">
-                                  {q.star_strategy.situation}
-                                </span>
+                                <span className="font-bold text-amber-400 uppercase text-[10px] block mb-0.5">Situation</span>
+                                <span className="text-slate-300">{q.star_strategy.situation}</span>
                               </div>
-
                               <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
-                                <span className="font-bold text-emerald-400 uppercase text-[10px] block mb-0.5">
-                                  Task (Objective)
-                                </span>
-                                <span className="text-slate-300 leading-relaxed">
-                                  {q.star_strategy.task}
-                                </span>
+                                <span className="font-bold text-emerald-400 uppercase text-[10px] block mb-0.5">Task</span>
+                                <span className="text-slate-300">{q.star_strategy.task}</span>
                               </div>
-
                               <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
-                                <span className="font-bold text-indigo-400 uppercase text-[10px] block mb-0.5">
-                                  Action (Technical Decisions)
-                                </span>
-                                <span className="text-slate-300 leading-relaxed">
-                                  {q.star_strategy.action}
-                                </span>
+                                <span className="font-bold text-indigo-400 uppercase text-[10px] block mb-0.5">Action</span>
+                                <span className="text-slate-300">{q.star_strategy.action}</span>
                               </div>
-
                               <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
-                                <span className="font-bold text-emerald-400 uppercase text-[10px] block mb-0.5">
-                                  Result (Measurable Outcome)
-                                </span>
-                                <span className="text-slate-300 leading-relaxed">
-                                  {q.star_strategy.result}
-                                </span>
+                                <span className="font-bold text-emerald-400 uppercase text-[10px] block mb-0.5">Result</span>
+                                <span className="text-slate-300">{q.star_strategy.result}</span>
                               </div>
                             </div>
                           </div>
@@ -449,16 +752,48 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                 </div>
               </div>
 
-              {/* Candidate Interview Reflections Notes */}
-              <div className="space-y-2 pt-2 border-t border-slate-800">
+              {/* Technical / Domain Glossary (previously hidden!) */}
+              {brief.technical_glossary && brief.technical_glossary.length > 0 && (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-xs">
+                  <div className="font-bold text-purple-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <BookOpen className="w-4 h-4" />
+                    <span>{t('interview.glossary')}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {brief.technical_glossary.map((g, idx) => (
+                      <div key={idx} className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                        <div className="font-bold text-white">{g.term}</div>
+                        <div className="text-slate-300 text-[11px] mt-0.5">{g.definition}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Smart Questions to Ask the Interviewer (previously hidden!) */}
+              {brief.follow_up_questions && brief.follow_up_questions.length > 0 && (
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                  <div className="font-bold text-amber-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <HelpCircle className="w-4 h-4" />
+                    <span>{t('interview.followUps')}</span>
+                  </div>
+                  <ul className="space-y-1.5 text-slate-200 list-disc pl-4">
+                    {brief.follow_up_questions.map((fq, idx) => (
+                      <li key={idx}>{fq}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Personal Reflections & Continuity Notes */}
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Candidate Reflection Notes & Key Takeaways
-                  </label>
+                  <span className="text-xs font-bold text-slate-200">
+                    {prepLang === 'ka' ? 'პირადი შენიშვნები (გამოიყენება შემდეგი რაუნდისთვის)' : 'Round Notes & Reflections (feeds next round continuity)'}
+                  </span>
                   {notesSaved && (
-                    <span className="text-xs text-emerald-400 flex items-center gap-1 font-semibold">
-                      <CheckCircle className="w-3.5 h-3.5" />
-                      Saved
+                    <span className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">
+                      <CheckCircle className="w-3.5 h-3.5" /> Saved
                     </span>
                   )}
                 </div>
@@ -466,42 +801,30 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                   rows={3}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Draft questions to ask the interviewer, notes on tech stack, salary negotiation points..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-emerald-500 leading-relaxed"
+                  placeholder="Record interviewer names, questions asked, salary range mentioned, or next steps..."
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-emerald-500"
                 />
-                <div className="flex justify-end">
+                <div className="flex items-center justify-between">
                   <button
+                    type="button"
+                    onClick={handleDeleteSession}
+                    className="flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete Round
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleSaveNotes}
                     disabled={savingNotes}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 disabled:opacity-50"
+                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>{savingNotes ? 'Saving...' : 'Save Reflections'}</span>
+                    <span>{savingNotes ? 'Saving...' : 'Save Notes'}</span>
                   </button>
                 </div>
               </div>
             </>
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="p-4 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between gap-2">
-          {brief ? (
-            <button
-              type="button"
-              onClick={handleDeleteSession}
-              className="px-3 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 font-semibold text-xs"
-            >
-              Delete Prep Session
-            </button>
-          ) : <span />}
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white font-semibold text-xs"
-          >
-            Done
-          </button>
         </div>
       </div>
     </div>

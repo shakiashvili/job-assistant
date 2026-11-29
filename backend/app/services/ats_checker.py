@@ -234,3 +234,190 @@ def check_pdf_ats_parseability(
         "page_density_warning": page_density_warning,
         "warnings": warnings,
     }
+
+
+_STOP_WORDS_ATS = {
+    "and", "the", "for", "with", "that", "this", "from", "your", "will", "have",
+    "are", "you", "our", "work", "team", "role", "job", "position", "experience",
+    "years", "skills", "ability", "strong", "knowledge", "working", "including",
+    "required", "preferred", "responsibilities", "requirements", "about", "company",
+    "looking", "candidate", "must", "good", "excellent", "using", "across", "within",
+    "და", "რომ", "არის", "იყოს", "ჩვენი", "თქვენი", "გუნდი", "პოზიცია", "გამოცდილება",
+    "მოთხოვნები", "მოვალეობები", "სამუშაო", "უნარები", "კომპანია", "ცოდნა",
+}
+
+_KNOWN_MULTIWORD_ATS = [
+    "rest api", "graphql", "ci/cd", "test automation", "manual testing", "regression testing",
+    "unit testing", "api testing", "power bi", "google analytics", "microsoft excel",
+    "financial modeling", "financial reporting", "customer service", "customer support",
+    "project management", "product management", "data analysis", "machine learning",
+    "quality assurance", "business analysis", "human resources", "digital marketing",
+    "social media", "supply chain", "risk management", "credit analysis", "internal audit",
+    "conflict resolution", "time management", "client relations", "help desk", "it support",
+    "active directory", "network security", "cloud computing", "spring boot", "node.js",
+    "next.js", "react native", "sql server", "google sheets", "1c", "ifrs", "gaap", "erp", "crm",
+]
+
+
+def _flatten_cv_sections_to_text(sections: Dict[str, Any]) -> str:
+    parts: List[str] = []
+    if not isinstance(sections, dict):
+        return ""
+    for key in ("headline", "summary", "target_role"):
+        if sections.get(key):
+            parts.append(str(sections[key]))
+    skills = sections.get("skills") or []
+    if isinstance(skills, list):
+        parts.append(" ".join(str(s) for s in skills if s))
+    for exp in sections.get("experience") or []:
+        if not isinstance(exp, dict):
+            continue
+        parts.append(str(exp.get("title") or exp.get("role") or ""))
+        parts.append(str(exp.get("company") or ""))
+        for b in exp.get("bullets") or []:
+            parts.append(str(b))
+    for edu in sections.get("education") or []:
+        if not isinstance(edu, dict):
+            continue
+        parts.append(
+            " ".join(
+                str(edu.get(k) or "")
+                for k in ("degree", "field", "faculty", "institution", "school", "coursework")
+            )
+        )
+    for proj in sections.get("projects") or []:
+        if isinstance(proj, dict):
+            parts.append(
+                f"{proj.get('name', '')} {proj.get('description', '')} {' '.join(proj.get('tech') or [])}"
+            )
+    for cert in sections.get("certifications") or []:
+        if isinstance(cert, dict):
+            parts.append(f"{cert.get('name', '')} {cert.get('issuer', '')}")
+        elif cert:
+            parts.append(str(cert))
+    return "\n".join(p for p in parts if p).strip()
+
+
+def _extract_jd_keywords(job_title: str, job_description: str, max_keywords: int = 24) -> List[str]:
+    raw_text = f"{job_title or ''}\n{job_description or ''}"
+    low = raw_text.lower()
+    found: List[str] = []
+    seen: set[str] = set()
+
+    for phrase in _KNOWN_MULTIWORD_ATS:
+        if phrase not in seen and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", low):
+            seen.add(phrase)
+            found.append(phrase.upper() if len(phrase) <= 4 else phrase.title())
+
+    # Capture technical tokens, acronyms, Georgian domain terms, and frequency-weighted words
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9+#./-]{1,24}|[ა-ჰ]{4,28}", raw_text)
+    freq: Dict[str, int] = {}
+    display_case: Dict[str, str] = {}
+    for tok in tokens:
+        clean = tok.strip(".,;:()[]{}/-")
+        low_tok = clean.lower()
+        if len(low_tok) < 2 or low_tok in _STOP_WORDS_ATS:
+            continue
+        if len(low_tok) == 2 and low_tok not in {"qa", "bi", "hr", "it", "ui", "ux", "pr", "pm", "go", "c#", "ai", "ml"}:
+            continue
+        freq[low_tok] = freq.get(low_tok, 0) + 1
+        if low_tok not in display_case or any(c.isupper() for c in clean):
+            display_case[low_tok] = clean
+
+    title_low = (job_title or "").lower()
+    ranked = sorted(
+        freq.items(),
+        key=lambda kv: (
+            2 if kv[0] in title_low else 0,
+            kv[1],
+            1 if any(c in kv[0] for c in "+#/.") else 0,
+            len(kv[0]),
+        ),
+        reverse=True,
+    )
+    for low_tok, _count in ranked:
+        if low_tok in seen or any(low_tok in s for s in seen):
+            continue
+        seen.add(low_tok)
+        found.append(display_case[low_tok])
+        if len(found) >= max_keywords:
+            break
+    return found[:max_keywords]
+
+
+def score_cv_against_jd(
+    sections: Dict[str, Any],
+    job_title: str = "",
+    job_description: str = "",
+    cv_text_override: str = "",
+) -> Dict[str, Any]:
+    """Computes live ATS keyword match score, heatmap, and section completeness for CV Studio."""
+    cv_text = (cv_text_override or _flatten_cv_sections_to_text(sections)).strip()
+    cv_low = cv_text.lower()
+    jd_keywords = _extract_jd_keywords(job_title, job_description)
+
+    matched: List[str] = []
+    missing: List[str] = []
+    heatmap: List[Dict[str, Any]] = []
+
+    for kw in jd_keywords:
+        kw_low = kw.lower()
+        count = len(re.findall(rf"(?<!\w){re.escape(kw_low)}(?!\w)", cv_low))
+        is_hit = count > 0
+        if is_hit:
+            matched.append(kw)
+        else:
+            missing.append(kw)
+        heatmap.append({
+            "keyword": kw,
+            "matched": is_hit,
+            "occurrences": count,
+            "priority": "high" if kw_low in (job_title or "").lower() else "medium",
+        })
+
+    keyword_ratio = (len(matched) / len(jd_keywords)) if jd_keywords else 0.75
+    keyword_score = round(keyword_ratio * 70)
+
+    has_summary = len(str(sections.get("summary") or "").strip()) >= 40
+    has_skills = len(sections.get("skills") or []) >= 5
+    exp_list = sections.get("experience") or []
+    edu_list = sections.get("education") or []
+    has_exp_or_edu = bool(exp_list) or bool(edu_list)
+    metrics_hits = len(re.findall(r"\b\d+(?:\.\d+)?\s*(?:%|\+|x|k|m|gel|usd|eur|users|clients|cases|hours)\b", cv_low))
+    has_metrics = metrics_hits >= 2
+
+    completeness_score = (
+        (8 if has_summary else 2)
+        + (8 if has_skills else 2)
+        + (8 if has_exp_or_edu else 2)
+        + (6 if has_metrics else 2)
+    )
+    total_score = min(100, max(0, keyword_score + completeness_score))
+
+    suggestions: List[str] = []
+    if missing:
+        suggestions.append(
+            f"Weave verified matching keywords into your summary or bullets if accurate: {', '.join(missing[:6])}."
+        )
+    if not has_summary:
+        suggestions.append("Add a focused 2-3 sentence Professional Summary aligned with the target role.")
+    if not has_metrics:
+        suggestions.append("Include at least 2 quantified achievements (%, counts, turnaround time, SLA) from real experience or coursework.")
+    if not has_skills:
+        suggestions.append("List at least 6-10 verified role-relevant skills in the Skills section.")
+
+    return {
+        "match_score": total_score,
+        "keyword_coverage_pct": round(keyword_ratio * 100, 1),
+        "matched_keywords": matched,
+        "missing_keywords": missing,
+        "heatmap": heatmap,
+        "checks": {
+            "has_summary": has_summary,
+            "has_skills": has_skills,
+            "has_experience_or_education": has_exp_or_edu,
+            "has_quantified_metrics": has_metrics,
+            "metrics_detected": metrics_hits,
+        },
+        "suggestions": suggestions,
+    }

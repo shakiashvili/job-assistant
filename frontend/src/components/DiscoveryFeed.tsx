@@ -1370,7 +1370,49 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 )}
 
                 <h4 className="text-xs font-bold text-white line-clamp-2 leading-snug">{job.title}</h4>
-                <div className="text-[11px] text-slate-300 font-medium">{job.company}</div>
+                <div className="text-[11px] text-slate-300 font-medium flex items-center justify-between gap-1">
+                  <span className="truncate">{job.company}</span>
+                  {typeof job.trust_score === 'number' && (
+                    <span
+                      title={(job.ghost_job_flags || []).join(' • ') || `Vacancy Trust Score: ${job.trust_score}/100`}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded border flex-shrink-0 ${
+                        job.trust_badge === 'VERIFIED_HIGH'
+                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/70'
+                          : job.trust_badge === 'GHOST_RISK'
+                          ? 'bg-rose-950/80 text-rose-300 border-rose-700/70'
+                          : job.trust_badge === 'CAUTION'
+                          ? 'bg-amber-950/80 text-amber-300 border-amber-700/70'
+                          : 'bg-slate-900 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      Trust {job.trust_score}%
+                    </span>
+                  )}
+                </div>
+                {job.ghost_job_flags && job.ghost_job_flags.length > 0 && (
+                  <div className="text-[10px] text-amber-300/90 bg-amber-950/30 border border-amber-800/40 rounded px-1.5 py-0.5 line-clamp-1">
+                    ⚠ {job.ghost_job_flags[0]}
+                  </div>
+                )}
+                {job.verify_links && (
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] pt-0.5" onClick={(e) => e.stopPropagation()}>
+                    {job.verify_links.linkedin_company && (
+                      <a href={job.verify_links.linkedin_company} target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:underline">
+                        LinkedIn
+                      </a>
+                    )}
+                    {job.verify_links.glassdoor && (
+                      <a href={job.verify_links.glassdoor} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:underline">
+                        Glassdoor
+                      </a>
+                    )}
+                    {job.verify_links.ge_registry && (
+                      <a href={job.verify_links.ge_registry} target="_blank" rel="noopener noreferrer" className="text-amber-300 hover:underline">
+                        GE Registry
+                      </a>
+                    )}
+                  </div>
+                )}
 
                 {salaryStr ? (
                   <div className="flex items-center gap-1.5 text-[11px] pt-0.5 flex-wrap">

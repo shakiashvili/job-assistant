@@ -31,8 +31,26 @@ from .dou_scraper import dou_scraper
 from .djinni_scraper import djinni_scraper
 from .justjoin_scraper import justjoin_scraper
 from .headhunter_scraper import headhunter_scraper
-from .ats_board_scraper import greenhouse_scraper, lever_scraper
-from .remote_b2b_scrapers import remotive_scraper, himalayas_scraper, remoteok_scraper
+from .studentjob_ge_scraper import studentjob_ge_scraper
+from .ss_jobs_scraper import ss_jobs_scraper
+from .myjobs_ge_scraper import myjobs_ge_scraper
+from .georgian_direct_careers_scraper import georgian_direct_careers_scraper
+from .ats_board_scraper import (
+    ashby_scraper,
+    bamboohr_scraper,
+    greenhouse_scraper,
+    lever_scraper,
+    recruitee_scraper,
+    smartrecruiters_scraper,
+    workable_scraper,
+)
+from .remote_b2b_scrapers import (
+    himalayas_scraper,
+    remoteok_scraper,
+    remotive_scraper,
+    wellfound_scraper,
+    weworkremotely_scraper,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,19 +120,39 @@ class ScraperOrchestrator:
         "hr.ge": hr_ge_scraper,
         "hr.gov.ge": hr_gov_scraper,
         "headhunter.ge": headhunter_scraper,
+        "studentjob.ge": studentjob_ge_scraper,
+        "jobs.ss.ge": ss_jobs_scraper,
+        "myjobs.ge": myjobs_ge_scraper,
+        "ge_direct_careers": georgian_direct_careers_scraper,
         "remotive.com": remotive_scraper,
         "himalayas.app": himalayas_scraper,
         "remoteok.com": remoteok_scraper,
+        "weworkremotely.com": weworkremotely_scraper,
+        "wellfound.com": wellfound_scraper,
         "dou.ua": dou_scraper,
         "djinni.co": djinni_scraper,
         "justjoin.it": justjoin_scraper,
         "greenhouse.io": greenhouse_scraper,
         "lever.co": lever_scraper,
+        "ashbyhq.com": ashby_scraper,
+        "workable.com": workable_scraper,
+        "smartrecruiters.com": smartrecruiters_scraper,
+        "recruitee.com": recruitee_scraper,
+        "bamboohr.com": bamboohr_scraper,
     }
 
     PORTAL_ALIASES = {
         "greenhouse": "greenhouse.io",
         "lever": "lever.co",
+        "ashby": "ashbyhq.com",
+        "workable": "workable.com",
+        "smartrecruiters": "smartrecruiters.com",
+        "recruitee": "recruitee.com",
+        "bamboohr": "bamboohr.com",
+        "ss.ge": "jobs.ss.ge",
+        "weworkremotely": "weworkremotely.com",
+        "wellfound": "wellfound.com",
+        "otta": "wellfound.com",
     }
 
     DEFAULT_PORTALS = [
@@ -122,14 +160,25 @@ class ScraperOrchestrator:
         "hr.ge",
         "hr.gov.ge",
         "headhunter.ge",
+        "studentjob.ge",
+        "jobs.ss.ge",
+        "myjobs.ge",
+        "ge_direct_careers",
         "remotive.com",
         "himalayas.app",
         "remoteok.com",
+        "weworkremotely.com",
+        "wellfound.com",
         "dou.ua",
         "djinni.co",
         "justjoin.it",
         "greenhouse.io",
         "lever.co",
+        "ashbyhq.com",
+        "workable.com",
+        "smartrecruiters.com",
+        "recruitee.com",
+        "bamboohr.com",
     ]
 
     def __init__(self) -> None:
@@ -299,6 +348,29 @@ class ScraperOrchestrator:
             rescored = self.rescore_existing_jobs(owner_email=owner_email, user_id=user_id)
             if rescored.get("jobs"):
                 return rescored
+        if user_id is not None and result.get("jobs"):
+            try:
+                from ...db.models import User as _UserModel
+                from ..telegram_service import telegram_service
+
+                if telegram_service.is_configured():
+                    with Session(engine) as tg_sess:
+                        u_obj = tg_sess.get(_UserModel, user_id)
+                        if u_obj and u_obj.telegram_chat_id:
+                            min_sc = int(u_obj.telegram_min_score or 80)
+                            alerts = [
+                                j for j in result["jobs"]
+                                if j.get("status") in ("STAGED", "AUDITED") and float(j.get("suitability_score") or 0) >= min_sc
+                            ]
+                            if alerts:
+                                telegram_service.send_instant_vacancy_alerts(
+                                    u_obj.telegram_chat_id,
+                                    alerts,
+                                    min_score=min_sc,
+                                    language=u_obj.preferred_language or "en",
+                                )
+            except Exception as tg_exc:
+                logger.debug("Telegram live scrape alert skipped: %s", tg_exc)
         return result
 
     @staticmethod

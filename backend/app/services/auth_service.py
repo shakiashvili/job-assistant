@@ -20,7 +20,7 @@ from ..config import (
     IS_PRODUCTION,
 )
 from ..db.database import engine, get_session, is_sqlite
-from ..db.models import AuthRateLimit, User
+from ..db.models import AuthRateLimit, RefreshTokenSession, User, utc_now
 from .crypto_service import blind_index_candidates
 
 logger = logging.getLogger(__name__)
@@ -378,17 +378,160 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return encoded_jwt
 
 
-def create_refresh_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    """Generates a long-lived HS256 JWT refresh token (default 14 days)."""
+def create_refresh_token(
+    data: dict,
+    expires_delta: Optional[timedelta] = None,
+    *,
+    jti: Optional[str] = None,
+    family_id: Optional[str] = None,
+) -> str:
+    """Generates a long-lived HS256 JWT refresh token (default 14 days) with jti and rotation family_id."""
     to_encode = data.copy()
     now = datetime.now(UTC)
     if expires_delta:
         expire = now + expires_delta
     else:
         expire = now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-    to_encode.update({"exp": expire, "iat": now, "token_type": "refresh"})
+    tok_jti = jti or secrets.token_urlsafe(24)
+    tok_fam = family_id or secrets.token_urlsafe(16)
+    to_encode.update({
+        "exp": expire,
+        "iat": now,
+        "token_type": "refresh",
+        "jti": tok_jti,
+        "fam": tok_fam,
+    })
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
+
+
+def _ensure_refresh_session_table() -> None:
+    try:
+        RefreshTokenSession.__table__.create(engine, checkfirst=True)
+    except Exception as ddl_err:
+        logger.debug("RefreshTokenSession checkfirst skipped: %s", ddl_err)
+
+
+def register_refresh_session(
+    session: Session,
+    user_id: int,
+    jti: str,
+    family_id: str,
+    expires_at: datetime,
+) -> RefreshTokenSession:
+    """Persists a newly issued refresh token session row."""
+    _ensure_refresh_session_table()
+    row = RefreshTokenSession(
+        user_id=user_id,
+        token_jti=jti,
+        family_id=family_id,
+        expires_at=expires_at,
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def revoke_family_sessions(session: Session, family_id: str) -> int:
+    """Revokes all refresh sessions sharing the given family_id."""
+    _ensure_refresh_session_table()
+    rows = session.exec(
+        select(RefreshTokenSession).where(
+            RefreshTokenSession.family_id == family_id,
+            RefreshTokenSession.revoked_at.is_(None),
+        )
+    ).all()
+    now = utc_now()
+    for r in rows:
+        r.revoked_at = now
+        session.add(r)
+    session.commit()
+    return len(rows)
+
+
+def rotate_refresh_session(
+    session: Session,
+    jti: str,
+    family_id: Optional[str],
+    user_id: int,
+) -> tuple[str, str, datetime]:
+    """
+    Atomically validates and rotates a persisted refresh session.
+    If an already-rotated or revoked jti is presented (token replay/theft),
+    immediately revokes the ENTIRE token family and raises HTTP 401.
+    """
+    _ensure_refresh_session_table()
+    row = session.exec(
+        select(RefreshTokenSession).where(RefreshTokenSession.token_jti == jti)
+    ).first()
+    if not row or row.user_id != user_id:
+        if family_id:
+            revoke_family_sessions(session, family_id)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or revoked refresh session. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    now = utc_now()
+    row_exp = row.expires_at
+    if row_exp.tzinfo is None:
+        row_exp = row_exp.replace(tzinfo=UTC)
+
+    if row.revoked_at is not None or row.replaced_by_jti is not None:
+        # Refresh token reuse detected — revoke entire session family immediately!
+        revoke_family_sessions(session, row.family_id)
+        logger.warning("Refresh token reuse detected for user_id=%s family=%s; revoked family.", user_id, row.family_id)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token reuse detected. Session revoked; please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if row_exp < now:
+        row.revoked_at = now
+        session.add(row)
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh session expired. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    new_jti = secrets.token_urlsafe(24)
+    new_exp = now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    row.revoked_at = now
+    row.replaced_by_jti = new_jti
+    session.add(row)
+    next_row = RefreshTokenSession(
+        user_id=user_id,
+        token_jti=new_jti,
+        family_id=row.family_id,
+        expires_at=new_exp,
+    )
+    session.add(next_row)
+    session.commit()
+    return new_jti, row.family_id, new_exp
+
+
+def revoke_refresh_token_family(session: Session, raw_refresh_token: Optional[str]) -> int:
+    """Revokes the refresh session (and its family) associated with a presented refresh JWT."""
+    if not raw_refresh_token:
+        return 0
+    payload = decode_refresh_token(raw_refresh_token.strip())
+    if not payload:
+        return 0
+    fam = str(payload.get("fam") or "").strip()
+    jti = str(payload.get("jti") or "").strip()
+    if fam:
+        return revoke_family_sessions(session, fam)
+    if jti:
+        _ensure_refresh_session_table()
+        row = session.exec(select(RefreshTokenSession).where(RefreshTokenSession.token_jti == jti)).first()
+        if row:
+            return revoke_family_sessions(session, row.family_id)
+    return 0
 
 
 def decode_access_token(token: str) -> Optional[dict]:

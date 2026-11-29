@@ -25,7 +25,15 @@ import {
   applyProfileImport,
   translateProfileToGeorgian,
 } from '../services/api';
-import { GroundTruth, GeorgianProfile, ProfileImportPreviewResponse, ProfileIntelligenceResponse } from '../types';
+import {
+  GroundTruth,
+  GeorgianProfile,
+  ProfileImportPreviewResponse,
+  ProfileIntelligenceResponse,
+  SkillVerificationItem,
+  SkillVerificationTier,
+} from '../types';
+import { LinkedInAndTelegramPanel } from './GrowthWidgets';
 
 const DEFAULT_GROUND_TRUTH: GroundTruth = {
   candidate: {
@@ -72,6 +80,8 @@ export const ProfileVault: React.FC = () => {
 
   // New skill, FAQ, work history, education & certification inputs
   const [newSkill, setNewSkill] = useState('');
+  const [newSkillTier, setNewSkillTier] = useState<SkillVerificationTier>('self_declared');
+  const [newSkillProficiency, setNewSkillProficiency] = useState('proficient');
   const [newFaqTrigger, setNewFaqTrigger] = useState('');
   const [newFaqAnswer, setNewFaqAnswer] = useState('');
   const [newFaqTags, setNewFaqTags] = useState('');
@@ -84,9 +94,12 @@ export const ProfileVault: React.FC = () => {
   const [newRoleHighlights, setNewRoleHighlights] = useState('');
   const [newEduDegree, setNewEduDegree] = useState('');
   const [newEduInstitution, setNewEduInstitution] = useState('');
+  const [newEduFaculty, setNewEduFaculty] = useState('');
   const [newEduDates, setNewEduDates] = useState('');
   const [newEduGpa, setNewEduGpa] = useState('');
   const [newEduModules, setNewEduModules] = useState('');
+  const [newEduThesis, setNewEduThesis] = useState('');
+  const [newEduRecentGrad, setNewEduRecentGrad] = useState(false);
   const [newCert, setNewCert] = useState('');
   const [newLangName, setNewLangName] = useState('');
   const [newLangProf, setNewLangProf] = useState('Fluent (C1)');
@@ -247,24 +260,67 @@ export const ProfileVault: React.FC = () => {
   const addCoreSkill = () => {
     if (!newSkill.trim() || !data) return;
     const currentCore = data.skills?.core || [];
+    const trimmed = newSkill.trim();
+    const existingVerifs = Array.isArray(data.skills?.verifications) ? data.skills.verifications : [];
+    const nextVerifs: SkillVerificationItem[] = [
+      ...existingVerifs.filter((v) => v.name.toLowerCase() !== trimmed.toLowerCase()),
+      {
+        name: trimmed,
+        tier: newSkillTier,
+        proficiency: newSkillProficiency,
+        evidence:
+          newSkillTier === 'verified_work'
+            ? 'Verified from work experience'
+            : newSkillTier === 'verified_academic'
+            ? 'Verified from academic coursework/thesis'
+            : newSkillTier === 'verified_certified'
+            ? 'Verified via certification / course'
+            : 'Declared in Profile Vault',
+      },
+    ];
     setData({
       ...data,
       skills: {
         ...(data.skills || { secondary: [] }),
-        core: Array.from(new Set([...currentCore, newSkill.trim()])),
+        core: Array.from(new Set([...currentCore, trimmed])),
+        verifications: nextVerifs,
       },
     });
     setNewSkill('');
   };
 
+  const updateSkillVerificationTier = (skillName: string, tier: SkillVerificationTier) => {
+    if (!data) return;
+    const existingVerifs = Array.isArray(data.skills?.verifications) ? data.skills.verifications : [];
+    const current = existingVerifs.find((v) => v.name.toLowerCase() === skillName.toLowerCase());
+    const nextVerifs: SkillVerificationItem[] = [
+      ...existingVerifs.filter((v) => v.name.toLowerCase() !== skillName.toLowerCase()),
+      {
+        name: skillName,
+        tier,
+        proficiency: current?.proficiency || 'proficient',
+        evidence: current?.evidence || 'Updated in Profile Vault',
+      },
+    ];
+    setData({
+      ...data,
+      skills: {
+        ...(data.skills || { core: [], secondary: [] }),
+        verifications: nextVerifs,
+      },
+    });
+  };
+
   const removeCoreSkill = (skillToRemove: string) => {
     if (!data) return;
     const currentCore = data.skills?.core || [];
+    const currentVerifs = Array.isArray(data.skills?.verifications) ? data.skills.verifications : [];
     setData({
       ...data,
       skills: {
         ...(data.skills || { secondary: [] }),
         core: currentCore.filter((s) => s !== skillToRemove),
+        verifications: currentVerifs.filter((v) => v.name.toLowerCase() !== skillToRemove.toLowerCase()),
       },
     });
   };
@@ -342,9 +398,13 @@ export const ProfileVault: React.FC = () => {
     const nextEdu = {
       degree: newEduDegree.trim() || 'Degree',
       institution: newEduInstitution.trim(),
+      faculty: newEduFaculty.trim() || undefined,
       dates: newEduDates.trim(),
       gpa: newEduGpa.trim() || undefined,
       modules: mods,
+      coursework: mods,
+      thesis_topic: newEduThesis.trim() || undefined,
+      is_recent_graduate: newEduRecentGrad || undefined,
     };
     setData({
       ...data,
@@ -352,9 +412,12 @@ export const ProfileVault: React.FC = () => {
     });
     setNewEduDegree('');
     setNewEduInstitution('');
+    setNewEduFaculty('');
     setNewEduDates('');
     setNewEduGpa('');
     setNewEduModules('');
+    setNewEduThesis('');
+    setNewEduRecentGrad(false);
   };
 
   const removeEducationItem = (idxToRemove: number) => {
@@ -1228,8 +1291,13 @@ export const ProfileVault: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <h3 className="text-base font-semibold text-white">Verified Technical Skills ({skillsCore.length})</h3>
-            <div className="flex items-center gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-white">Verified Skills &amp; Evidence Tiers ({skillsCore.length})</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Skills are classified by provenance tier (Work, Academic, Certified, Self-Declared) to strengthen ATS &amp; recruiter credibility.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 placeholder="Add new skill..."
@@ -1238,6 +1306,27 @@ export const ProfileVault: React.FC = () => {
                 onKeyDown={(e) => e.key === 'Enter' && addCoreSkill()}
                 className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
               />
+              <select
+                aria-label="Skill verification tier"
+                value={newSkillTier}
+                onChange={(e) => setNewSkillTier(e.target.value as SkillVerificationTier)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="verified_work">Work Verified</option>
+                <option value="verified_academic">Academic Verified</option>
+                <option value="verified_certified">Certified</option>
+                <option value="self_declared">Self-Declared</option>
+              </select>
+              <select
+                aria-label="Skill proficiency"
+                value={newSkillProficiency}
+                onChange={(e) => setNewSkillProficiency(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="advanced">Advanced</option>
+                <option value="proficient">Proficient</option>
+                <option value="foundational">Foundational</option>
+              </select>
               <button
                 type="button"
                 aria-label="Add skill"
@@ -1250,22 +1339,50 @@ export const ProfileVault: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {skillsCore.map((skill) => (
-              <span
-                key={skill}
-                className="flex items-center gap-1.5 bg-slate-950 text-emerald-300 border border-slate-800 px-3 py-1.5 rounded-xl text-xs font-medium"
-              >
-                <span>{skill}</span>
-                <button
-                  type="button"
-                  onClick={() => removeCoreSkill(skill)}
-                  aria-label={`Remove ${skill}`}
-                  className="text-slate-400 hover:text-rose-400 transition-colors"
+            {skillsCore.map((skill) => {
+              const explicitMatch = (data.skills?.verifications || []).find(
+                (v) => v.name.toLowerCase() === skill.toLowerCase()
+              );
+              const inferredMatch = (intelligence?.skill_verifications || []).find(
+                (v) => v.name.toLowerCase() === skill.toLowerCase()
+              );
+              const verif = explicitMatch || inferredMatch;
+              const tier: SkillVerificationTier = (verif?.tier as SkillVerificationTier) || 'self_declared';
+              const tierMeta: Record<SkillVerificationTier, { label: string; cls: string }> = {
+                verified_work: { label: 'Work', cls: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/70' },
+                verified_academic: { label: 'Academic', cls: 'bg-sky-950/80 text-sky-300 border-sky-700/70' },
+                verified_certified: { label: 'Certified', cls: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/70' },
+                self_declared: { label: 'Declared', cls: 'bg-slate-900 text-slate-400 border-slate-700' },
+              };
+              return (
+                <span
+                  key={skill}
+                  title={verif?.evidence || 'Declared in Profile Vault'}
+                  className="flex items-center gap-1.5 bg-slate-950 text-emerald-300 border border-slate-800 px-3 py-1.5 rounded-xl text-xs font-medium"
                 >
-                  <Trash2 className="w-3 h-3" aria-hidden="true" />
-                </button>
-              </span>
-            ))}
+                  <span>{skill}</span>
+                  <select
+                    aria-label={`Verification tier for ${skill}`}
+                    value={tier}
+                    onChange={(e) => updateSkillVerificationTier(skill, e.target.value as SkillVerificationTier)}
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border cursor-pointer focus:outline-none ${tierMeta[tier].cls}`}
+                  >
+                    <option value="verified_work">Work</option>
+                    <option value="verified_academic">Academic</option>
+                    <option value="verified_certified">Certified</option>
+                    <option value="self_declared">Declared</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => removeCoreSkill(skill)}
+                    aria-label={`Remove ${skill}`}
+                    className="text-slate-400 hover:text-rose-400 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1484,7 +1601,7 @@ export const ProfileVault: React.FC = () => {
           </div>
 
           <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <input
                 type="text"
                 placeholder="Degree / Program (e.g. B.Sc. in Economics)"
@@ -1497,6 +1614,13 @@ export const ProfileVault: React.FC = () => {
                 placeholder="Institution / University"
                 value={newEduInstitution}
                 onChange={(e) => setNewEduInstitution(e.target.value)}
+                className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                type="text"
+                placeholder="Faculty / School (e.g. Faculty of Economics & Business)"
+                value={newEduFaculty}
+                onChange={(e) => setNewEduFaculty(e.target.value)}
                 className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -1515,23 +1639,39 @@ export const ProfileVault: React.FC = () => {
                 onChange={(e) => setNewEduGpa(e.target.value)}
                 className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
               />
-              <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Thesis / Capstone Topic (optional)"
+                value={newEduThesis}
+                onChange={(e) => setNewEduThesis(e.target.value)}
+                className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+              <input
+                type="text"
+                placeholder="Relevant Coursework / Subjects (comma-separated, e.g. Econometrics, Corporate Law, Pharmacology)"
+                value={newEduModules}
+                onChange={(e) => setNewEduModules(e.target.value)}
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer whitespace-nowrap px-1">
                 <input
-                  type="text"
-                  placeholder="Core modules (comma-separated)"
-                  value={newEduModules}
-                  onChange={(e) => setNewEduModules(e.target.value)}
-                  className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                  type="checkbox"
+                  checked={newEduRecentGrad}
+                  onChange={(e) => setNewEduRecentGrad(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-emerald-500"
                 />
-                <button
-                  type="button"
-                  onClick={addEducationItem}
-                  className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add</span>
-                </button>
-              </div>
+                <span>Student / Recent Graduate</span>
+              </label>
+              <button
+                type="button"
+                onClick={addEducationItem}
+                className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
             </div>
           </div>
 
@@ -1556,6 +1696,10 @@ export const ProfileVault: React.FC = () => {
                     : '';
                 const modulesList = Array.isArray(edu.modules) && edu.modules.length > 0
                   ? edu.modules
+                  : Array.isArray(edu.coursework) && edu.coursework.length > 0
+                  ? edu.coursework
+                  : Array.isArray(edu.relevant_subjects) && edu.relevant_subjects.length > 0
+                  ? edu.relevant_subjects
                   : (edu.field_of_study || edu.focus) &&
                     (edu.field_of_study || edu.focus) !== degreeTitle &&
                     (edu.field_of_study || edu.focus) !== edu.institution
@@ -1573,8 +1717,16 @@ export const ProfileVault: React.FC = () => {
                         {institutionLine && (
                           <div className="text-xs text-emerald-400 font-medium mt-0.5">{institutionLine}</div>
                         )}
+                        {edu.faculty && (
+                          <div className="text-[11px] text-slate-300 mt-0.5">Faculty: {edu.faculty}</div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 flex-shrink-0">
+                        {edu.is_recent_graduate && (
+                          <span className="text-[10px] font-semibold text-sky-300 bg-sky-950/60 border border-sky-800/70 px-2 py-0.5 rounded">
+                            Graduate / Student
+                          </span>
+                        )}
                         {dateBadge && (
                           <span className="text-[11px] text-slate-300 font-mono bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
                             {dateBadge}
@@ -1590,6 +1742,13 @@ export const ProfileVault: React.FC = () => {
                         </button>
                       </div>
                     </div>
+
+                    {edu.thesis_topic && (
+                      <div className="text-[11px] text-slate-300 bg-slate-900/70 border border-slate-800 px-2.5 py-1.5 rounded-lg">
+                        <span className="text-slate-400 font-semibold">Thesis / Capstone: </span>
+                        {edu.thesis_topic}
+                      </div>
+                    )}
 
                     {edu.gpa && (
                       <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-teal-300 bg-teal-950/40 border border-teal-800/50 px-2 py-0.5 rounded">
@@ -1744,6 +1903,8 @@ export const ProfileVault: React.FC = () => {
           </div>
         </div>
       )}
+      {/* LinkedIn Profile Optimizer (EN / KA) & Telegram Instant Alerts */}
+      <LinkedInAndTelegramPanel defaultRole={data.candidate.headline || ''} />
     </div>
   );
 };

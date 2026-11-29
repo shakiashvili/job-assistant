@@ -2,18 +2,10 @@
 
 import re
 from typing import Any, Dict, List, Optional, Tuple
-from .domain_taxonomy import detect_domain_from_text, normalize_domain_key
+from .domain_taxonomy import QA_TECH_NOISE_SKILLS, detect_domain_from_text, normalize_domain_key
 from .georgian_utils import localize_degree_ka, localize_skill_ka
 
-_QA_ONLY_SKILL_TOKENS = frozenset({
-    "playwright", "selenium", "cypress", "pytest", "vividus", "pom", "allure",
-    "testrail", "xray", "stlc", "smoke", "uat", "uat & retesting", "retesting",
-    "test evidence & retesting", "decision tables", "test plans", "test cases",
-    "regression testing", "manual testing", "qa automation", "appium", "junit",
-    "testng", "webdriver", "k6", "jmeter", "bdd", "cd", "ci/cd", "github actions",
-    "gitlab ci", "docker", "fastapi", "typescript", "postman", "rest api",
-    "json response validation", "chrome devtools", "qa",
-})
+_QA_ONLY_SKILL_TOKENS = QA_TECH_NOISE_SKILLS
 
 _TRANSFERABLE_SKILL_CUES = (
     "sql", "postgresql", "mysql", "python", "excel", "power bi", "tableau", "looker",
@@ -21,13 +13,15 @@ _TRANSFERABLE_SKILL_CUES = (
     "financial", "economics", "research", "reporting", "agile", "scrum", "jira",
     "git", "crm", "zendesk", "salesforce", "sap", "erp", "1c", "oris", "ifrs",
     "compliance", "legal", "communication", "project management", "sdlc",
+    "autocad", "revit", "haccp", "gmp", "figma", "photoshop", "pedagogy", "amadeus",
 )
 
 _TRANSFERABLE_BULLET_CUES = (
     "sql", "postgresql", "database", "data", "analy", "specification", "business",
     "financial", "calculation", "report", "python", "parsing", "requirements",
     "collaborated", "stakeholder", "process", "policy", "consistency", "rule",
-    "metric", "research", "document", "validation", "workflow",
+    "metric", "research", "document", "validation", "workflow", "client", "patient",
+    "student", "design", "budget", "contract", "compliance",
 )
 
 _QA_NOISE_BULLET_CUES = (
@@ -36,20 +30,66 @@ _QA_NOISE_BULLET_CUES = (
     "equivalence partitioning", "boundary value",
 )
 
+# Bilingual EN/KA verified academic competency extractors across all major university faculties
 _EDU_COMPETENCY_EXTRACTORS: Tuple[Tuple[str, str], ...] = (
     ("statistics", "Statistics"),
+    ("სტატისტიკ", "Statistics"),
     ("econometrics", "Econometrics"),
+    ("ეკონომეტრ", "Econometrics"),
     ("financial markets", "Financial Markets"),
-    ("macroeconomic policy", "Macroeconomic Policy"),
+    ("ფინანსური ბაზრ", "Financial Markets"),
+    ("macroeconomic", "Macroeconomic Policy"),
+    ("მაკროეკონომ", "Macroeconomic Policy"),
     ("empirical analysis", "Empirical Analysis"),
-    ("business process analysis", "Business Process Analysis"),
+    ("ემპირიულ", "Empirical Analysis"),
+    ("business process", "Business Process Analysis"),
+    ("ბიზნეს-პროცეს", "Business Process Analysis"),
     ("financial logic", "Financial Logic"),
     ("accounting", "Accounting"),
+    ("ბუღალტ", "Accounting"),
     ("finance", "Financial Analysis"),
+    ("ფინანს", "Financial Analysis"),
+    ("economics", "Economic Analysis"),
+    ("ეკონომიკ", "Economic Analysis"),
     ("public administration", "Public Administration"),
+    ("საჯარო მმართველ", "Public Administration"),
+    ("საჯარო ადმინისტრ", "Public Administration"),
     ("marketing", "Digital Marketing"),
+    ("მარკეტინგ", "Digital Marketing"),
     ("logistics", "Logistics"),
+    ("ლოჯისტიკ", "Logistics"),
     ("law", "Legal Research"),
+    ("სამართალ", "Legal Research"),
+    ("იურიდ", "Legal Research"),
+    ("medicine", "Clinical & Medical Sciences"),
+    ("სამედიცინო", "Clinical & Medical Sciences"),
+    ("მედიცინ", "Clinical & Medical Sciences"),
+    ("pharmacy", "Pharmacology & Pharmacy"),
+    ("ფარმაც", "Pharmacology & Pharmacy"),
+    ("biotech", "Biotechnology & Lab Analysis"),
+    ("ბიოტექ", "Biotechnology & Lab Analysis"),
+    ("civil engineering", "Civil & Structural Engineering"),
+    ("სამშენებლო", "Civil & Structural Engineering"),
+    ("architecture", "Architectural Design"),
+    ("არქიტექტურ", "Architectural Design"),
+    ("psychology", "Psychology & People Assessment"),
+    ("ფსიქოლოგ", "Psychology & People Assessment"),
+    ("pedagogy", "Pedagogy & Curriculum Design"),
+    ("პედაგოგ", "Pedagogy & Curriculum Design"),
+    ("განათლების", "Education & Academic Instruction"),
+    ("agriculture", "Agronomy & Food Science"),
+    ("აგრონომ", "Agronomy & Food Science"),
+    ("სურსათის", "Food Safety & HACCP"),
+    ("journalism", "Media & Communications"),
+    ("ჟურნალისტ", "Media & Communications"),
+    ("graphic design", "Visual & Graphic Design"),
+    ("დიზაინ", "Visual & Graphic Design"),
+    ("tourism", "Tourism & Hospitality Management"),
+    ("ტურიზმ", "Tourism & Hospitality Management"),
+    ("computer science", "Computer Science"),
+    ("კომპიუტერულ", "Computer Science"),
+    ("informatics", "Information Systems"),
+    ("ინფორმატიკ", "Information Systems"),
 )
 
 
@@ -136,11 +176,13 @@ def detect_vacancy_target_domain(
 
 
 def _extract_academic_skills_from_education(education: List[Dict[str, Any]]) -> List[str]:
-    """Extracts verified academic competencies explicitly written in the candidate's own education records."""
+    """Extracts verified academic competencies explicitly written in the candidate's own education records (EN + KA)."""
     if not education:
         return []
     blob = " ".join(
-        f"{e.get('degree', '')} {e.get('field_of_study', '')} {e.get('focus', '')} {' '.join(str(m) for m in (e.get('modules') or []))}"
+        f"{e.get('degree', '')} {e.get('faculty', '')} {e.get('field_of_study', '')} "
+        f"{e.get('focus', '')} {e.get('thesis_topic', '')} "
+        f"{' '.join(str(m) for m in (e.get('modules') or e.get('coursework') or e.get('relevant_subjects') or []))}"
         for e in education
         if isinstance(e, dict)
     ).lower()
@@ -151,6 +193,53 @@ def _extract_academic_skills_from_education(education: List[Dict[str, Any]]) -> 
     return found
 
 
+_DOMAIN_KA_MAP: Dict[str, str] = {
+    "data_analytics": "მონაცემთა და ბიზნეს-ანალიტიკა",
+    "finance_accounting": "ფინანსური და ეკონომიკური ანალიზი",
+    "banking_insurance": "საბანკო საქმე, დაკრედიტება და დაზღვევა",
+    "public_admin_legal": "სამართალი, შესაბამისობა და საჯარო ადმინისტრირება",
+    "customer_service": "მომხმარებელთა მომსახურება და კომუნიკაცია",
+    "receptionist_hospitality": "სტუმარმასპინძლობა და ადმინისტრაციული მხარდაჭერა",
+    "technical_support": "IT მხარდაჭერა და სისტემების ადმინისტრირება",
+    "healthcare_hospital": "ჯანდაცვის ადმინისტრირება და პაციენტთა კოორდინაცია",
+    "pharmacy_biotech": "ფარმაცია, ბიოტექნოლოგია და ლაბორატორიული ანალიზი",
+    "logistics_supply_chain": "ლოჯისტიკა, შესყიდვები და მიწოდების ჯაჭვი",
+    "marketing_growth": "ციფრული მარკეტინგი და ბრენდის განვითარება",
+    "media_design": "დიზაინი, მედია და ვიზუალური კომუნიკაცია",
+    "sales_bd": "გაყიდვები და ბიზნესის განვითარება",
+    "hr_recruiting": "ადამიანური რესურსები და ტალანტების შერჩევა",
+    "education_teaching": "განათლება, სწავლება და აკადემიური კოორდინაცია",
+    "engineering_construction": "ინჟინერია, არქიტექტურა და მშენებლობა",
+    "agriculture_food": "აგრონომია და სურსათის უვნებლობა",
+    "aviation_tourism": "ტურიზმი, მოგზაურობა და ავიაცია",
+    "software_engineering": "პროგრამული უზრუნველყოფის ინჟინერია",
+    "qa_tech": "ხარისხის უზრუნველყოფა (QA) და ტესტირება",
+}
+
+_DOMAIN_EN_MAP: Dict[str, str] = {
+    "data_analytics": "Data & Business Analytics",
+    "finance_accounting": "Finance, Accounting & Economic Analysis",
+    "banking_insurance": "Banking, Credit & Insurance Operations",
+    "public_admin_legal": "Legal, Compliance & Public Administration",
+    "customer_service": "Customer Operations & Client Support",
+    "receptionist_hospitality": "Front Office & Hospitality Operations",
+    "technical_support": "IT Support & Systems Troubleshooting",
+    "healthcare_hospital": "Healthcare Administration & Patient Coordination",
+    "pharmacy_biotech": "Pharmacy, Biotechnology & Lab Operations",
+    "logistics_supply_chain": "Logistics, Procurement & Supply Chain",
+    "marketing_growth": "Digital Marketing & Brand Growth",
+    "media_design": "Media, Creative & Visual Design",
+    "sales_bd": "Sales & Business Development",
+    "hr_recruiting": "Human Resources & Talent Acquisition",
+    "education_teaching": "Education, Teaching & Academic Coordination",
+    "engineering_construction": "Civil Engineering, Architecture & Construction",
+    "agriculture_food": "Agronomy, Agriculture & Food Safety",
+    "aviation_tourism": "Aviation, Travel & Tourism Operations",
+    "software_engineering": "Software Engineering & Web Systems",
+    "qa_tech": "Quality Assurance & Software Testing",
+}
+
+
 def _build_pivot_headline(
     *,
     target_domain: str,
@@ -159,7 +248,7 @@ def _build_pivot_headline(
     cv_language: str,
 ) -> str:
     """Builds a 100% truthful headline anchored to verified Education + transferable skills (zero fake titles)."""
-    top_tools = [s for s in transferable_skills if s.lower() in ("sql", "postgresql", "python", "excel", "power bi", "tableau")][:3]
+    top_tools = [s for s in transferable_skills if s.lower() in ("sql", "postgresql", "python", "excel", "power bi", "tableau", "autocad", "revit", "figma", "haccp", "ifrs", "1c", "oris", "sap", "amadeus")][:3]
     tools_suffix = f" ({', '.join(top_tools)})" if top_tools else ""
 
     primary_deg = ""
@@ -173,28 +262,12 @@ def _build_pivot_headline(
         deg_ka = localize_degree_ka(primary_deg) if primary_deg else ""
         if is_current_student and "მაგისტრი" in deg_ka:
             deg_ka = deg_ka.replace("მაგისტრი (M.Sc.)", "მაგისტრანტი").replace("მაგისტრი", "მაგისტრანტი")
-        domain_ka_map = {
-            "data_analytics": "მონაცემთა და ბიზნეს-ანალიტიკა",
-            "finance_accounting": "ფინანსური და ეკონომიკური ანალიზი",
-            "public_admin_legal": "საჯარო პოლიტიკა და ანალიტიკა",
-            "customer_service": "მომხმარებელთა მომსახურება და კომუნიკაცია",
-            "receptionist_hospitality": "მიმღები და ადმინისტრაციული მხარდაჭერა",
-            "technical_support": "IT მხარდაჭერა და სისტემების ადმინისტრირება",
-        }
-        dom_ka = domain_ka_map.get(target_domain, "ანალიტიკური და ოპერაციული მხარდაჭერა")
+        dom_ka = _DOMAIN_KA_MAP.get(target_domain, "პროფესიული და ოპერაციული მხარდაჭერა")
         if deg_ka:
             return f"{deg_ka} | {dom_ka}{tools_suffix}"
         return f"{dom_ka}{tools_suffix}"
 
-    domain_en_map = {
-        "data_analytics": "Data & Business Analytics",
-        "finance_accounting": "Finance & Economic Analysis",
-        "public_admin_legal": "Public Policy & Research Analysis",
-        "customer_service": "Customer Operations & Client Support",
-        "receptionist_hospitality": "Front Office & Administrative Operations",
-        "technical_support": "IT Support & Systems Troubleshooting",
-    }
-    dom_en = domain_en_map.get(target_domain, "Analytical & Operations Support")
+    dom_en = _DOMAIN_EN_MAP.get(target_domain, "Professional & Operations Support")
     if primary_deg:
         return f"{primary_deg} | {dom_en}{tools_suffix}"
     return f"{dom_en}{tools_suffix}"
@@ -237,7 +310,7 @@ def build_education_first_summary(
     work_history: List[Dict[str, Any]],
     cv_language: str,
 ) -> str:
-    """Generates a factual Education-first summary highlighting verified degrees + transferable skills."""
+    """Generates a factual, domain-adaptive Education-first summary grounded in verified degrees + competencies."""
     top_sk = skills[:6]
     edu_parts: List[str] = []
     for ed in (education or [])[:2]:
@@ -245,11 +318,13 @@ def build_education_first_summary(
             continue
         deg = str(ed.get("degree") or "").strip()
         inst = str(ed.get("institution") or "").strip()
+        fac = str(ed.get("faculty") or "").strip()
         if cv_language == "ka":
             deg = localize_degree_ka(deg)
             inst = localize_degree_ka(inst)
-        if deg and inst:
-            edu_parts.append(f"{deg} ({inst})")
+        inst_part = f"{inst} — {fac}" if (inst and fac) else (inst or fac)
+        if deg and inst_part:
+            edu_parts.append(f"{deg} ({inst_part})")
         elif deg:
             edu_parts.append(deg)
     edu_str = " და ".join(edu_parts) if cv_language == "ka" else " and ".join(edu_parts)
@@ -257,15 +332,27 @@ def build_education_first_summary(
     comp_str = ", ".join(work_comps)
 
     if cv_language == "ka":
+        dom_lbl_ka = _DOMAIN_KA_MAP.get(target_domain, "პროფესიული მიმართულება")
         sk_ka = ", ".join(localize_skill_ka(s) for s in top_sk)
-        edu_lead = f"აკადემიური განათლება — {edu_str}." if edu_str else "ძლიერი ანალიტიკური და აკადემიური მომზადება."
-        exp_clause = f" კომერციულ პროექტებში ({comp_str}) მიღებული პრაქტიკული გამოცდილება მონაცემთა ვალიდაციის, მოთხოვნების ანალიზისა და სტრუქტურირებული დოკუმენტაციის მიმართულებით." if comp_str else ""
-        return f"{edu_lead} პრაქტიკული კომპეტენციები მოიცავს: {sk_ka}.{exp_clause}"
+        edu_lead = f"აკადემიური განათლება — {edu_str}." if edu_str else f"მიზანმიმართული აკადემიური მომზადება ({dom_lbl_ka})."
+        exp_clause = (
+            f" პრაქტიკული გამოცდილება ({comp_str}) აძლიერებს გუნდური მუშაობის, სტრუქტურირებული დოკუმენტაციისა და მიზნობრივი ამოცანების შესრულების უნარებს."
+            if comp_str
+            else f" აკადემიური კვლევითი და პრაქტიკული მომზადება მიმართულია {dom_lbl_ka}-ის ამოცანების ეფექტურ შესრულებაზე."
+        )
+        sk_clause = f" ძირითადი კომპეტენციები მოიცავს: {sk_ka}." if sk_ka else ""
+        return f"{edu_lead}{sk_clause}{exp_clause}".strip()
 
+    dom_lbl_en = _DOMAIN_EN_MAP.get(target_domain, "professional operations")
     sk_en = ", ".join(top_sk)
-    edu_lead = f"Grounded in {edu_str} with strong quantitative and analytical training." if edu_str else "Analytical candidate with strong quantitative and structured problem-solving foundations."
-    exp_clause = f" Complemented by hands-on commercial experience at {comp_str} across data validation, requirements analysis, and structured reporting." if comp_str else ""
-    return f"{edu_lead} Core transferable competencies include {sk_en}.{exp_clause}"
+    edu_lead = f"Grounded in {edu_str} with strong academic training aligned to {dom_lbl_en}." if edu_str else f"Early-career candidate with academic training aligned to {dom_lbl_en}."
+    exp_clause = (
+        f" Complemented by practical experience at {comp_str} across structured documentation, analysis, and collaborative execution."
+        if comp_str
+        else f" Ready to apply verified coursework, projects, and core discipline standards in {dom_lbl_en}."
+    )
+    sk_clause = f" Verified competencies include {sk_en}." if sk_en else ""
+    return f"{edu_lead}{sk_clause}{exp_clause}".strip()
 
 
 def adapt_cv_for_vacancy(
@@ -282,10 +369,13 @@ def adapt_cv_for_vacancy(
     required_skills: Optional[List[str]] = None,
     cv_language: str = "en",
     cv_style: str = "tailored",
+    experience_years: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
-    Adapts CV domain framing, headline, skills, work-experience depth, and section order (Education-First)
-    when a candidate applies to a cross-domain role or public-sector/academic internship.
+    Adapts CV domain framing, headline, skills, work-experience depth, and section order (Education-First):
+    - Automatically enables `education_first = True` whenever a candidate has `< 1.0` year of commercial
+      experience (or empty `work_history`) and verified education across ALL editions and ALL sectors.
+    - When pivoting away from QA/Tech, strips QA-only noise while keeping non-IT specialist skills intact.
     """
     cand_ind = normalize_domain_key(candidate_industry)
     req_list = list(required_skills or [])
@@ -303,9 +393,19 @@ def adapt_cv_for_vacancy(
         and target_domain != cand_ind
         and not ({target_domain, cand_ind} <= {"qa_tech", "software_engineering"})
     )
-    education_first = bool(education) and cv_style == "tailored" and (
-        is_domain_pivot
-        or (is_internship and target_domain in ("data_analytics", "finance_accounting", "public_admin_legal"))
+    is_minimal_work_grad = (
+        not work_history
+        or (experience_years is not None and float(experience_years) < 1.0)
+    )
+    education_first = bool(education) and (
+        is_minimal_work_grad
+        or (
+            cv_style == "tailored"
+            and (
+                is_domain_pivot
+                or (is_internship and target_domain in ("data_analytics", "finance_accounting", "public_admin_legal", "banking_insurance", "education_teaching", "pharmacy_biotech"))
+            )
+        )
     )
 
     if not is_domain_pivot:
@@ -316,12 +416,24 @@ def adapt_cv_for_vacancy(
             "adapted_headline": candidate_headline,
             "adapted_skills": core_skills,
             "adapted_work_history": work_history,
-            "pivot_summary": "",
+            "pivot_summary": (
+                build_education_first_summary(
+                    target_domain=target_domain,
+                    education=education,
+                    skills=core_skills,
+                    work_history=work_history,
+                    cv_language=cv_language,
+                )
+                if (education_first and not work_history)
+                else ""
+            ),
         }
 
     req_low_set = {r.lower() for r in req_list}
     filtered_skills: List[str] = []
-    if target_domain != "qa_tech":
+    # Only strip QA-only noise when pivoting AWAY from QA/Software Engineering — never drop non-IT specialist skills!
+    pivoting_away_from_qa = cand_ind in ("qa_tech", "software_engineering") and target_domain not in ("qa_tech", "software_engineering")
+    if pivoting_away_from_qa:
         for sk in core_skills:
             sl = sk.lower().strip()
             if sl in req_low_set:
@@ -332,7 +444,10 @@ def adapt_cv_for_vacancy(
             if any(cue in sl for cue in _TRANSFERABLE_SKILL_CUES):
                 filtered_skills.append(sk)
     else:
-        filtered_skills = list(core_skills)
+        filtered_skills = [
+            sk for sk in core_skills
+            if sk.lower().strip() not in _QA_ONLY_SKILL_TOKENS or sk.lower().strip() in req_low_set or target_domain == "qa_tech"
+        ]
 
     # Prepend verified academic competencies strictly extracted from the candidate's own Education section
     acad_skills = _extract_academic_skills_from_education(education)

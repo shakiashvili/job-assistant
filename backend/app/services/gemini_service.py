@@ -1336,6 +1336,7 @@ class GeminiService:
         letter_language: Optional[str] = None,
         user_id: Optional[int] = None,
         adapted_cv_json: Optional[Dict[str, Any]] = None,
+        include_letters: bool = True,
     ) -> Dict[str, Any]:
         """
         Generates Top 1% ATS & Executive narratives via split prompts (`cv_tailor.txt` + `cover_letter_craft.txt`),
@@ -1367,6 +1368,8 @@ class GeminiService:
         }
 
         fallback_reason: Optional[str] = None
+        cv_out: Optional[Dict[str, Any]] = None
+        ltr_out: Optional[Dict[str, str]] = None
         if self.is_available:
             try:
                 cv_out = self._run_guarded_cv_tailor(
@@ -1382,39 +1385,55 @@ class GeminiService:
                     profile_ctx=profile_ctx,
                     user_id=user_id,
                 )
-                # Build Single Source of Truth adapted CV context for the Cover Letter step
-                ssot_cv = dict(adapted_cv_json) if isinstance(adapted_cv_json, dict) else {
-                    "skills": list(matched_skills[:12]),
-                    "work_history": [
-                        {
-                            "company": str(w.get("company") or ""),
-                            "role": str(w.get("role") or ""),
-                            "highlights": list(w.get("highlights") or [])[:3],
-                        }
-                        for w in (job_details.get("work_history") or [])[:3]
-                        if isinstance(w, dict)
-                    ],
-                    "education": list(job_details.get("education") or [])[:2],
-                }
-                if cv_out:
-                    ssot_cv["summary"] = cv_out["human_tone_summary"]
-                    if cv_out.get("headline_suggestion"):
-                        ssot_cv["headline"] = cv_out["headline_suggestion"]
-                ltr_out = self._run_guarded_letter_craft(
-                    job_details=job_details,
-                    skills_md=skills_md,
-                    job_excerpt=job_excerpt,
-                    ltr_title=ltr_title,
-                    ltr_company=ltr_company,
-                    industry=industry,
-                    top_skills=top_skills,
-                    ev=ev,
-                    candidate_name=candidate_name,
-                    target_letter_lang=target_letter_lang,
-                    profile_ctx=profile_ctx,
-                    user_id=user_id,
-                    adapted_cv_json=ssot_cv,
-                )
+                if include_letters:
+                    # Build Single Source of Truth adapted CV context for the Cover Letter step
+                    ssot_cv = dict(adapted_cv_json) if isinstance(adapted_cv_json, dict) else {
+                        "skills": list(matched_skills[:12]),
+                        "work_history": [
+                            {
+                                "company": str(w.get("company") or ""),
+                                "role": str(w.get("role") or ""),
+                                "highlights": list(w.get("highlights") or [])[:3],
+                            }
+                            for w in (job_details.get("work_history") or [])[:3]
+                            if isinstance(w, dict)
+                        ],
+                        "education": list(job_details.get("education") or [])[:2],
+                    }
+                    if cv_out:
+                        ssot_cv["summary"] = cv_out["human_tone_summary"]
+                        if cv_out.get("headline_suggestion"):
+                            ssot_cv["headline"] = cv_out["headline_suggestion"]
+                    ltr_out = self._run_guarded_letter_craft(
+                        job_details=job_details,
+                        skills_md=skills_md,
+                        job_excerpt=job_excerpt,
+                        ltr_title=ltr_title,
+                        ltr_company=ltr_company,
+                        industry=industry,
+                        top_skills=top_skills,
+                        ev=ev,
+                        candidate_name=candidate_name,
+                        target_letter_lang=target_letter_lang,
+                        profile_ctx=profile_ctx,
+                        user_id=user_id,
+                        adapted_cv_json=ssot_cv,
+                    )
+                if cv_out and not include_letters:
+                    return {
+                        "human_tone_summary": cv_out["human_tone_summary"],
+                        "headline_suggestion": cv_out.get("headline_suggestion", ""),
+                        "tailored_bullets": cv_out.get("tailored_bullets", {}),
+                        "ats_alignment_note": cv_out.get("ats_alignment_note", ""),
+                        "motivation_statement": "",
+                        "email_body": "",
+                        "cover_letter": "",
+                        "dou_motivational_letter": "",
+                        "generation_mode": "llm",
+                        "cv_generation_mode": "llm",
+                        "letter_generation_mode": "skipped",
+                        "fallback_reason": None,
+                    }
                 if cv_out and ltr_out:
                     return {
                         "human_tone_summary": cv_out["human_tone_summary"],
@@ -1426,16 +1445,24 @@ class GeminiService:
                         "cover_letter": ltr_out["cover_letter"],
                         "dou_motivational_letter": ltr_out["dou_motivational_letter"],
                         "generation_mode": "llm",
+                        "cv_generation_mode": "llm",
+                        "letter_generation_mode": "llm",
                         "fallback_reason": None,
                     }
-                fallback_reason = "llm_guard_or_incomplete_output"
+                fallback_reason = (
+                    "letter_guard_fallback_cv_ai_preserved"
+                    if (cv_out and not ltr_out)
+                    else "cv_guard_fallback_letter_ai_preserved"
+                    if (ltr_out and not cv_out)
+                    else "llm_guard_or_incomplete_output"
+                )
             except Exception as e:
                 logger.warning(f"Gemini narrative generation fallback: {e}")
                 fallback_reason = f"llm_error: {type(e).__name__}"
         else:
             fallback_reason = "no_api_key_configured"
 
-        # Zero-fabrication deterministic fallbacks via single consolidated narrative_fallback module
+        # Zero-fabrication deterministic fallbacks — preserve any valid AI component (never discard valid cv_out!)
         from .narrative_fallback import build_deterministic_narrative_pack
 
         work_companies = list(dict.fromkeys(
@@ -1447,26 +1474,19 @@ class GeminiService:
         req_list = [str(r) for r in (job_details.get("required_skills") or []) if str(r).strip()]
         sign_off_name = candidate_name if candidate_name and candidate_name != "Candidate" else ""
 
-        cv_pack = build_deterministic_narrative_pack(
-            lang=cv_language,
-            company=company,
-            title=title,
-            industry=industry,
-            matched_skills=matched_skills,
-            required_skills=req_list,
-            missing_skills=missing_skills,
-            work_companies=work_companies,
-            proof_bullets=proof_bullets,
-            edu_phrase=ev["edu_snippet"],
-            contact_footer=sign_off_name,
-        )
-        ltr_pack = (
-            cv_pack
-            if (target_letter_lang == cv_language and ltr_company == company and ltr_title == title)
+        cv_pack = (
+            {
+                "human_tone_summary": cv_out["human_tone_summary"],
+                "motivation_statement": "",
+                "email_body": "",
+                "cover_letter": "",
+                "dou_motivational_letter": "",
+            }
+            if cv_out
             else build_deterministic_narrative_pack(
-                lang=target_letter_lang,
-                company=ltr_company,
-                title=ltr_title,
+                lang=cv_language,
+                company=company,
+                title=title,
                 industry=industry,
                 matched_skills=matched_skills,
                 required_skills=req_list,
@@ -1477,16 +1497,50 @@ class GeminiService:
                 contact_footer=sign_off_name,
             )
         )
+        if not include_letters:
+            ltr_pack = {
+                "motivation_statement": "",
+                "email_body": "",
+                "cover_letter": "",
+                "dou_motivational_letter": "",
+            }
+        elif ltr_out:
+            ltr_pack = ltr_out
+        else:
+            ltr_pack = (
+                cv_pack
+                if (not cv_out and target_letter_lang == cv_language and ltr_company == company and ltr_title == title)
+                else build_deterministic_narrative_pack(
+                    lang=target_letter_lang,
+                    company=ltr_company,
+                    title=ltr_title,
+                    industry=industry,
+                    matched_skills=matched_skills,
+                    required_skills=req_list,
+                    missing_skills=missing_skills,
+                    work_companies=work_companies,
+                    proof_bullets=proof_bullets,
+                    edu_phrase=ev["edu_snippet"],
+                    contact_footer=sign_off_name,
+                )
+            )
+        overall_mode = (
+            "llm"
+            if (cv_out and (ltr_out or not include_letters))
+            else ("partial_llm" if (cv_out or ltr_out) else "deterministic_fallback")
+        )
         return {
-            "human_tone_summary": cv_pack["human_tone_summary"],
-            "headline_suggestion": "",
-            "tailored_bullets": {},
-            "ats_alignment_note": "",
+            "human_tone_summary": cv_out["human_tone_summary"] if cv_out else cv_pack["human_tone_summary"],
+            "headline_suggestion": cv_out.get("headline_suggestion", "") if cv_out else "",
+            "tailored_bullets": cv_out.get("tailored_bullets", {}) if cv_out else {},
+            "ats_alignment_note": cv_out.get("ats_alignment_note", "") if cv_out else "",
             "motivation_statement": ltr_pack["motivation_statement"],
             "email_body": ltr_pack["email_body"],
             "cover_letter": ltr_pack["cover_letter"],
             "dou_motivational_letter": ltr_pack["dou_motivational_letter"],
-            "generation_mode": "deterministic_fallback",
+            "generation_mode": overall_mode,
+            "cv_generation_mode": "llm" if cv_out else "deterministic_fallback",
+            "letter_generation_mode": "skipped" if not include_letters else ("llm" if ltr_out else "deterministic_fallback"),
             "fallback_reason": fallback_reason,
         }
 
@@ -1498,15 +1552,18 @@ class GeminiService:
         work_history: List[Dict[str, Any]],
         education: List[Dict[str, Any]],
         projects: List[Dict[str, Any]],
+        certifications: Optional[List[str]] = None,
         industry: str = "general_professional",
         user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Single-pass Georgian CV localization (headline, role titles, bullets, dates, degrees,
-        institutions, coursework, projects, skills) with post-generation language-purity check
-        (flags 5+ consecutive Latin prose words and retries once) plus full Georgian offline fallback.
+        faculty, institutions, coursework/modules, projects+highlights, certifications, skills)
+        with post-generation language-purity check (flags 5+ consecutive Latin prose words and retries once),
+        skipping already-Georgian bullets and preserving both `field_of_study` and `modules`.
         """
         from .georgian_utils import (
+            has_georgian_script,
             localize_bullet_ka,
             localize_date_ka,
             localize_degree_ka,
@@ -1517,14 +1574,26 @@ class GeminiService:
         )
         from .groundedness_guard import check_language_purity
 
-        det_headline = localize_role_title_ka(headline)
-        det_skills = [localize_skill_ka(s) for s in skills]
+        def _is_already_georgian(txt: str) -> bool:
+            s = (txt or "").strip()
+            if not s or not has_georgian_script(s):
+                return False
+            return not check_language_purity(s, "ka")
+
+        det_headline = headline if _is_already_georgian(headline) else localize_role_title_ka(headline)
+        det_skills = [s if _is_already_georgian(s) else localize_skill_ka(s) for s in skills]
+        det_certs = [
+            c if _is_already_georgian(c) else localize_education_text_ka(str(c))
+            for c in (certifications or [])
+            if str(c).strip()
+        ]
         det_work: List[Dict[str, Any]] = []
         for job in work_history:
             if not isinstance(job, dict):
                 continue
             j_copy = dict(job)
-            j_copy["role"] = localize_role_title_ka(str(job.get("role") or ""))
+            raw_role = str(job.get("role") or "")
+            j_copy["role"] = raw_role if _is_already_georgian(raw_role) else localize_role_title_ka(raw_role)
             if job.get("start_date"):
                 j_copy["start_date"] = localize_date_ka(str(job.get("start_date")))
             if job.get("end_date"):
@@ -1534,7 +1603,7 @@ class GeminiService:
             if job.get("location"):
                 j_copy["location"] = localize_location_ka(str(job.get("location")))
             j_copy["highlights"] = [
-                localize_bullet_ka(str(b), target_domain=industry)
+                str(b).strip() if _is_already_georgian(str(b)) else localize_bullet_ka(str(b), target_domain=industry)
                 for b in (job.get("highlights") or [])
                 if str(b).strip()
             ]
@@ -1548,6 +1617,8 @@ class GeminiService:
             e_copy["degree"] = localize_degree_ka(str(ed.get("degree") or ""))
             if ed.get("institution"):
                 e_copy["institution"] = localize_education_text_ka(str(ed.get("institution")))
+            if ed.get("faculty"):
+                e_copy["faculty"] = localize_education_text_ka(str(ed.get("faculty")))
             if ed.get("dates"):
                 e_copy["dates"] = localize_date_ka(str(ed.get("dates")))
             if ed.get("field_of_study"):
@@ -1564,7 +1635,11 @@ class GeminiService:
             if pr.get("dates"):
                 p_copy["dates"] = localize_date_ka(str(pr.get("dates")))
             if isinstance(pr.get("highlights"), list):
-                p_copy["highlights"] = [localize_bullet_ka(str(b), target_domain=industry) for b in pr["highlights"] if str(b).strip()]
+                p_copy["highlights"] = [
+                    str(b).strip() if _is_already_georgian(str(b)) else localize_bullet_ka(str(b), target_domain=industry)
+                    for b in pr["highlights"]
+                    if str(b).strip()
+                ]
             det_projects.append(p_copy)
 
         if not self.is_available:
@@ -1574,6 +1649,33 @@ class GeminiService:
                 "work_history": det_work,
                 "education": det_edu,
                 "projects": det_projects,
+                "certifications": det_certs,
+            }
+
+        # Skip LLM call entirely if every work/project/education item is already clean Georgian
+        needs_llm = any(
+            not _is_already_georgian(str(b))
+            for j in work_history
+            if isinstance(j, dict)
+            for b in (j.get("highlights") or [])
+        ) or any(
+            not _is_already_georgian(str(b))
+            for p in projects
+            if isinstance(p, dict)
+            for b in (p.get("highlights") or [])
+        ) or any(
+            not _is_already_georgian(str(e.get("degree") or ""))
+            for e in education
+            if isinstance(e, dict)
+        )
+        if not needs_llm:
+            return {
+                "headline": det_headline,
+                "skills": det_skills,
+                "work_history": det_work,
+                "education": det_edu,
+                "projects": det_projects,
+                "certifications": det_certs,
             }
 
         payload = {
@@ -1590,7 +1692,9 @@ class GeminiService:
                 {
                     "degree": str(e.get("degree") or ""),
                     "institution": str(e.get("institution") or ""),
-                    "details": str(e.get("field_of_study") or ", ".join(str(m) for m in (e.get("modules") or []))),
+                    "faculty": str(e.get("faculty") or ""),
+                    "details": str(e.get("field_of_study") or e.get("focus") or ""),
+                    "modules": [str(m) for m in (e.get("modules") or [])[:12]],
                 }
                 for e in education
             ],
@@ -1598,13 +1702,15 @@ class GeminiService:
                 {
                     "name": str(p.get("name") or p.get("title") or ""),
                     "description": str(p.get("description") or ""),
+                    "highlights": [str(b) for b in (p.get("highlights") or [])[:5]],
                 }
                 for p in projects
             ],
+            "certifications": [str(c) for c in (certifications or [])[:8]],
         }
         allowed_companies = [str(j.get("company") or "") for j in work_history if isinstance(j, dict)]
         try:
-            cv_tag, wrapped_cv = wrap_untrusted_input("cv_payload", json.dumps(payload, ensure_ascii=False), max_chars=9000)
+            cv_tag, wrapped_cv = wrap_untrusted_input("cv_payload", json.dumps(payload, ensure_ascii=False), max_chars=9500)
             base_prompt, p_ver = render_prompt_template(
                 "cv_localize_ka",
                 cv_tag=cv_tag,
@@ -1639,10 +1745,16 @@ class GeminiService:
                     self._clean_foreign_script(str(raw_sk[i]), "ka") if i < len(raw_sk) and str(raw_sk[i]).strip() else det_skills[i]
                     for i in range(len(det_skills))
                 ]
+                raw_certs = parsed.get("certifications") or []
+                out_certs = [
+                    self._clean_foreign_script(str(raw_certs[i]), "ka") if i < len(raw_certs) and str(raw_certs[i]).strip() else det_certs[i]
+                    for i in range(len(det_certs))
+                ]
                 raw_wh = parsed.get("work_history") or []
                 out_work: List[Dict[str, Any]] = []
                 for idx, job in enumerate(det_work):
                     j_copy = dict(job)
+                    orig_raw_b = list(work_history[idx].get("highlights") or []) if idx < len(work_history) and isinstance(work_history[idx], dict) else []
                     if idx < len(raw_wh) and isinstance(raw_wh[idx], dict):
                         loc_role = self._clean_foreign_script(str(raw_wh[idx].get("role") or ""), "ka")
                         if loc_role:
@@ -1652,6 +1764,10 @@ class GeminiService:
                         if isinstance(loc_b, list) and len(loc_b) == len(orig_b):
                             cleaned_b = []
                             for bi, b in enumerate(loc_b):
+                                # Preserve bullets that were already clean Georgian verbatim
+                                if bi < len(orig_raw_b) and _is_already_georgian(str(orig_raw_b[bi])):
+                                    cleaned_b.append(str(orig_raw_b[bi]).strip())
+                                    continue
                                 cand_b = self._clean_foreign_script(str(b), "ka") or orig_b[bi]
                                 if attempt == 1 and check_language_purity(cand_b, "ka", allowed_latin_terms=allowed_companies):
                                     cand_b = orig_b[bi]
@@ -1670,9 +1786,19 @@ class GeminiService:
                         loc_inst = self._clean_foreign_script(str(raw_edu[idx].get("institution") or ""), "ka")
                         if loc_inst:
                             e_copy["institution"] = loc_inst
+                        loc_fac = self._clean_foreign_script(str(raw_edu[idx].get("faculty") or ""), "ka")
+                        if loc_fac:
+                            e_copy["faculty"] = loc_fac
                         loc_det = self._clean_foreign_script(str(raw_edu[idx].get("details") or ""), "ka")
-                        if loc_det and not e_copy.get("modules"):
+                        if loc_det:
                             e_copy["field_of_study"] = loc_det
+                        loc_mods = raw_edu[idx].get("modules") or []
+                        if isinstance(loc_mods, list) and loc_mods:
+                            e_copy["modules"] = [
+                                self._clean_foreign_script(str(m), "ka")
+                                for m in loc_mods
+                                if str(m).strip()
+                            ]
                     out_edu.append(e_copy)
 
                 raw_proj = parsed.get("projects") or []
@@ -1684,8 +1810,17 @@ class GeminiService:
                         loc_desc = self._clean_foreign_script(str(raw_proj[idx].get("description") or ""), "ka")
                         if loc_name:
                             p_copy["name"] = loc_name
+                            if "title" in p_copy:
+                                p_copy["title"] = loc_name
                         if loc_desc:
                             p_copy["description"] = loc_desc
+                        orig_pb = list(p_copy.get("highlights") or [])
+                        loc_pb = raw_proj[idx].get("highlights") or []
+                        if isinstance(loc_pb, list) and len(loc_pb) == len(orig_pb):
+                            p_copy["highlights"] = [
+                                self._clean_foreign_script(str(b), "ka") or orig_pb[bi]
+                                for bi, b in enumerate(loc_pb)
+                            ]
                     out_proj.append(p_copy)
 
                 best_result = {
@@ -1694,12 +1829,13 @@ class GeminiService:
                     "work_history": out_work,
                     "education": out_edu,
                     "projects": out_proj,
+                    "certifications": out_certs,
                 }
                 # Post-generation language purity check across all localized fields (retry once if 5+ Latin words remain)
                 purity_blob = "\n".join(
                     [out_headline]
                     + [b for j in out_work for b in (j.get("highlights") or [])]
-                    + [f"{e.get('degree', '')} {e.get('institution', '')} {e.get('field_of_study', '')}" for e in out_edu]
+                    + [f"{e.get('degree', '')} {e.get('institution', '')} {e.get('faculty', '')} {e.get('field_of_study', '')}" for e in out_edu]
                 )
                 purity_violations = check_language_purity(purity_blob, "ka", allowed_latin_terms=allowed_companies)
                 if not purity_violations:
@@ -1717,6 +1853,7 @@ class GeminiService:
                 "work_history": det_work,
                 "education": det_edu,
                 "projects": det_projects,
+                "certifications": det_certs,
             }
         except Exception as err:
             logger.debug("Georgian CV localization fell back to deterministic glossary: %s", err)
@@ -1726,6 +1863,7 @@ class GeminiService:
                 "work_history": det_work,
                 "education": det_edu,
                 "projects": det_projects,
+                "certifications": det_certs,
             }
 
     def translate_bullets_to_georgian(self, bullets: List[str]) -> List[str]:

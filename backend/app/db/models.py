@@ -42,6 +42,10 @@ class User(SQLModel, table=True):
     is_active: bool = Field(default=True)
     is_admin: bool = Field(default=False)
     gmail_oauth_token: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(EncryptedJSON))
+    telegram_chat_id: Optional[str] = Field(default=None)
+    telegram_min_score: int = Field(default=80)
+    preferred_language: str = Field(default="en")
+    weekly_goals_json: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime = Field(default_factory=utc_now)
 
     # Relationships
@@ -262,6 +266,11 @@ class ApplicationTracker(SQLModel, table=True):
     follow_up_date: Optional[str] = None
     cv_pdf_path: Optional[str] = None
     cv_version_id: Optional[int] = Field(default=None, foreign_key="candidate_documents.id")
+    calendar_event_id: Optional[str] = Field(default=None)
+    prep_calendar_event_id: Optional[str] = Field(default=None)
+    rejection_stage: Optional[str] = Field(default=None)
+    rejection_reason: Optional[str] = Field(default=None)
+    offer_details: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
     cover_letter_text: Optional[str] = None
     jd_snapshot: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
     outcome: Optional[str] = None
@@ -509,6 +518,68 @@ class DigestDeliveryLog(SQLModel, table=True):
     sent_at: datetime = Field(default_factory=utc_now, index=True)
 
 
+class RefreshTokenSession(SQLModel, table=True):
+    """Persistent refresh-token rotation ledger enabling immediate logout revocation and reuse detection."""
+    __tablename__ = "refresh_token_sessions"
+    __table_args__ = (
+        Index("ix_refresh_sessions_user_family", "user_id", "family_id"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    token_jti: str = Field(unique=True, index=True, max_length=64)
+    family_id: str = Field(index=True, max_length=64)
+    expires_at: datetime = Field(index=True)
+    revoked_at: Optional[datetime] = Field(default=None, index=True)
+    replaced_by_jti: Optional[str] = Field(default=None, max_length=64)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class NetworkingContact(SQLModel, table=True):
+    """Recruiter, Hiring Manager, Referral & Alumni CRM entries scoped strictly per user."""
+    __tablename__ = "networking_contacts"
+    __table_args__ = (
+        Index("ix_networking_contacts_user_app", "user_id", "application_id"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    application_id: Optional[int] = Field(default=None, foreign_key="application_tracker.id", index=True)
+    name: str = Field(index=True)
+    role_title: str = Field(default="")
+    company: str = Field(default="", index=True)
+    contact_type: str = Field(default="RECRUITER")  # RECRUITER | HIRING_MANAGER | REFERRAL | ALUMNI
+    linkedin_url: Optional[str] = Field(default=None)
+    email: Optional[str] = Field(default=None)
+    status: str = Field(default="NEW")  # NEW | CONTACTED | REPLIED | REFERRED | CLOSED
+    last_contacted_at: Optional[datetime] = Field(default=None)
+    next_followup_at: Optional[datetime] = Field(default=None)
+    notes: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    created_at: datetime = Field(default_factory=utc_now, index=True)
+
+
+class AssessmentTask(SQLModel, table=True):
+    """Take-home assessment / case study copilot workspace linked to an application."""
+    __tablename__ = "assessment_tasks"
+    __table_args__ = (
+        Index("ix_assessment_tasks_user_app", "user_id", "application_id"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    application_id: int = Field(foreign_key="application_tracker.id", index=True)
+    title: str = Field(default="Take-Home Assessment")
+    brief_text: str = Field(default="", sa_column=Column(Text, nullable=False))
+    deadline_at: Optional[datetime] = Field(default=None, index=True)
+    checklist_json: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    edge_cases_json: List[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    rubric_json: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    submission_notes: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    calendar_event_id: Optional[str] = Field(default=None)
+    status: str = Field(default="NOT_STARTED")  # NOT_STARTED | IN_PROGRESS | SUBMITTED | REVIEWED
+    created_at: datetime = Field(default_factory=utc_now, index=True)
+
+
 # Canonical and backwards-compatible aliases
 Application = ApplicationTracker
 JobVacancy = JobPosting
@@ -548,6 +619,8 @@ def _cascade_delete_tracker_children(mapper, connection, target: ApplicationTrac
         )
         connection.execute(InterviewRound.__table__.delete().where(InterviewRound.application_id == target.id))
         connection.execute(ApplicationEvent.__table__.delete().where(ApplicationEvent.application_id == target.id))
+        connection.execute(NetworkingContact.__table__.delete().where(NetworkingContact.application_id == target.id))
+        connection.execute(AssessmentTask.__table__.delete().where(AssessmentTask.application_id == target.id))
 
 
 @event.listens_for(JobPosting, "before_delete")

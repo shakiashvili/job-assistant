@@ -87,8 +87,8 @@ def parse_portal_published_at(raw_val: Any) -> Tuple[Optional[datetime], Optiona
         dt = parse_vacancy_published_date(s)
         if dt is not None:
             return dt, dt.date().isoformat()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Could not parse vacancy published date %r: %s", raw_val, exc)
     return None, None
 
 _COMPANY_LOCATION_BLACKLIST = {
@@ -794,6 +794,15 @@ class BasePortalScraper:
         timeout: float = 6.0,
         headers: Optional[Dict[str, str]] = None,
     ) -> Optional[httpx.Response]:
+        from urllib.parse import urljoin
+        from ..audit_service import validate_safe_external_url
+
+        try:
+            validate_safe_external_url(url, require_dns=True)
+        except ValueError as ssrf_err:
+            logger.warning("[%s] Blocked unsafe scraper URL %s: %s", self.portal_name, url, ssrf_err)
+            return None
+
         merged_headers = {**self.DEFAULT_HEADERS, **(headers or {})}
         sem = self._get_host_semaphore(url)
         for attempt in range(1, self.max_retries + 1):
@@ -801,13 +810,26 @@ class BasePortalScraper:
                 async with sem:
                     if self.rate_limit_delay_sec > 0:
                         await asyncio.sleep(self.rate_limit_delay_sec)
+                    current_url = url
+                    response: Optional[httpx.Response] = None
                     async with httpx.AsyncClient(
                         headers=merged_headers,
-                        follow_redirects=True,
+                        follow_redirects=False,
                         timeout=timeout,
                         verify=get_shared_ssl_context(),
                     ) as client:
-                        response = await client.get(url)
+                        for _hop in range(5):
+                            validate_safe_external_url(current_url, require_dns=True)
+                            response = await client.get(current_url)
+                            if response.status_code in (301, 302, 303, 307, 308):
+                                loc = response.headers.get("location", "")
+                                if not loc:
+                                    return None
+                                current_url = urljoin(current_url, loc)
+                                continue
+                            break
+                if response is None:
+                    return None
                 if response.status_code == 200:
                     return response
                 if response.status_code in (401, 403, 404):
@@ -819,6 +841,9 @@ class BasePortalScraper:
                     await asyncio.sleep(wait_s)
                     continue
                 logger.debug("[%s] HTTP %d on %s (attempt %d)", self.portal_name, response.status_code, url, attempt)
+            except ValueError as ssrf_err:
+                logger.warning("[%s] Blocked unsafe redirect for %s: %s", self.portal_name, url, ssrf_err)
+                return None
             except Exception as e:
                 logger.debug("[%s] Network fetch attempt %d failed for %s: %s", self.portal_name, attempt, url, e)
         return None

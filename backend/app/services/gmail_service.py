@@ -28,12 +28,38 @@ from datetime import UTC
 logger = logging.getLogger(__name__)
 
 GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/gmail.send",
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 GOOGLE_WORKSPACE_SCOPES = GMAIL_SCOPES
+
+
+def _persist_refreshed_google_token(user: Optional[User], creds: Any) -> None:
+    """Persists refreshed Google OAuth access_token and expiry back into the user's DB record."""
+    if not user or user.id is None or not getattr(creds, "token", None):
+        return
+    try:
+        from sqlmodel import Session
+        from ..db.database import engine
+
+        updated_tok = dict(user.gmail_oauth_token or {})
+        updated_tok["access_token"] = creds.token
+        if getattr(creds, "refresh_token", None):
+            updated_tok["refresh_token"] = creds.refresh_token
+        if getattr(creds, "expiry", None):
+            updated_tok["expiry"] = creds.expiry.isoformat()
+        user.gmail_oauth_token = updated_tok
+        with Session(engine) as db:
+            db_user = db.get(User, user.id)
+            if db_user:
+                db_user.gmail_oauth_token = updated_tok
+                db.add(db_user)
+                db.commit()
+    except Exception as exc:
+        logger.debug("Could not persist refreshed Google OAuth token: %s", exc)
 
 
 class GmailService:
@@ -732,18 +758,47 @@ class GmailService:
         start_iso: Optional[str] = None,
         duration_minutes: int = 45,
         attendee_email: Optional[str] = None,
+        invite_recruiter: bool = False,
+        time_zone: str = "Asia/Tbilisi",
+        existing_event_id: Optional[str] = None,
+        create_prep_reminder: bool = False,
+        existing_prep_event_id: Optional[str] = None,
+        prep_topics: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
-        Creates a Google Calendar event using connected Google OAuth tokens (when calendar.events scope is authorized)
-        and always returns a pre-filled Google Calendar popup link as an instant universal fallback.
+        Creates or updates a Google Calendar interview event using the user's IANA time_zone (never hardcoded UTC Z),
+        keeps recruiter invitations strictly opt-in, sets 30m & 10m popup reminders, and optionally schedules
+        a T-24h 'Interview Prep & Mock Drill' 45-minute reminder block.
         """
+        from datetime import timedelta
+
+        safe_tz = (time_zone or "Asia/Tbilisi").strip() or "Asia/Tbilisi"
         start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes)
+        local_start_str = start_dt.strftime("%Y-%m-%dT%H:%M:%S")
+        local_end_str = end_dt.strftime("%Y-%m-%dT%H:%M:%S")
         template_url = self.build_google_calendar_template_url(
             summary=summary,
             description=description,
             location=location,
-            start_iso=start_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+            start_iso=local_start_str,
             duration_minutes=duration_minutes,
+        )
+
+        prep_start_dt = start_dt - timedelta(hours=24)
+        prep_end_dt = prep_start_dt + timedelta(minutes=45)
+        topics_line = ", ".join(prep_topics[:6]) if prep_topics else "Company dossier, STAR stories, and key JD requirements"
+        prep_summary = f"Interview Prep & Mock Drill: {summary.replace('Interview: ', '').strip()}"
+        prep_desc = (
+            f"T-24h focused prep block for {summary}.\n"
+            f"Focus topics: {topics_line}\n"
+            f"{description}"
+        ).strip()
+        prep_template_url = self.build_google_calendar_template_url(
+            summary=prep_summary,
+            description=prep_desc,
+            location="",
+            start_iso=prep_start_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+            duration_minutes=45,
         )
 
         token_dict = (user.gmail_oauth_token if user else None) or {}
@@ -758,12 +813,16 @@ class GmailService:
                 "created_in_google_calendar": False,
                 "oauth_connected": False,
                 "needs_oauth": True,
-                "event_id": None,
+                "event_id": existing_event_id,
+                "prep_event_id": existing_prep_event_id,
                 "html_link": template_url,
                 "google_calendar_template_url": template_url,
-                "start_iso": start_dt.isoformat(),
-                "end_iso": end_dt.isoformat(),
-                "message": "Google OAuth is not connected yet — open the pre-filled Google Calendar link or connect your Google account in Settings.",
+                "prep_html_link": prep_template_url if create_prep_reminder else None,
+                "start_iso": local_start_str,
+                "end_iso": local_end_str,
+                "time_zone": safe_tz,
+                "invite_recruiter": invite_recruiter,
+                "message": "Google OAuth is not connected yet — open the pre-filled Google Calendar link or connect your Google account.",
             }
 
         try:
@@ -781,44 +840,87 @@ class GmailService:
             )
             if creds.expired and creds.refresh_token:
                 creds.refresh(Request())
+                _persist_refreshed_google_token(user, creds)
 
             service = build("calendar", "v3", credentials=creds, cache_discovery=False)
-            start_rfc = start_dt.isoformat() + ("Z" if start_dt.tzinfo is None else "")
-            end_rfc = end_dt.isoformat() + ("Z" if end_dt.tzinfo is None else "")
             event_body: Dict[str, Any] = {
                 "summary": summary,
                 "description": description or "Scheduled via TalentFlow AI",
-                "start": {"dateTime": start_rfc},
-                "end": {"dateTime": end_rfc},
+                "start": {"dateTime": local_start_str, "timeZone": safe_tz},
+                "end": {"dateTime": local_end_str, "timeZone": safe_tz},
+                "reminders": {
+                    "useDefault": False,
+                    "overrides": [
+                        {"method": "popup", "minutes": 30},
+                        {"method": "popup", "minutes": 10},
+                    ],
+                },
             }
             if location:
                 event_body["location"] = location
-            if attendee_email and "@" in attendee_email:
+            if invite_recruiter and attendee_email and "@" in attendee_email:
                 event_body["attendees"] = [{"email": attendee_email}]
 
-            created = service.events().insert(calendarId="primary", body=event_body).execute()
+            def _upsert_event(body: Dict[str, Any], event_id: Optional[str]) -> Dict[str, Any]:
+                if event_id:
+                    try:
+                        return service.events().update(calendarId="primary", eventId=event_id, body=body).execute()
+                    except Exception as upd_err:
+                        logger.debug("Calendar update fallback to insert for %s: %s", event_id, upd_err)
+                return service.events().insert(calendarId="primary", body=body).execute()
+
+            created = _upsert_event(event_body, existing_event_id)
+            prep_event_id_out: Optional[str] = existing_prep_event_id
+            prep_html_out: Optional[str] = None
+            if create_prep_reminder:
+                prep_body: Dict[str, Any] = {
+                    "summary": prep_summary,
+                    "description": prep_desc,
+                    "start": {"dateTime": prep_start_dt.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": safe_tz},
+                    "end": {"dateTime": prep_end_dt.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": safe_tz},
+                    "reminders": {
+                        "useDefault": False,
+                        "overrides": [{"method": "popup", "minutes": 15}],
+                    },
+                }
+                prep_created = _upsert_event(prep_body, existing_prep_event_id)
+                prep_event_id_out = prep_created.get("id")
+                prep_html_out = prep_created.get("htmlLink") or prep_template_url
+
             return {
                 "created_in_google_calendar": True,
                 "oauth_connected": True,
                 "needs_oauth": False,
                 "event_id": created.get("id"),
+                "prep_event_id": prep_event_id_out,
                 "html_link": created.get("htmlLink") or template_url,
                 "google_calendar_template_url": template_url,
-                "start_iso": start_dt.isoformat(),
-                "end_iso": end_dt.isoformat(),
-                "message": "Interview added directly to your Google Calendar.",
+                "prep_html_link": prep_html_out,
+                "start_iso": local_start_str,
+                "end_iso": local_end_str,
+                "time_zone": safe_tz,
+                "invite_recruiter": invite_recruiter,
+                "message": (
+                    "Interview & T-24h prep reminder synced to your Google Calendar."
+                    if create_prep_reminder
+                    else "Interview synced to your Google Calendar."
+                ),
             }
         except Exception as exc:
-            logger.warning("Google Calendar API insert fallback to template link: %s", exc)
+            logger.warning("Google Calendar API upsert fallback to template link: %s", exc)
             return {
                 "created_in_google_calendar": False,
                 "oauth_connected": True,
                 "needs_oauth": "insufficient" in str(exc).lower() or "scope" in str(exc).lower(),
-                "event_id": None,
+                "event_id": existing_event_id,
+                "prep_event_id": existing_prep_event_id,
                 "html_link": template_url,
                 "google_calendar_template_url": template_url,
-                "start_iso": start_dt.isoformat(),
-                "end_iso": end_dt.isoformat(),
+                "prep_html_link": prep_template_url if create_prep_reminder else None,
+                "start_iso": local_start_str,
+                "end_iso": local_end_str,
+                "time_zone": safe_tz,
+                "invite_recruiter": invite_recruiter,
                 "error": str(exc),
                 "message": "Could not write via Calendar API automatically (re-authorize Google Calendar scope or use the quick Google Calendar link).",
             }

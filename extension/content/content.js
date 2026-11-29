@@ -101,6 +101,9 @@
     return (
       document.querySelector(".jobs-easy-apply-modal") ||
       document.querySelector('[data-automation-id="applyFlowPage"]') ||
+      document.querySelector(".ashby-application-form-container") ||
+      document.querySelector('[data-ui="application-form"]') ||
+      document.querySelector("#hrgov-application-form, .application-wizard-step") ||
       document.querySelector('[role="dialog"] form') ||
       document.querySelector("form") ||
       document.body
@@ -368,30 +371,95 @@
     const hud = document.createElement("div");
     hud.id = "ai-job-assistant-hud";
     hud.className = "minimized";
-    hud.innerHTML = `
-      <div class="hud-header" id="tf-hud-toggle">
-        <div class="hud-title">
-          <span class="hud-status-dot" id="tf-hud-dot"></span>
-          <span>TalentFlow Copilot</span>
-        </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <span style="font-size:11px; color:#94a3b8;" id="tf-hud-chevron">▲</span>
-          <button type="button" id="tf-hud-close" title="Hide HUD" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:12px;padding:0 2px;">×</button>
-        </div>
-      </div>
-      <div class="hud-body">
-        <div class="blocker-alert" id="tf-hud-warn" style="display:none;"></div>
-        <div class="hud-meta" id="tf-hud-meta">
-          Portal: <b id="tf-hud-portal"></b> · Human-in-the-Loop active
-        </div>
-        <button class="hud-btn-primary" id="tf-hud-fill-btn">Analyze, Build CV &amp; Fill</button>
-        <button class="hud-btn-secondary" id="tf-hud-step-btn">Fill Current Modal Step</button>
-        <button class="hud-btn-secondary" id="tf-hud-applied-btn" style="margin-top:4px; border-color:#10b981; color:#6ee7b7;">✅ Mark Applied (Tracker)</button>
-      </div>
-    `;
+
+    // Build HUD purely with safe DOM APIs (zero innerHTML usage)
+    const header = document.createElement("div");
+    header.className = "hud-header";
+    header.id = "tf-hud-toggle";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "hud-title";
+    const dot = document.createElement("span");
+    dot.className = "hud-status-dot";
+    dot.id = "tf-hud-dot";
+    const titleSpan = document.createElement("span");
+    titleSpan.textContent = "TalentFlow Copilot";
+    titleWrap.appendChild(dot);
+    titleWrap.appendChild(titleSpan);
+
+    const ctrlWrap = document.createElement("div");
+    ctrlWrap.style.display = "flex";
+    ctrlWrap.style.alignItems = "center";
+    ctrlWrap.style.gap = "6px";
+    const chevron = document.createElement("span");
+    chevron.id = "tf-hud-chevron";
+    chevron.style.fontSize = "11px";
+    chevron.style.color = "#94a3b8";
+    chevron.textContent = "▲";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.id = "tf-hud-close";
+    closeBtn.title = "Hide HUD";
+    closeBtn.style.background = "none";
+    closeBtn.style.border = "none";
+    closeBtn.style.color = "#94a3b8";
+    closeBtn.style.cursor = "pointer";
+    closeBtn.style.fontSize = "12px";
+    closeBtn.style.padding = "0 2px";
+    closeBtn.textContent = "×";
+    ctrlWrap.appendChild(chevron);
+    ctrlWrap.appendChild(closeBtn);
+    header.appendChild(titleWrap);
+    header.appendChild(ctrlWrap);
+
+    const body = document.createElement("div");
+    body.className = "hud-body";
+
+    const warnDiv = document.createElement("div");
+    warnDiv.className = "blocker-alert";
+    warnDiv.id = "tf-hud-warn";
+    warnDiv.style.display = "none";
+
+    const metaDiv = document.createElement("div");
+    metaDiv.className = "hud-meta";
+    metaDiv.id = "tf-hud-meta";
+    metaDiv.appendChild(document.createTextNode("Portal: "));
+    const portalBold = document.createElement("b");
+    portalBold.id = "tf-hud-portal";
+    portalBold.textContent = detectPortal().toUpperCase();
+    metaDiv.appendChild(portalBold);
+    metaDiv.appendChild(document.createTextNode(" · Human-in-the-Loop active"));
+
+    const fillBtn = document.createElement("button");
+    fillBtn.type = "button";
+    fillBtn.className = "hud-btn-primary";
+    fillBtn.id = "tf-hud-fill-btn";
+    fillBtn.textContent = "Autofill Form & Prepare Tailored CV";
+
+    const stepBtn = document.createElement("button");
+    stepBtn.type = "button";
+    stepBtn.className = "hud-btn-secondary";
+    stepBtn.id = "tf-hud-step-btn";
+    stepBtn.textContent = "Fill Current Modal Step";
+
+    const appliedBtn = document.createElement("button");
+    appliedBtn.type = "button";
+    appliedBtn.className = "hud-btn-secondary";
+    appliedBtn.id = "tf-hud-applied-btn";
+    appliedBtn.style.marginTop = "4px";
+    appliedBtn.style.borderColor = "#10b981";
+    appliedBtn.style.color = "#6ee7b7";
+    appliedBtn.textContent = "Mark Applied (Tracker)";
+
+    body.appendChild(warnDiv);
+    body.appendChild(metaDiv);
+    body.appendChild(fillBtn);
+    body.appendChild(stepBtn);
+    body.appendChild(appliedBtn);
+
+    hud.appendChild(header);
+    hud.appendChild(body);
     document.body.appendChild(hud);
-    const portalBadgeEl = document.getElementById("tf-hud-portal");
-    if (portalBadgeEl) portalBadgeEl.textContent = detectPortal().toUpperCase();
 
     document.getElementById("tf-hud-close")?.addEventListener("click", (e) => {
       e.stopPropagation();

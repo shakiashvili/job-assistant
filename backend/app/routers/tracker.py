@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, status, Query, Response
@@ -42,7 +43,9 @@ class SendEmailRequest(BaseModel):
 
 
 class PrepareInterviewRequest(BaseModel):
-    round_type: str = Field(default="HR_SCREEN", description="HR_SCREEN, TECH_INTERVIEW, FINAL_ROUND, SYSTEM_DESIGN")
+    round_type: str = Field(default="HR_SCREEN", description="HR_SCREEN, ASSESSMENT_CASE, TECH_INTERVIEW, CULTURAL_FIT, FINAL_ROUND")
+    language: str = Field(default="auto", pattern="^(auto|en|ka)$")
+    force_refresh: bool = False
 
 
 class UpdateInterviewNotesRequest(BaseModel):
@@ -53,6 +56,7 @@ class UpdateInterviewNotesRequest(BaseModel):
 class MockInterviewAnswerRequest(BaseModel):
     question_id: int
     answer_text: str = Field(..., min_length=5, max_length=6000)
+    language: str = Field(default="auto", pattern="^(auto|en|ka)$")
 
 
 class CalendarEventRequest(BaseModel):
@@ -62,6 +66,10 @@ class CalendarEventRequest(BaseModel):
     description: Optional[str] = None
     location: Optional[str] = None
     attendee_email: Optional[str] = None
+    invite_recruiter: bool = False
+    time_zone: str = Field(default="Asia/Tbilisi", max_length=64)
+    create_prep_reminder: bool = True
+    prep_topics: Optional[List[str]] = None
 
 
 class CreateInterviewReflectionRequest(BaseModel):
@@ -383,8 +391,41 @@ def prepare_for_interview(
         round_type=req.round_type,
         session=session,
         user=current_user,
+        language=req.language,
+        force_refresh=req.force_refresh,
     )
     return brief
+
+
+@router.get("/{app_id}/interview-cheat-sheet.pdf")
+def download_interview_cheat_sheet_pdf(
+    app_id: str,
+    round_type: str = Query(default="HR_SCREEN", max_length=40),
+    language: str = Query(default="auto", pattern="^(auto|en|ka)$"),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Exports a crisp 1-page printable PDF Interview Prep Cheat Sheet for the target round."""
+    from ..services.assessment_service import build_interview_cheat_sheet_pdf
+
+    app_tracker = get_or_create_app_tracker(app_id, session, current_user=current_user)
+    brief = interview_service.prepare_interview(
+        application=app_tracker,
+        round_type=round_type,
+        session=session,
+        user=current_user,
+        language=language,
+    )
+    pdf_bytes = build_interview_cheat_sheet_pdf(brief)
+    safe_round = re.sub(r"[^A-Za-z0-9_-]+", "_", round_type)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="Interview_Cheat_Sheet_{app_id}_{safe_round}.pdf"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/{app_id}/interviews")
@@ -448,6 +489,7 @@ def submit_mock_interview_answer(
         answer_text=req.answer_text,
         session=session,
         user=current_user,
+        language=req.language,
     )
 
 
@@ -691,12 +733,12 @@ def create_interview_calendar_event(
             is_guest=False,
         )
 
-    event_summary = req.summary or f"Interview: {item.role} at {item.company}"
+    event_summary = req.summary or f"Interview ({item.status}): {item.role} at {item.company}"
     event_desc = req.description or (
-        f"Role: {item.role}\nCompany: {item.company}\nPortal: {item.portal}\n"
+        f"Role: {item.role}\nCompany: {item.company}\nStage: {item.status}\nPortal: {item.portal}\n"
         f"{f'Job URL: {item.url}' if item.url else ''}"
     ).strip()
-    return gmail_service.create_calendar_event(
+    res = gmail_service.create_calendar_event(
         user=current_user,
         summary=event_summary,
         description=event_desc,
@@ -704,7 +746,24 @@ def create_interview_calendar_event(
         start_iso=req.interview_date or item.interview_date,
         duration_minutes=req.duration_minutes,
         attendee_email=req.attendee_email or item.recruiter_email,
+        invite_recruiter=req.invite_recruiter,
+        time_zone=req.time_zone,
+        existing_event_id=item.calendar_event_id,
+        create_prep_reminder=req.create_prep_reminder,
+        existing_prep_event_id=item.prep_calendar_event_id,
+        prep_topics=req.prep_topics,
     )
+    if res.get("event_id") or res.get("prep_event_id"):
+        tracker_store.update(
+            app_id,
+            ApplicationUpdate(
+                calendar_event_id=res.get("event_id") or item.calendar_event_id,
+                prep_calendar_event_id=res.get("prep_event_id") or item.prep_calendar_event_id,
+            ),
+            user_id=current_user.id,
+            is_guest=False,
+        )
+    return res
 
 
 class GmailSyncRequest(BaseModel):
@@ -814,3 +873,109 @@ def generate_followup_draft(
     else:
         draft["gmail_draft_saved"] = False
     return draft
+
+
+class RejectionFeedbackRequest(BaseModel):
+    stage: str = Field(default="Interview", max_length=80)
+    reason: str = Field(default="", max_length=600)
+    language: str = Field(default="en", pattern="^(en|ka)$")
+    push_gap_skills: List[str] = Field(default_factory=list)
+
+
+class OfferCounterRequest(BaseModel):
+    offered_salary: str = Field(default="", max_length=120)
+    target_salary: str = Field(default="", max_length=120)
+    rationale: str = Field(default="", max_length=600)
+    language: str = Field(default="en", pattern="^(en|ka)$")
+
+
+@router.post("/{app_id}/rejection-feedback-draft")
+def create_rejection_postmortem_and_draft(
+    app_id: str,
+    req: RejectionFeedbackRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Records rejection stage/reason, generates a polite EN/KA feedback request email, and pushes gap skills into Action Plans."""
+    from ..services.gmail_sync_service import build_rejection_feedback_draft
+    from ..services.plan_service import _build_dynamic_skill_roadmap
+    from ..db.models import SkillActionPlan
+
+    try:
+        item = tracker_store.get_by_id(app_id, user_id=current_user.id, is_guest=False)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Application {app_id} not found")
+
+    tracker_store.update(
+        app_id,
+        ApplicationUpdate(
+            status="Rejected",
+            rejection_stage=req.stage,
+            rejection_reason=req.reason,
+        ),
+        user_id=current_user.id,
+        is_guest=False,
+    )
+    added_plans: List[str] = []
+    if req.push_gap_skills and current_user.id is not None:
+        existing_plans = session.exec(
+            select(SkillActionPlan).where(SkillActionPlan.user_id == current_user.id)
+        ).all()
+        existing_names = {(p.skill_name or "").strip().lower() for p in existing_plans}
+        for raw_skill in req.push_gap_skills[:5]:
+            clean_sk = str(raw_skill or "").strip()
+            if clean_sk and clean_sk.lower() not in existing_names:
+                rm = _build_dynamic_skill_roadmap(clean_sk, role=item.role or "Specialist")
+                session.add(
+                    SkillActionPlan(
+                        user_id=current_user.id,
+                        skill_name=rm["skill_name"],
+                        category=rm["category"],
+                        days_to_learn=rm["days_to_learn"],
+                        milestones=rm["milestones"],
+                        is_completed=False,
+                    )
+                )
+                existing_names.add(clean_sk.lower())
+                added_plans.append(clean_sk)
+        if added_plans:
+            session.commit()
+
+    draft = build_rejection_feedback_draft(item, current_user, stage=req.stage, language=req.language)
+    draft["added_action_plans"] = added_plans
+    return draft
+
+
+@router.post("/{app_id}/offer-counter-draft")
+def create_offer_counter_draft(
+    app_id: str,
+    req: OfferCounterRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Generates a polite EN/KA counter-offer negotiation email grounded in the application offer details."""
+    from ..services.gmail_sync_service import build_offer_counter_draft
+
+    try:
+        item = tracker_store.get_by_id(app_id, user_id=current_user.id, is_guest=False)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Application {app_id} not found")
+
+    if req.offered_salary:
+        tracker_store.update(
+            app_id,
+            ApplicationUpdate(salary_offered=req.offered_salary),
+            user_id=current_user.id,
+            is_guest=False,
+        )
+    return build_offer_counter_draft(
+        item,
+        current_user,
+        offered_salary=req.offered_salary,
+        target_salary=req.target_salary,
+        rationale=req.rationale,
+        language=req.language,
+    )

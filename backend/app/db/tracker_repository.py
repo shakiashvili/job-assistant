@@ -34,11 +34,14 @@ UI_TO_DB_STATUS = {
     "Applied": "APPLIED",
     "Submitted": "APPLIED",
     "Assessment": "ASSESSMENT",
+    "Assessment / Case": "ASSESSMENT",
     "HR Screening": "HR_SCREEN",
     "Interview": "HR_SCREEN",
     "Interviewing": "HR_SCREEN",
     "Technical Interview": "TECH_INTERVIEW",
+    "Technical / Role Interview": "TECH_INTERVIEW",
     "Final Interview": "FINAL_INTERVIEW",
+    "Cultural Fit / Final Round": "FINAL_INTERVIEW",
     "Offer": "OFFER",
     "Rejected": "REJECTED",
     "Withdrawn": "WITHDRAWN",
@@ -55,11 +58,11 @@ DB_TO_UI_STATUS = {
     "READY_TO_APPLY": "Ready to Apply",
     "SUBMITTED": "Applied",
     "APPLIED": "Applied",
-    "ASSESSMENT": "Assessment",
+    "ASSESSMENT": "Assessment / Case",
     "HR_SCREEN": "HR Screening",
     "INTERVIEW": "HR Screening",
-    "TECH_INTERVIEW": "Technical Interview",
-    "FINAL_INTERVIEW": "Final Interview",
+    "TECH_INTERVIEW": "Technical / Role Interview",
+    "FINAL_INTERVIEW": "Cultural Fit / Final Round",
     "OFFER": "Offer",
     "REJECTED": "Rejected",
     "WITHDRAWN": "Withdrawn",
@@ -130,10 +133,16 @@ class TrackerRepository:
             company_reviews=None,
             jd_snapshot=snap or None,
             cv_pdf_url=rec.custom_cv_path or rec.cv_pdf_path or None,
-            cv_version_id=rec.cv_version_id,
+            cv_version_id=rec.cv_version_id or (app_tracker.cv_version_id if app_tracker else None),
+            calendar_event_id=app_tracker.calendar_event_id if app_tracker else None,
+            prep_calendar_event_id=app_tracker.prep_calendar_event_id if app_tracker else None,
+            rejection_stage=app_tracker.rejection_stage if app_tracker else None,
+            rejection_reason=app_tracker.rejection_reason if app_tracker else None,
+            offer_details=app_tracker.offer_details if app_tracker else None,
             cover_letter_text=rec.cover_letter_text or rec.cover_letter or None,
             variant_used="tailored",
             applied_date=rec.applied_at.strftime("%Y-%m-%d") if rec.applied_at else None,
+            updated_at=rec.updated_at.isoformat() if rec.updated_at else None,
             outcome=rec.outcome,
             notes=rec.cover_letter_text or (job.match_rationale if job else ""),
         )
@@ -725,8 +734,20 @@ class TrackerRepository:
             if item_update.outcome is not None:
                 rec.outcome = item_update.outcome
 
-            # Store per-user company/title mutations strictly on ApplicationTracker (never overwrite shared JobPosting!)
+            # Store per-user company/title & lifecycle metadata strictly on ApplicationTracker
             if app_t:
+                if item_update.cv_version_id is not None:
+                    app_t.cv_version_id = item_update.cv_version_id
+                if item_update.calendar_event_id is not None:
+                    app_t.calendar_event_id = item_update.calendar_event_id
+                if item_update.prep_calendar_event_id is not None:
+                    app_t.prep_calendar_event_id = item_update.prep_calendar_event_id
+                if item_update.rejection_stage is not None:
+                    app_t.rejection_stage = item_update.rejection_stage
+                if item_update.rejection_reason is not None:
+                    app_t.rejection_reason = item_update.rejection_reason
+                if item_update.offer_details is not None:
+                    app_t.offer_details = item_update.offer_details
                 if item_update.company is not None:
                     app_t.company_name = item_update.company
                 if item_update.role is not None:

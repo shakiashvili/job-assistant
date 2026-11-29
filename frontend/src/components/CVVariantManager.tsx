@@ -24,14 +24,17 @@ import {
   patchCvVersion,
   deleteCvVersion,
   downloadAuthorizedFile,
-  BACKEND_ORIGIN,
+  exportCoverLetterFile,
 } from '../services/api';
 import { DbJobPosting, CVVersionItem, BulletDiffItem, ATSParseReport } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
+import { CVLiveMatchAndABPanel } from './GrowthWidgets';
 
 export const CVVariantManager: React.FC = () => {
+  const { lang } = useLanguage();
   const [myCvs, setMyCvs] = useState<Array<{ filename: string; url: string; ext: string; size_kb: number }>>([]);
   const [uploading, setUploading] = useState(false);
-  const [cvLanguage, setCvLanguage] = useState<'en' | 'ka'>('en');
+  const [cvLanguage, setCvLanguage] = useState<'en' | 'ka'>(lang);
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
   const [targetRole, setTargetRole] = useState('');
   const [targetCompany, setTargetCompany] = useState('');
@@ -66,8 +69,14 @@ export const CVVariantManager: React.FC = () => {
   const [editHeadline, setEditHeadline] = useState('');
   const [editSkillsText, setEditSkillsText] = useState('');
   const [editWorkBulletsText, setEditWorkBulletsText] = useState('');
+  const [editEducationText, setEditEducationText] = useState('');
+  const [editProjectsText, setEditProjectsText] = useState('');
+  const [editCertificationsText, setEditCertificationsText] = useState('');
+  const [editLanguagesText, setEditLanguagesText] = useState('');
   const [editCoverLetter, setEditCoverLetter] = useState('');
   const [editMotivationalLetter, setEditMotivationalLetter] = useState('');
+  const [includeLettersForGeneric, setIncludeLettersForGeneric] = useState(false);
+  const [exportingLetterFmt, setExportingLetterFmt] = useState<string | null>(null);
   const [compareVersionId, setCompareVersionId] = useState<number | null>(null);
   const [isSavingVersion, setIsSavingVersion] = useState(false);
   const [copiedLetter, setCopiedLetter] = useState(false);
@@ -75,7 +84,12 @@ export const CVVariantManager: React.FC = () => {
   const [downloadBanner, setDownloadBanner] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const outputRef = useRef<HTMLDivElement | null>(null);
+  const letterPreviewRef = useRef<HTMLDivElement | null>(null);
   const activeVersionIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCvLanguage(lang);
+  }, [lang]);
 
   useEffect(() => {
     loadInitial();
@@ -106,6 +120,30 @@ export const CVVariantManager: React.FC = () => {
       })
       .join('\n\n');
     setEditWorkBulletsText(formattedWork);
+    const eduArr = Array.isArray(sec.education) ? sec.education : [];
+    const formattedEdu = eduArr
+      .map((e: any) => {
+        const mods = Array.isArray(e.modules) && e.modules.length > 0 ? e.modules.join(', ') : (e.field_of_study || '');
+        return [e.degree || '', e.institution || '', e.faculty || '', e.dates || '', e.gpa || '', mods]
+          .join(' | ')
+          .replace(/(?:\s*\|\s*)+$/, '');
+      })
+      .filter(Boolean)
+      .join('\n');
+    setEditEducationText(formattedEdu);
+    const projArr = Array.isArray(sec.projects) ? sec.projects : [];
+    const formattedProj = projArr
+      .map((p: any) => {
+        const hdr = `${p.title || p.name || ''} | ${p.organization || ''} | ${p.dates || ''}`.trim();
+        const pb = (Array.isArray(p.highlights) ? p.highlights : []).map((b: string) => `- ${b}`).join('\n');
+        return pb ? `${hdr}\n${pb}` : hdr;
+      })
+      .filter(Boolean)
+      .join('\n\n');
+    setEditProjectsText(formattedProj);
+    const certArr = Array.isArray(sec.certifications) ? sec.certifications : [];
+    setEditCertificationsText(certArr.map((c: any) => String(c || '').trim()).filter(Boolean).join('\n'));
+    setEditLanguagesText(String(sec.languages_line || ''));
     setEditCoverLetter(String(ver.cover_letter ?? sec.cover_letter ?? ''));
     setEditMotivationalLetter(String(ver.motivational_letter ?? sec.motivational_letter ?? ''));
   };
@@ -212,6 +250,7 @@ export const CVVariantManager: React.FC = () => {
     setDownloadBanner(null);
     try {
       const selectedJob = jobsList.find((j) => String(j.id) === selectedJobId);
+      const shouldIncludeLetters = edition === 'tailored' ? true : includeLettersForGeneric;
       const res = await generateCvEdition({
         edition,
         target_role: edition === 'tailored' ? targetRole || selectedJob?.title : undefined,
@@ -219,6 +258,7 @@ export const CVVariantManager: React.FC = () => {
         job_description: edition === 'tailored' ? (customJobDescription || selectedJob?.description_raw || '') : '',
         job_url: edition === 'tailored' ? (customJobUrl || selectedJob?.url || undefined) : undefined,
         cv_language: cvLanguage,
+        include_letters: shouldIncludeLetters,
       });
       setGeneratedOutput({
         edition: res.edition,
@@ -236,8 +276,8 @@ export const CVVariantManager: React.FC = () => {
         ats_parse_report: res.ats_parse_report || (res.cv_sections?.ats_parse_report as ATSParseReport | undefined),
         matched_skills: res.matched_skills || [],
         missing_skills: res.missing_skills || [],
-        generation_mode: (res as any).generation_mode,
-        fallback_reason: (res as any).fallback_reason ?? null,
+        generation_mode: res.generation_mode,
+        fallback_reason: res.fallback_reason ?? null,
       });
 
       const versionsRes = await fetchCvVersions().catch(() => ({ items: [] as CVVersionItem[] }));
@@ -258,18 +298,47 @@ export const CVVariantManager: React.FC = () => {
         setStatusError(warnings.join(' | '));
       }
 
+      const hasLetters = Boolean((res.cover_letter || res.motivational_letter || '').trim());
       setDownloadBanner(
-        downloadedOk
-          ? `Downloaded ${res.docx_filename}! Both Word (.docx) and PDF links + Studio version are ready below.`
-          : `Generated ${res.docx_filename}! Use the Word (.docx) or PDF download buttons below.`
+        hasLetters
+          ? (downloadedOk
+              ? `Downloaded ${res.docx_filename}! Your tailored Cover Letter & Motivational Letter are ready below (plus Word/PDF downloads).`
+              : `Generated ${res.docx_filename}! Your tailored Cover Letter & Motivational Letter are ready below.`)
+          : (downloadedOk
+              ? `Downloaded ${res.docx_filename}! Both Word (.docx) and PDF links + Studio version are ready below.`
+              : `Generated ${res.docx_filename}! Use the Word (.docx) or PDF download buttons below.`)
       );
       setTimeout(() => {
-        outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 100);
+        (hasLetters ? letterPreviewRef.current || outputRef.current : outputRef.current)?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      }, 120);
     } catch (err: any) {
       setStatusError(err.message || 'Could not generate CV edition. Make sure CV / skills.md is uploaded.');
     } finally {
       setGeneratingKey(null);
+    }
+  };
+
+  const handleExportLetter = async (letterText: string, fmt: 'docx' | 'pdf', titleHint?: string, companyHint?: string) => {
+    const clean = (letterText || '').trim();
+    if (!clean) return;
+    setExportingLetterFmt(fmt);
+    setStatusError(null);
+    try {
+      const exported = await exportCoverLetterFile({
+        letter_text: clean,
+        title: titleHint || generatedOutput?.title || activeVersion?.target_role || 'Cover Letter',
+        company: companyHint || generatedOutput?.company || activeVersion?.target_company || '',
+        format: fmt,
+        cv_language: cvLanguage,
+      });
+      await triggerCrossOriginDownload(exported.url, exported.filename);
+    } catch (err: any) {
+      setStatusError(err?.message || `Failed to export cover letter as .${fmt}`);
+    } finally {
+      setExportingLetterFmt(null);
     }
   };
 
@@ -301,6 +370,49 @@ export const CVVariantManager: React.FC = () => {
           bullets,
         };
       });
+      const nextEducation = editEducationText
+        .split('\n')
+        .map((ln) => ln.trim())
+        .filter(Boolean)
+        .map((ln) => {
+          const p = ln.split('|').map((x) => x.trim());
+          const mods = (p[5] || '')
+            .split(',')
+            .map((m) => m.trim())
+            .filter(Boolean);
+          return {
+            degree: p[0] || '',
+            institution: p[1] || '',
+            faculty: p[2] || '',
+            dates: p[3] || '',
+            gpa: p[4] || '',
+            modules: mods,
+            field_of_study: mods.join(', '),
+          };
+        });
+      const nextProjects = editProjectsText
+        .split(/\n\s*\n/)
+        .map((blk) => blk.trim())
+        .filter(Boolean)
+        .map((blk) => {
+          const lines = blk.split('\n');
+          const hdr = (lines[0] || '').split('|').map((x) => x.trim());
+          const bullets = lines
+            .slice(1)
+            .map((l) => l.replace(/^[-•*]\s*/, '').trim())
+            .filter(Boolean);
+          return {
+            title: hdr[0] || '',
+            organization: hdr[1] || '',
+            dates: hdr[2] || '',
+            highlights: bullets,
+          };
+        });
+      const nextCertifications = editCertificationsText
+        .split('\n')
+        .map((c) => c.trim())
+        .filter(Boolean);
+
       const updated = await patchCvVersion(activeVersion.id, {
         target_role: editHeadline || activeVersion.target_role || '',
         language: cvLanguage,
@@ -312,6 +424,10 @@ export const CVVariantManager: React.FC = () => {
           summary: editSummary,
           skills: parsedSkills,
           work_history: nextWork.length > 0 ? nextWork : (activeVersion.structured_json?.work_history || []),
+          education: nextEducation.length > 0 ? nextEducation : (activeVersion.structured_json?.education || []),
+          projects: nextProjects.length > 0 ? nextProjects : (activeVersion.structured_json?.projects || []),
+          certifications: nextCertifications,
+          languages_line: editLanguagesText.trim() || activeVersion.structured_json?.languages_line || '',
         },
       });
       setCvVersions((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
@@ -468,20 +584,20 @@ export const CVVariantManager: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={`${BACKEND_ORIGIN}${generatedOutput.docx_url}`}
-              download={generatedOutput.docx_filename}
+            <button
+              type="button"
+              onClick={() => triggerCrossOriginDownload(generatedOutput.docx_url, generatedOutput.docx_filename)}
               className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
             >
               Download Word (.docx)
-            </a>
-            <a
-              href={`${BACKEND_ORIGIN}${generatedOutput.pdf_url}`}
-              download={generatedOutput.pdf_filename}
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerCrossOriginDownload(generatedOutput.pdf_url, generatedOutput.pdf_filename)}
               className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-500 text-white font-semibold"
             >
               Download PDF
-            </a>
+            </button>
           </div>
         </div>
       )}
@@ -542,15 +658,14 @@ export const CVVariantManager: React.FC = () => {
                   <div className="text-[11px] text-slate-400 mt-1">{cv.size_kb} KB</div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <a
-                    href={`${BACKEND_ORIGIN}${cv.url}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => triggerCrossOriginDownload(cv.url, cv.filename)}
                     className="p-2 rounded-lg bg-slate-900 hover:bg-emerald-700 text-slate-300 hover:text-white border border-slate-800 transition-colors"
                     title="Download CV"
                   >
                     <Download className="w-3.5 h-3.5" />
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteCv(cv.filename)}
@@ -603,6 +718,15 @@ export const CVVariantManager: React.FC = () => {
               <h3 className="text-base font-bold text-white">{title}</h3>
               <p className="text-xs text-slate-400 leading-relaxed">{desc}</p>
             </div>
+            <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeLettersForGeneric}
+                onChange={(e) => setIncludeLettersForGeneric(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
+              />
+              <span>{isKa ? 'სამოტივაციო წერილის დამატებაც' : 'Also generate Cover Letter (optional)'}</span>
+            </label>
             <button
               type="button"
               onClick={() => handleGenerate(key)}
@@ -698,8 +822,8 @@ export const CVVariantManager: React.FC = () => {
             <Sparkles className="w-4 h-4" />
             <span>
               {generatingKey === 'tailored'
-                ? isKa ? 'Word, PDF და წერილი იქმნება...' : 'Generating Package...'
-                : isKa ? 'ვაკანსიაზე მორგებული Word (.docx) + წერილი' : 'Build Job Word (.docx) + Letter'}
+                ? isKa ? 'CV და სამოტივაციო წერილი იქმნება...' : 'Generating CV + Cover Letter...'
+                : isKa ? 'ვაკანსიაზე მორგებული CV + სამოტივაციო წერილი' : 'Build Tailored CV + Cover Letter'}
             </span>
           </button>
         </div>
@@ -754,7 +878,8 @@ export const CVVariantManager: React.FC = () => {
             </div>
           )}
 
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          {(generatedOutput.cover_letter || generatedOutput.motivational_letter) && (
+          <div ref={letterPreviewRef} className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <button
@@ -780,14 +905,48 @@ export const CVVariantManager: React.FC = () => {
                   Motivational Letter (Portal / DOU)
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={copyCoverLetter}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs text-slate-300 border border-slate-700 self-start sm:self-auto"
-              >
-                {copiedLetter ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedLetter ? 'Copied Letter!' : 'Copy Active Letter'}</span>
-              </button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={copyCoverLetter}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs text-slate-300 border border-slate-700"
+                >
+                  {copiedLetter ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedLetter ? 'Copied Letter!' : 'Copy Active Letter'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingLetterFmt !== null}
+                  onClick={() =>
+                    handleExportLetter(
+                      letterTab === 'motivational'
+                        ? generatedOutput.motivational_letter || generatedOutput.cover_letter
+                        : generatedOutput.cover_letter,
+                      'docx'
+                    )
+                  }
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-600 text-xs text-white font-semibold disabled:opacity-50"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>{exportingLetterFmt === 'docx' ? 'Exporting...' : 'Letter .docx'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingLetterFmt !== null}
+                  onClick={() =>
+                    handleExportLetter(
+                      letterTab === 'motivational'
+                        ? generatedOutput.motivational_letter || generatedOutput.cover_letter
+                        : generatedOutput.cover_letter,
+                      'pdf'
+                    )
+                  }
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 font-semibold disabled:opacity-50"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>{exportingLetterFmt === 'pdf' ? 'Exporting...' : 'Letter .pdf'}</span>
+                </button>
+              </div>
             </div>
             <div className="text-xs font-semibold text-slate-400">
               Email Subject: <code className="text-emerald-300">{generatedOutput.subject}</code>
@@ -798,6 +957,7 @@ export const CVVariantManager: React.FC = () => {
                 : generatedOutput.cover_letter}
             </pre>
           </div>
+          )}
 
           {/* Honest Vacancy Alignment: Matched Verified Skills vs Missing Requirements (never fabricated) */}
           {((generatedOutput.matched_skills && generatedOutput.matched_skills.length > 0) ||
@@ -1079,6 +1239,58 @@ export const CVVariantManager: React.FC = () => {
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
                   />
                 </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                    Education (one per line: Degree | University | Faculty | Dates | GPA | Coursework/Subjects)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={editEducationText}
+                    onChange={(e) => setEditEducationText(e.target.value)}
+                    placeholder="M.Sc. in Economics | Tbilisi State University (TSU) | Faculty of Economics | 2026 - Present | 3.9/4.0 | Statistics, Econometrics"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                      Projects (Title | Org | Dates + - bullets)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={editProjectsText}
+                      onChange={(e) => setEditProjectsText(e.target.value)}
+                      placeholder="Academic Research Project | TSU | 2025&#10;- Analyzed macroeconomic dataset..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                        Certifications (one per line)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editCertificationsText}
+                        onChange={(e) => setEditCertificationsText(e.target.value)}
+                        placeholder="ACCA FA&#10;Google Data Analytics"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                        Languages
+                      </label>
+                      <input
+                        type="text"
+                        value={editLanguagesText}
+                        onChange={(e) => setEditLanguagesText(e.target.value)}
+                        placeholder="Georgian: Native | English: C1"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
@@ -1114,7 +1326,41 @@ export const CVVariantManager: React.FC = () => {
                   >
                     {isSavingVersion ? 'Re-rendering...' : 'Save & Re-Render PDF + Word'}
                   </button>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {editCoverLetter.trim() && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={exportingLetterFmt !== null}
+                          onClick={() =>
+                            handleExportLetter(
+                              editCoverLetter,
+                              'docx',
+                              activeVersion.target_role || undefined,
+                              activeVersion.target_company || undefined
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-white text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          Export Letter .docx
+                        </button>
+                        <button
+                          type="button"
+                          disabled={exportingLetterFmt !== null}
+                          onClick={() =>
+                            handleExportLetter(
+                              editCoverLetter,
+                              'pdf',
+                              activeVersion.target_role || undefined,
+                              activeVersion.target_company || undefined
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-800 text-amber-100 border border-amber-700 text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          Export Letter .pdf
+                        </button>
+                      </>
+                    )}
                     {activeVersion.docx_url && (
                       <button
                         type="button"
@@ -1159,7 +1405,7 @@ export const CVVariantManager: React.FC = () => {
                       title="CV Live Preview"
                       srcDoc={activeVersion.rendered_html}
                       className="w-full h-full min-h-[420px] border-0"
-                      sandbox="allow-same-origin"
+                      sandbox=""
                     />
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-slate-400 p-6">
@@ -1167,6 +1413,15 @@ export const CVVariantManager: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </div>
+              {/* Live ATS Keyword Match Heatmap & CV A/B Callback Analytics */}
+              <div className="lg:col-span-2 pt-2">
+                <CVLiveMatchAndABPanel
+                  versionId={activeVersion?.id}
+                  jobTitle={targetRole || activeVersion?.target_role || ''}
+                  jobDescription={customJobDescription}
+                  liveText={`${editHeadline} ${editSummary} ${editSkillsText} ${editWorkBulletsText} ${editEducationText} ${editProjectsText}`}
+                />
               </div>
             </div>
           )}

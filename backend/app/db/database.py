@@ -132,6 +132,7 @@ def delete_job_posting_cascade(session: Session, job: JobPosting) -> None:
     """Safely deletes child references before deleting a JobPosting."""
     from sqlmodel import delete
     from sqlalchemy import select as sa_select
+    from .models import AssessmentTask, NetworkingContact
 
     with session.no_autoflush:
         if job.id is not None:
@@ -145,6 +146,8 @@ def delete_job_posting_cascade(session: Session, job: JobPosting) -> None:
             )
             session.exec(delete(InterviewRound).where(InterviewRound.application_id.in_(tracker_ids_subq)))
             session.exec(delete(ApplicationEvent).where(ApplicationEvent.application_id.in_(tracker_ids_subq)))
+            session.exec(delete(AssessmentTask).where(AssessmentTask.application_id.in_(tracker_ids_subq)))
+            session.exec(delete(NetworkingContact).where(NetworkingContact.application_id.in_(tracker_ids_subq)))
             session.exec(delete(UserJobMatch).where(UserJobMatch.job_posting_id == job.id))
             session.exec(delete(SavedJob).where(SavedJob.job_posting_id == job.id))
             session.exec(delete(Notification).where(Notification.job_posting_id == job.id))

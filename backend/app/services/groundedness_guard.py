@@ -98,6 +98,20 @@ BANNED_CLICHES = (
     "cutting-edge",
 )
 
+BANNED_CLICHES_KA = (
+    "დინამიურ გარემოში",
+    "შედეგზე ორიენტირებული გუნდური მოთამაშე",
+    "სინერგია",
+    "მაქსიმალურად მოტივირებული და შრომისმოყვარე",
+    "დაუყოვნებლივ ჩავერთვები",
+)
+
+_HIGH_SIGNAL_TOOLS_TO_VERIFY = (
+    "kubernetes", "terraform", "sap", "salesforce", "autocad", "revit", "haccp",
+    "ifrs", "1c", "oris", "power bi", "tableau", "playwright", "selenium", "cypress",
+    "pytorch", "tensorflow", "amadeus", "sabre", "opera pms", "zendesk",
+)
+
 _FIRST_PERSON_RE = re.compile(r"\b(?:i|my|me|mine|myself)\b", re.IGNORECASE)
 
 
@@ -125,7 +139,50 @@ def check_groundedness(generated_text: str, profile: Dict[str, Any], company: st
         if pct not in allowed_percents:
             violations.append(f"Unverified percentage metric: '{pct}%'")
 
+    # Verify high-signal specialized tools/frameworks claimed in generated text exist in profile/education
+    for tool in _HIGH_SIGNAL_TOOLS_TO_VERIFY:
+        if re.search(rf"\b{re.escape(tool)}\b", text_low) and tool not in allowed_blob:
+            violations.append(f"Unverified specialized skill/tool claimed: '{tool}'")
+
     return violations
+
+
+def _check_language_style_rules(
+    text: str,
+    low: str,
+    *,
+    field_name: str,
+    profile: Dict[str, Any],
+    company: str,
+    candidate_name: str,
+    lang: str,
+) -> List[str]:
+    issues: List[str] = []
+    if lang == "en":
+        for phrase in BANNED_OPENINGS:
+            if phrase in low:
+                issues.append(f"{field_name}: banned AI opening '{phrase}'")
+        for phrase in BANNED_CLOSINGS:
+            if phrase in low:
+                issues.append(f"{field_name}: banned AI closing '{phrase}'")
+        for cliche in BANNED_CLICHES:
+            if re.search(rf"\b{re.escape(cliche)}\b", low):
+                issues.append(f"{field_name}: banned AI cliché '{cliche}'")
+        if field_name == "human_tone_summary" and _FIRST_PERSON_RE.search(low):
+            issues.append("human_tone_summary: contains first-person pronoun")
+        return issues
+
+    if lang == "ka":
+        for ka_cliche in BANNED_CLICHES_KA:
+            if ka_cliche in low:
+                issues.append(f"{field_name}: banned Georgian AI cliché '{ka_cliche}'")
+        allowed_terms = [company, candidate_name]
+        for w in (profile.get("work_history") or []):
+            if isinstance(w, dict) and w.get("company"):
+                allowed_terms.append(str(w.get("company")))
+        purity_issues = check_language_purity(text, target_language="ka", allowed_latin_terms=allowed_terms)
+        issues.extend(f"{field_name}: {p}" for p in purity_issues)
+    return issues
 
 
 def validate_generated_narrative(
@@ -146,26 +203,17 @@ def validate_generated_narrative(
     if not low.strip():
         return violations
 
-    if lang == "en":
-        for phrase in BANNED_OPENINGS:
-            if phrase in low:
-                violations.append(f"{field_name}: banned AI opening '{phrase}'")
-        for phrase in BANNED_CLOSINGS:
-            if phrase in low:
-                violations.append(f"{field_name}: banned AI closing '{phrase}'")
-        for cliche in BANNED_CLICHES:
-            if re.search(rf"\b{re.escape(cliche)}\b", low):
-                violations.append(f"{field_name}: banned AI cliché '{cliche}'")
-        if field_name == "human_tone_summary" and _FIRST_PERSON_RE.search(low):
-            violations.append("human_tone_summary: contains first-person pronoun")
-
-    if lang == "ka":
-        allowed_terms = [company, candidate_name]
-        for w in (profile.get("work_history") or []):
-            if isinstance(w, dict) and w.get("company"):
-                allowed_terms.append(str(w.get("company")))
-        purity_issues = check_language_purity(text, target_language="ka", allowed_latin_terms=allowed_terms)
-        violations.extend(f"{field_name}: {p}" for p in purity_issues)
+    violations.extend(
+        _check_language_style_rules(
+            text,
+            low,
+            field_name=field_name,
+            profile=profile,
+            company=company,
+            candidate_name=candidate_name,
+            lang=lang,
+        )
+    )
 
     clean_name = (candidate_name or "").strip()
     if (

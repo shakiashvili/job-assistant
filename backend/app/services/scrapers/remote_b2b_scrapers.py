@@ -229,6 +229,140 @@ class RemoteOkScraper(BasePortalScraper):
         return _sort_newest(results)[:30]
 
 
+class WeWorkRemotelyScraper(BasePortalScraper):
+    """Live Global Remote Scraper using WeWorkRemotely's public RSS XML feed."""
+
+    portal_name = "weworkremotely.com"
+    RSS_URL = "https://weworkremotely.com/remote-jobs.rss"
+
+    def _parse_rss(
+        self, xml_text: str, domain_keywords: Optional[List[str]], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        soup = BeautifulSoup(xml_text, "html.parser")
+        results: List[Dict[str, Any]] = []
+        for item in soup.find_all("item")[:80]:
+            raw_title = item.find("title").get_text(" ", strip=True) if item.find("title") else ""
+            if not raw_title:
+                continue
+            company, title = ("WeWorkRemotely Employer", raw_title)
+            if ":" in raw_title:
+                parts = raw_title.split(":", 1)
+                company = sanitize_company_name(parts[0], fallback="WeWorkRemotely Employer")
+                title = parts[1].strip() or raw_title
+            cat = item.find("category").get_text(" ", strip=True) if item.find("category") else ""
+            region = item.find("region").get_text(" ", strip=True) if item.find("region") else "Anywhere in the World"
+            if not _matches_domain(title, cat, domain_keywords):
+                continue
+            link_el = item.find("link")
+            url = (link_el.get_text(strip=True) if link_el else "") or (link_el.next_sibling.strip() if link_el and isinstance(link_el.next_sibling, str) else "")
+            if not url.startswith(("http://", "https://")):
+                continue
+            desc_el = item.find("description")
+            raw_desc = _strip_html(desc_el.get_text(" ", strip=True) if desc_el else "")
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=f"Region: {region}\n{raw_desc}", location_text=region,
+                portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            pub_el = item.find("pubdate")
+            pub_dt, pub_str = parse_portal_published_at(pub_el.get_text(strip=True) if pub_el else None)
+            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+            results.append({
+                "portal": self.portal_name,
+                "external_id": f"wwr-{digest}",
+                "title": title,
+                "company": company,
+                "url": url,
+                "market": "GLOBAL_REMOTE",
+                "is_remote": is_rem,
+                "location": region,
+                "channel": "WEB_FORM",
+                "detected_languages": langs,
+                "language_requirements": langs,
+                "description_raw": f"Category: {cat} | Region: {region}\n{raw_desc}"[:4500],
+                "posting_date": pub_str,
+                "published_at": pub_dt,
+                "status": "DISCOVERED",
+            })
+        return _sort_newest(results)[:25]
+
+    async def scrape(
+        self,
+        allow_network: bool = True,
+        domain_keywords: Optional[List[str]] = None,
+        candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        xml_text = await self.fetch_html(self.RSS_URL, timeout=9.0)
+        if not xml_text:
+            return []
+        return self._parse_rss(xml_text, domain_keywords, candidate_languages)
+
+
+class WellfoundOttaScraper(BasePortalScraper):
+    """Startup & Global Remote roles scraper for Wellfound / Welcome to the Jungle (formerly Otta)."""
+
+    portal_name = "wellfound.com"
+    PUBLIC_FEED_URL = "https://wellfound.com/jobs"
+
+    def _parse_html(
+        self, html: str, domain_keywords: Optional[List[str]], candidate_languages: Optional[List[str]]
+    ) -> List[Dict[str, Any]]:
+        soup = self.make_soup(html)
+        results: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        for a in soup.select("a[href*='/jobs/'], a[href*='/l/']")[:80]:
+            href = str(a.get("href") or "").strip()
+            title = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+            if len(title) < 4 or not _matches_domain(title, "", domain_keywords):
+                continue
+            url = href if href.startswith("http") else f"https://wellfound.com{href}"
+            if url in seen:
+                continue
+            seen.add(url)
+            parent_text = a.parent.get_text(" ", strip=True)[:600] if a.parent else title
+            is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
+                title=title, description=parent_text, location_text="Remote",
+                portal=self.portal_name, candidate_languages=candidate_languages,
+            )
+            if gate_status == "FILTERED_OUT":
+                continue
+            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+            results.append({
+                "portal": self.portal_name,
+                "external_id": f"wellfound-{digest}",
+                "title": title[:180],
+                "company": "Startup Employer",
+                "url": url,
+                "market": "GLOBAL_REMOTE",
+                "is_remote": is_rem,
+                "location": "Remote",
+                "channel": "WEB_FORM",
+                "detected_languages": langs,
+                "language_requirements": langs,
+                "description_raw": parent_text,
+                "status": "DISCOVERED",
+            })
+        return results[:20]
+
+    async def scrape(
+        self,
+        allow_network: bool = True,
+        domain_keywords: Optional[List[str]] = None,
+        candidate_languages: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        if not allow_network:
+            return []
+        html = await self.fetch_html(self.PUBLIC_FEED_URL, timeout=8.0)
+        if not html:
+            return []
+        return self._parse_html(html, domain_keywords, candidate_languages)
+
+
 remotive_scraper = RemotiveScraper()
 himalayas_scraper = HimalayasScraper()
 remoteok_scraper = RemoteOkScraper()
+weworkremotely_scraper = WeWorkRemotelyScraper()
+wellfound_scraper = WellfoundOttaScraper()

@@ -1,16 +1,13 @@
-import html as html_lib
 import logging
 import re
 import uuid
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from xml.sax.saxutils import escape
 
-from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
+from reportlab.platypus import SimpleDocTemplate, Paragraph
 
 from ..db.document_repository import record_candidate_document, resolve_user_id_by_email, user_generated_resumes_dir
 from ..db.profile_repository import (
@@ -28,7 +25,12 @@ from .cv_formatting_utils import (
     clean_bullets,
     clean_foreign_script_text as _clean_foreign_script_text,
     format_pdf_mixed_script as _format_pdf_mixed_script,
-    normalize_contact_href,
+)
+from .cv_renderers import (
+    apply_docx_run_font as _apply_docx_run_font,
+    build_cv_html as _render_cv_html,
+    build_docx_cv as _render_docx_cv,
+    build_reportlab_single_column_pdf as _render_pdf_cv,
 )
 
 logger = logging.getLogger(__name__)
@@ -224,80 +226,6 @@ def group_skills_into_ats_buckets(
     )
 
 
-def _add_docx_bottom_border(paragraph, color_hex: str = "CBD5E1", sz: str = "6") -> None:
-    """Adds a crisp subtle bottom rule under section headings in Word (.docx) without tables/textboxes."""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    pPr = paragraph._p.get_or_add_pPr()
-    pBdr = OxmlElement("w:pBdr")
-    bottom = OxmlElement("w:bottom")
-    bottom.set(qn("w:val"), "single")
-    bottom.set(qn("w:sz"), sz)
-    bottom.set(qn("w:space"), "3")
-    bottom.set(qn("w:color"), color_hex)
-    pBdr.append(bottom)
-    pPr.append(pBdr)
-
-
-def _apply_docx_run_font(run, font_name: str = "Calibri") -> None:
-    """Explicitly sets OOXML ASCII/hAnsi/CS font attributes so Word renders Sylfaen/Calibri reliably."""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    run.font.name = font_name
-    rPr = run._element.get_or_add_rPr()
-    rFonts = rPr.find(qn("w:rFonts"))
-    if rFonts is None:
-        rFonts = OxmlElement("w:rFonts")
-        rPr.insert(0, rFonts)
-    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
-        rFonts.set(qn(attr), font_name)
-
-
-def _add_docx_hyperlink(paragraph, display_text: str, url: str, font_name: str = "Calibri") -> None:
-    """Inserts a genuine native clickable OOXML hyperlink into a python-docx paragraph."""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-    from docx.opc.constants import RELATIONSHIP_TYPE
-
-    if not url:
-        r = paragraph.add_run(display_text)
-        r.font.size = __import__("docx.shared", fromlist=["Pt"]).Pt(9.5)
-        _apply_docx_run_font(r, font_name)
-        return
-
-    part = paragraph.part
-    r_id = part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
-
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), r_id)
-
-    new_run = OxmlElement("w:r")
-    rPr = OxmlElement("w:rPr")
-    rFonts = OxmlElement("w:rFonts")
-    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
-        rFonts.set(qn(attr), font_name)
-    rPr.append(rFonts)
-    color_el = OxmlElement("w:color")
-    color_el.set(qn("w:val"), "0369A1")
-    rPr.append(color_el)
-    underline_el = OxmlElement("w:u")
-    underline_el.set(qn("w:val"), "single")
-    rPr.append(underline_el)
-    sz_el = OxmlElement("w:sz")
-    sz_el.set(qn("w:val"), "19")  # 9.5pt
-    rPr.append(sz_el)
-    new_run.append(rPr)
-
-    t_el = OxmlElement("w:t")
-    t_el.text = display_text
-    new_run.append(t_el)
-
-    hyperlink.append(new_run)
-    paragraph._p.append(hyperlink)
-
-
 def ascii_filename_slug(text: str, default: str = "Item", max_len: int = 24) -> str:
     """Produces clean Latin-ASCII filename slugs (transliterating Georgian script cleanly)."""
     if not text:
@@ -450,6 +378,8 @@ def _format_education_row(edu: Dict[str, Any], is_ka: bool) -> Dict[str, Any]:
 
     deg = _clean_foreign_script_text(re.sub(r"[*_`]+", "", str(edu.get("degree") or "")), "ka" if is_ka else "en")
     inst = _clean_foreign_script_text(re.sub(r"[*_`]+", "", str(edu.get("institution") or "")), "ka" if is_ka else "en")
+    faculty = _clean_foreign_script_text(re.sub(r"[*_`]+", "", str(edu.get("faculty") or "")), "ka" if is_ka else "en")
+    thesis = _clean_foreign_script_text(re.sub(r"[*_`]+", "", str(edu.get("thesis_topic") or "")), "ka" if is_ka else "en")
     dates = _clean_foreign_script_text(
         re.sub(r"[*_`]+", "", str(edu.get("dates") or edu.get("graduation_year") or "")),
         "ka" if is_ka else "en",
@@ -457,27 +387,33 @@ def _format_education_row(edu: Dict[str, Any], is_ka: bool) -> Dict[str, Any]:
     if is_ka:
         deg = localize_degree_ka(deg)
         inst = localize_education_text_ka(inst)
+        faculty = localize_education_text_ka(faculty) if faculty else ""
+        thesis = localize_education_text_ka(thesis) if thesis else ""
         dates = localize_date_ka(dates)
     if inst.lower() == deg.lower():
         inst = ""
     gpa = _clean_foreign_script_text(edu.get("gpa") or "", "ka" if is_ka else "en")
+    raw_mods = list(edu.get("modules") or edu.get("coursework") or edu.get("relevant_subjects") or [])
     mods = [
         (localize_education_text_ka(_clean_foreign_script_text(m, "ka")) if is_ka else _clean_foreign_script_text(m, "en"))
-        for m in (edu.get("modules") or [])
+        for m in raw_mods
         if str(m).strip()
     ]
-    focus = ""
+    focus_parts: List[str] = []
+    if gpa:
+        focus_parts.append(f"GPA: {gpa}")
     if mods:
-        lbl = "შესწავლილი საგნები: " if is_ka else "Subjects & Modules: "
-        focus = f"{lbl}{', '.join(mods)}"
+        lbl = "შესწავლილი საგნები: " if is_ka else "Subjects & Coursework: "
+        focus_parts.append(f"{lbl}{', '.join(mods)}")
     elif edu.get("field_of_study") and str(edu["field_of_study"]).strip().lower() not in (deg.lower(), inst.lower()):
         raw_fos = _clean_foreign_script_text(edu["field_of_study"], "ka" if is_ka else "en")
-        focus = localize_education_text_ka(raw_fos) if is_ka else raw_fos
-    if gpa and "gpa" not in focus.lower():
-        gpa_str = f"GPA: {gpa}"
-        focus = f"{gpa_str}  •  {focus}" if focus else gpa_str
+        focus_parts.append(localize_education_text_ka(raw_fos) if is_ka else raw_fos)
+    if thesis:
+        t_lbl = "ნაშრომი: " if is_ka else "Thesis: "
+        focus_parts.append(f"{t_lbl}{thesis}")
+    focus = "  •  ".join(p for p in focus_parts if p)
 
-    header_parts = [p for p in [deg, inst] if p]
+    header_parts = [p for p in [deg, faculty, inst] if p]
     title_line = " — ".join(header_parts)
     if dates:
         title_line = f"{title_line} ({dates})" if title_line else dates
@@ -532,6 +468,9 @@ class CVGeneratorService:
         cover_letter: str = "",
         tailored_bullets: Optional[Dict[str, str]] = None,
         job_description: str = "",
+        headline_suggestion: str = "",
+        precomputed_pivot: Optional[Dict[str, Any]] = None,
+        summary_from_llm: bool = False,
     ) -> Dict[str, Any]:
         """
         Generates tailored PDF, Word (.docx), and HTML CVs from verified candidate ground truth.
@@ -675,11 +614,13 @@ class CVGeneratorService:
             j_copy["_source_bullet_meta"] = meta_for_job
             prioritized_wh.append(j_copy)
 
-        # Domain-adaptive & Education-first pivot check (e.g., QA candidate applying to Analytics/Public Sector Intern)
+        # Domain-adaptive & Education-first pivot check (reuse precomputed pivot when supplied to avoid duplicate work)
         from .cv_pivot_adapter import adapt_cv_for_vacancy
 
         base_headline = resolve_candidate_headline(candidate, core_skills, ps)
-        pivot = adapt_cv_for_vacancy(
+        exp_years_raw = ps.get("years_of_experience") if ps.get("years_of_experience") is not None else candidate.get("experience_years")
+        exp_years_val: Optional[float] = float(exp_years_raw) if exp_years_raw is not None else None
+        pivot = precomputed_pivot if isinstance(precomputed_pivot, dict) else adapt_cv_for_vacancy(
             job_title=job_title,
             company=company,
             portal=portal,
@@ -692,20 +633,36 @@ class CVGeneratorService:
             required_skills=required_skills,
             cv_language=cv_language,
             cv_style=cv_style,
+            experience_years=exp_years_val,
         )
         target_domain = str(pivot["target_domain"] or ps.get("target_industry") or "general_professional")
         education_first = bool(pivot["education_first"])
+        clean_hl_sugg = _clean_foreign_script_text(headline_suggestion or "", cv_language).strip()
         if pivot["is_domain_pivot"]:
             core_skills = list(pivot["adapted_skills"])
-            prioritized_wh = list(pivot["adapted_work_history"])
-            candidate_headline = str(pivot["adapted_headline"])
-            if not clean_summary or any(
-                qa_tok in clean_summary.lower()
-                for qa_tok in ("qa specialist", "playwright", "selenium", "pytest", "test design", "ტესტირების სპეციალისტი")
+            if precomputed_pivot is None:
+                prioritized_wh = list(pivot["adapted_work_history"])
+            else:
+                # Preserve tailored bullet highlights & metadata while keeping the adapted role subset
+                adapted_comps = {(str(w.get("company") or "").lower(), str(w.get("role") or "").lower()) for w in (pivot.get("adapted_work_history") or []) if isinstance(w, dict)}
+                if adapted_comps:
+                    kept = [w for w in prioritized_wh if (str(w.get("company") or "").lower(), str(w.get("role") or "").lower()) in adapted_comps]
+                    if kept:
+                        for w in kept:
+                            w["highlights"] = (w.get("highlights") or [])[:2]
+                        prioritized_wh = kept[:3]
+            candidate_headline = clean_hl_sugg or str(pivot["adapted_headline"])
+            # Never overwrite a validated LLM-tailored summary with deterministic pivot boilerplate
+            if not summary_from_llm and (
+                not clean_summary
+                or any(
+                    qa_tok in clean_summary.lower()
+                    for qa_tok in ("qa specialist", "playwright", "selenium", "pytest", "test design", "ტესტირების სპეციალისტი")
+                )
             ):
                 clean_summary = str(pivot["pivot_summary"])
         else:
-            candidate_headline = base_headline
+            candidate_headline = clean_hl_sugg or base_headline
 
         # Order genuine skills so matched ATS keywords appear first (NO FABRICATION)
         matched_lower = {s.lower() for s in matched_skills}
@@ -714,7 +671,7 @@ class CVGeneratorService:
             key=lambda s: (0 if any(m in s.lower() or s.lower() in m for m in matched_lower) else 1),
         )
 
-        # Enforce 100% single-language Georgian CV localization (headline, skills, roles, bullets, degrees, projects)
+        # Enforce 100% single-language Georgian CV localization (headline, skills, roles, bullets, degrees, projects, certs)
         if cv_language == "ka":
             from .gemini_service import gemini_service as _gs
             loc_ka = _gs.localize_cv_to_georgian(
@@ -723,6 +680,7 @@ class CVGeneratorService:
                 work_history=prioritized_wh,
                 education=education,
                 projects=projects,
+                certifications=certifications,
                 industry=target_domain,
                 user_id=resolved_uid,
             )
@@ -731,6 +689,8 @@ class CVGeneratorService:
             work_history = loc_ka["work_history"]
             education = loc_ka["education"]
             projects = loc_ka["projects"]
+            if loc_ka.get("certifications"):
+                certifications = list(loc_ka["certifications"])
         else:
             display_skills = prioritized_skills
             work_history = prioritized_wh
@@ -1102,197 +1062,29 @@ class CVGeneratorService:
         education_first: bool = False,
         target_domain: str = "",
     ) -> None:
-        """Builds a clean, editable Microsoft Word (.docx) CV in ATS, Recruiter, or Job-Tailored edition."""
-        from docx import Document
-        from docx.shared import Inches, Pt, RGBColor
-
-        is_ka = cv_language == "ka"
-        font_family = "Sylfaen" if is_ka else "Calibri"
-        doc = Document()
-        for style_name in ("Normal", "List Bullet"):
-            try:
-                st = doc.styles[style_name]
-                st.font.name = font_family
-            except KeyError:
-                logger.debug("DOCX style '%s' absent in template; skipping font override", style_name)
-        for sec in doc.sections:
-            sec.top_margin = Inches(0.50)
-            sec.bottom_margin = Inches(0.50)
-            sec.left_margin = Inches(0.60)
-            sec.right_margin = Inches(0.60)
-
-        accent = RGBColor(0x0F, 0x17, 0x2A) if cv_style == "ats" else RGBColor(0x03, 0x69, 0xA1)
-        accent_hex = "0F172A" if cv_style == "ats" else "0369A1"
-        subtle = RGBColor(0x47, 0x55, 0x69)
-
-        ctx = _prepare_cv_render_context(candidate, candidate_headline, display_skills, cv_language, cv_style)
-        full_name, role_heading = ctx["full_name"], ctx["role_heading"]
-        email, phone, loc = ctx["email"], ctx["phone"], ctx["loc"]
-        linkedin, github, portfolio = ctx["linkedin"], ctx["github"], ctx["portfolio"]
-        lbl = ctx["labels"]
-
-        def add_styled_run(p, text: str, *, size: float = 9.5, bold: bool = False, color=None) -> None:
-            r = p.add_run(text)
-            r.bold = bold
-            r.font.size = Pt(size)
-            if color is not None:
-                r.font.color.rgb = color
-            _apply_docx_run_font(r, font_family)
-
-        def add_section_heading(title_text: str) -> None:
-            p_h = doc.add_paragraph()
-            p_h.paragraph_format.space_before = Pt(9)
-            p_h.paragraph_format.space_after = Pt(4)
-            p_h.paragraph_format.keep_with_next = True
-            _add_docx_bottom_border(p_h, color_hex="CBD5E1", sz="6")
-            add_styled_run(p_h, title_text, size=10.5, bold=True, color=accent)
-
-        p_name = doc.add_paragraph()
-        p_name.paragraph_format.space_after = Pt(1.5)
-        add_styled_run(p_name, full_name, size=19, bold=True, color=RGBColor(0x0F, 0x17, 0x2A))
-
-        p_role = doc.add_paragraph()
-        p_role.paragraph_format.space_after = Pt(3)
-        add_styled_run(p_role, role_heading, size=11.5, bold=True, color=accent)
-
-        p_contact = doc.add_paragraph()
-        p_contact.paragraph_format.space_after = Pt(6)
-        _add_docx_bottom_border(p_contact, color_hex=accent_hex, sz="12")
-        contact_items = [
-            (val, href)
-            for val, href in (
-                (loc, ""),
-                (phone, ""),
-                (email, normalize_contact_href(email, is_email=True) if email else ""),
-                (linkedin, normalize_contact_href(linkedin) if linkedin else ""),
-                (github, normalize_contact_href(github) if github else ""),
-                (portfolio, normalize_contact_href(portfolio) if portfolio else ""),
-            )
-            if val
-        ]
-        for idx, (label, href) in enumerate(contact_items):
-            if idx > 0:
-                add_styled_run(p_contact, "  |  ", color=subtle)
-            if href:
-                _add_docx_hyperlink(p_contact, label, href, font_name=font_family)
-            else:
-                add_styled_run(p_contact, label, color=subtle)
-
-        lbl_summary, lbl_skills, lbl_exp, lbl_proj, lbl_edu, lbl_lang = (
-            lbl["summary"], lbl["skills"], lbl["exp"], lbl["proj"], lbl["edu"], lbl["lang"]
+        """Delegates Word (.docx) CV rendering to the modular cv_renderers.docx_renderer."""
+        _render_docx_cv(
+            filepath=filepath,
+            candidate=candidate,
+            target_role=target_role,
+            target_company=target_company,
+            human_summary=human_summary,
+            display_skills=display_skills,
+            work_history=work_history,
+            education=education,
+            prepare_context_fn=_prepare_cv_render_context,
+            group_skills_fn=group_skills_into_ats_buckets,
+            format_education_row_fn=_format_education_row,
+            format_languages_fn=_format_candidate_languages,
+            projects=projects,
+            certifications=certifications,
+            cv_language=cv_language,
+            cv_style=cv_style,
+            candidate_headline=candidate_headline,
+            languages_line=languages_line,
+            education_first=education_first,
+            target_domain=target_domain,
         )
-        if education_first:
-            lbl_exp = "რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE"
-
-        def _render_docx_skills() -> None:
-            if not display_skills:
-                return
-            add_section_heading(lbl_skills)
-            grouped = group_skills_into_ats_buckets(
-                display_skills[:60],
-                cv_language=cv_language,
-                target_industry=target_domain or None,
-                headline=role_heading,
-            )
-            if grouped:
-                for bucket_title, bucket_items in grouped:
-                    p_sk = doc.add_paragraph(style="List Bullet")
-                    p_sk.paragraph_format.space_after = Pt(2)
-                    p_sk.paragraph_format.line_spacing = 1.12
-                    add_styled_run(p_sk, f"{bucket_title}: ", bold=True)
-                    add_styled_run(p_sk, ", ".join(bucket_items))
-            else:
-                p_sk = doc.add_paragraph()
-                p_sk.paragraph_format.space_after = Pt(4)
-                add_styled_run(p_sk, ", ".join(display_skills[:24]), size=9.8)
-
-        def _render_docx_experience() -> None:
-            if not work_history:
-                return
-            add_section_heading(lbl_exp)
-            for job in work_history[:5]:
-                dates = f"{job.get('start_date', '')} – {job.get('end_date', '')}".strip(" –")
-                loc_j = _clean_foreign_script_text(job.get("location") or "", cv_language)
-                meta_tail = (f"  •  {dates}" if dates else "") + (f" ({loc_j})" if loc_j else "")
-                p_j = doc.add_paragraph()
-                p_j.paragraph_format.space_before = Pt(4)
-                p_j.paragraph_format.space_after = Pt(2)
-                p_j.paragraph_format.keep_with_next = True
-                add_styled_run(p_j, f"{job.get('role', '')} | {job.get('company', '')}", size=10.5, bold=True)
-                if meta_tail:
-                    add_styled_run(p_j, meta_tail, color=subtle)
-                for b in clean_bullets(job.get("highlights"))[:5]:
-                    p_b = doc.add_paragraph(style="List Bullet")
-                    p_b.paragraph_format.space_after = Pt(2)
-                    p_b.paragraph_format.line_spacing = 1.12
-                    add_styled_run(p_b, str(b))
-
-        def _render_docx_projects() -> None:
-            if not projects:
-                return
-            add_section_heading(lbl_proj)
-            for proj in projects[:3]:
-                if not isinstance(proj, dict):
-                    continue
-                p_t = _clean_foreign_script_text(proj.get("title") or "", cv_language)
-                p_org = _clean_foreign_script_text(proj.get("organization") or "", cv_language)
-                p_dt = _clean_foreign_script_text(proj.get("dates") or "", cv_language)
-                p_hdr = doc.add_paragraph()
-                p_hdr.paragraph_format.space_before = Pt(3)
-                p_hdr.paragraph_format.space_after = Pt(1.5)
-                p_hdr.paragraph_format.keep_with_next = True
-                add_styled_run(p_hdr, f"{p_t} | {p_org}" if p_org else p_t, size=10, bold=True)
-                if p_dt:
-                    add_styled_run(p_hdr, f"  •  {p_dt}", size=9, color=subtle)
-                for b in clean_bullets(proj.get("highlights"))[:3]:
-                    p_pb = doc.add_paragraph(style="List Bullet")
-                    p_pb.paragraph_format.space_after = Pt(1.5)
-                    p_pb.paragraph_format.line_spacing = 1.12
-                    add_styled_run(p_pb, _clean_foreign_script_text(b, cv_language))
-
-        def _render_docx_education() -> None:
-            if not (education or certifications):
-                return
-            add_section_heading(lbl_edu)
-            for edu in (education or []):
-                row = _format_education_row(edu, is_ka)
-                if row["title"]:
-                    p_e = doc.add_paragraph(style="List Bullet")
-                    p_e.paragraph_format.space_after = Pt(2)
-                    add_styled_run(p_e, row["title"], bold=True)
-                    if row["detail"]:
-                        add_styled_run(p_e, f" — {row['detail']}")
-            for cert in (certifications or [])[:4]:
-                if (cert_c := _clean_foreign_script_text(cert, cv_language)):
-                    p_c = doc.add_paragraph(style="List Bullet")
-                    p_c.paragraph_format.space_after = Pt(2)
-                    add_styled_run(p_c, cert_c)
-
-        if (clean_sum := _clean_foreign_script_text(human_summary, cv_language)):
-            add_section_heading(lbl_summary)
-            p_sum = doc.add_paragraph()
-            p_sum.paragraph_format.space_after = Pt(4)
-            p_sum.paragraph_format.line_spacing = 1.15
-            add_styled_run(p_sum, clean_sum, size=9.8)
-
-        if education_first:
-            _render_docx_education()
-            _render_docx_skills()
-            _render_docx_experience()
-            _render_docx_projects()
-        else:
-            _render_docx_skills()
-            _render_docx_experience()
-            _render_docx_projects()
-            _render_docx_education()
-
-        if (langs_line := languages_line or _format_candidate_languages(candidate, "", is_ka)):
-            add_section_heading(lbl_lang)
-            p_lang = doc.add_paragraph()
-            p_lang.paragraph_format.space_after = Pt(2)
-            add_styled_run(p_lang, langs_line)
-
-        doc.save(str(filepath))
 
     def _build_reportlab_single_column_pdf(
         self,
@@ -1313,227 +1105,29 @@ class CVGeneratorService:
         education_first: bool = False,
         target_domain: str = "",
     ) -> None:
-        """
-        Generates a clean, ATS-compliant single-column PDF resume using ReportLab:
-        Header -> Summary -> Technical Skills Stack -> Experience -> Projects -> Education & Training -> Languages.
-        Uses Sylfaen when cv_language == 'ka'.
-        """
-        is_ka = cv_language == "ka"
-        font_name = GEORGIAN_PDF_FONT_NAME if is_ka else UNICODE_FONT_NAME
-
-        doc = SimpleDocTemplate(
-            str(filepath),
-            pagesize=A4,
-            leftMargin=16 * mm,
-            rightMargin=16 * mm,
-            topMargin=14 * mm,
-            bottomMargin=14 * mm,
-            title=f"{candidate.get('full_name', 'Candidate')} - {target_role}",
+        """Delegates ATS single-column PDF rendering to the modular cv_renderers.pdf_renderer."""
+        _render_pdf_cv(
+            filepath=filepath,
+            candidate=candidate,
+            target_role=target_role,
+            target_company=target_company,
+            human_summary=human_summary,
+            display_skills=display_skills,
+            work_history=work_history,
+            education=education,
+            prepare_context_fn=_prepare_cv_render_context,
+            group_skills_fn=group_skills_into_ats_buckets,
+            format_education_row_fn=_format_education_row,
+            format_languages_fn=_format_candidate_languages,
+            projects=projects,
+            certifications=certifications,
+            cv_language=cv_language,
+            candidate_headline=candidate_headline,
+            cv_style=cv_style,
+            languages_line=languages_line,
+            education_first=education_first,
+            target_domain=target_domain,
         )
-
-        accent_hex = "#0f172a" if cv_style == "ats" else "#0369a1"
-        styles = getSampleStyleSheet()
-        header_style = ParagraphStyle(
-            "CVHeaderName",
-            parent=styles["Normal"],
-            fontName=font_name,
-            fontSize=19,
-            leading=23,
-            textColor=colors.HexColor("#0f172a"),
-            spaceAfter=2,
-        )
-        role_style = ParagraphStyle(
-            "CVTargetRole",
-            parent=styles["Normal"],
-            fontName=font_name,
-            fontSize=11.5,
-            leading=15,
-            textColor=colors.HexColor(accent_hex),
-            spaceAfter=4,
-        )
-        contact_style = ParagraphStyle(
-            "CVContact",
-            parent=styles["Normal"],
-            fontName=font_name,
-            fontSize=9,
-            leading=13,
-            textColor=colors.HexColor("#475569"),
-            spaceAfter=5,
-        )
-        sec_title_style = ParagraphStyle(
-            "CVSectionTitle",
-            parent=styles["Normal"],
-            fontName=font_name,
-            fontSize=10.5,
-            leading=14,
-            textColor=colors.HexColor(accent_hex),
-            spaceBefore=7,
-            spaceAfter=3.5,
-            keepWithNext=True,
-        )
-        role_hdr_style = ParagraphStyle(
-            "CVRoleHeader",
-            parent=styles["Normal"],
-            fontName=font_name,
-            fontSize=10,
-            leading=13.5,
-            textColor=colors.HexColor("#0f172a"),
-            spaceBefore=3,
-            spaceAfter=2,
-            keepWithNext=True,
-        )
-        body_style = ParagraphStyle(
-            "CVBody",
-            parent=styles["Normal"],
-            fontName=font_name,
-            fontSize=9.5,
-            leading=13.5,
-            textColor=colors.HexColor("#1e293b"),
-            spaceAfter=3.5,
-        )
-        bullet_style = ParagraphStyle(
-            "CVBullet",
-            parent=body_style,
-            leftIndent=11,
-            firstLineIndent=-7,
-            spaceAfter=2.2,
-        )
-
-        ctx = _prepare_cv_render_context(candidate, candidate_headline, display_skills, cv_language, cv_style)
-        email = escape(ctx["email"]) if ctx["email"] else ""
-        phone = escape(ctx["phone"]) if ctx["phone"] else ""
-        loc = escape(ctx["loc"]) if ctx["loc"] else ""
-
-        pdf_links = []
-        if email:
-            pdf_links.append(
-                f'<link href="{escape(normalize_contact_href(ctx["email"], is_email=True))}" color="{accent_hex}"><u>{email}</u></link>'
-            )
-        if phone:
-            pdf_links.append(phone)
-        if loc:
-            pdf_links.append(loc)
-        for raw_url in (ctx["linkedin"], ctx["github"], ctx["portfolio"]):
-            if raw_url:
-                pdf_links.append(
-                    f'<link href="{escape(normalize_contact_href(raw_url))}" color="{accent_hex}"><u>{escape(raw_url)}</u></link>'
-                )
-
-        lbl = ctx["labels"]
-        lbl_summary, lbl_skills, lbl_exp, lbl_proj, lbl_edu, lbl_lang = (
-            lbl["summary"], lbl["skills"], lbl["exp"], lbl["proj"], lbl["edu"], lbl["lang"]
-        )
-        if education_first:
-            lbl_exp = "რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE"
-
-        story = []
-
-        # 1. Header
-        role_display = ctx["role_heading"]
-        story.append(Paragraph(f"<b>{_format_pdf_mixed_script(str(candidate.get('full_name', 'Candidate')), font_name, GEORGIAN_PDF_FONT_NAME)}</b>", header_style))
-        story.append(Paragraph(f"<b>{_format_pdf_mixed_script(role_display, font_name, GEORGIAN_PDF_FONT_NAME)}</b>", role_style))
-        if pdf_links:
-            story.append(Paragraph("  |  ".join(x for x in pdf_links if x), contact_style))
-        story.append(HRFlowable(width="100%", thickness=1.2, color=colors.HexColor(accent_hex), spaceAfter=5))
-
-        # 2. Summary
-        clean_sum_pdf = _clean_foreign_script_text(human_summary, cv_language)
-        if clean_sum_pdf:
-            story.append(Paragraph(f"<b>{lbl_summary}</b>", sec_title_style))
-            story.append(Paragraph(_format_pdf_mixed_script(clean_sum_pdf, font_name, GEORGIAN_PDF_FONT_NAME), body_style))
-
-        def _append_pdf_skills() -> None:
-            if not display_skills:
-                return
-            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=3, spaceAfter=3))
-            story.append(Paragraph(f"<b>{lbl_skills}</b>", sec_title_style))
-            grouped_pdf = group_skills_into_ats_buckets(
-                display_skills[:60],
-                cv_language=cv_language,
-                target_industry=target_domain or None,
-                headline=role_display,
-            )
-            if grouped_pdf:
-                for b_title, b_items in grouped_pdf:
-                    items_esc = ", ".join(_format_pdf_mixed_script(x, font_name, GEORGIAN_PDF_FONT_NAME) for x in b_items)
-                    story.append(Paragraph(f"<b>{_format_pdf_mixed_script(b_title, font_name, GEORGIAN_PDF_FONT_NAME)}:</b> {items_esc}", body_style))
-            else:
-                skills_text = " • ".join(_format_pdf_mixed_script(s, font_name, GEORGIAN_PDF_FONT_NAME) for s in display_skills[:20])
-                story.append(Paragraph(skills_text, body_style))
-
-        def _append_pdf_experience() -> None:
-            if not work_history:
-                return
-            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=3, spaceAfter=3))
-            story.append(Paragraph(f"<b>{lbl_exp}</b>", sec_title_style))
-            for job in work_history[:5]:
-                r_title = _format_pdf_mixed_script(str(job.get("role", "")), font_name, GEORGIAN_PDF_FONT_NAME)
-                r_comp = _format_pdf_mixed_script(str(job.get("company", "")), font_name, GEORGIAN_PDF_FONT_NAME)
-                r_dates = _format_pdf_mixed_script(f"{job.get('start_date', '')} – {job.get('end_date', '')}".strip(" –"), font_name, GEORGIAN_PDF_FONT_NAME)
-                r_loc = _format_pdf_mixed_script(_clean_foreign_script_text(job.get("location") or "", cv_language), font_name, GEORGIAN_PDF_FONT_NAME)
-                meta_parts = [p for p in (r_dates, r_loc) if p]
-                meta_html = f' <font color="#475569">• {" | ".join(meta_parts)}</font>' if meta_parts else ""
-                story.append(Paragraph(f"<b>{r_title}</b> | {r_comp}{meta_html}", role_hdr_style))
-                for b in clean_bullets(job.get("highlights"))[:5]:
-                    story.append(Paragraph(f"• {_format_pdf_mixed_script(str(b), font_name, GEORGIAN_PDF_FONT_NAME)}", bullet_style))
-                story.append(Spacer(1, 2.5))
-
-        def _append_pdf_projects() -> None:
-            if not projects:
-                return
-            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=3, spaceAfter=3))
-            story.append(Paragraph(f"<b>{lbl_proj}</b>", sec_title_style))
-            for proj in projects[:3]:
-                if not isinstance(proj, dict):
-                    continue
-                p_t = _format_pdf_mixed_script(_clean_foreign_script_text(proj.get("title") or "", cv_language), font_name, GEORGIAN_PDF_FONT_NAME)
-                p_org = _format_pdf_mixed_script(_clean_foreign_script_text(proj.get("organization") or "", cv_language), font_name, GEORGIAN_PDF_FONT_NAME)
-                p_dt = _format_pdf_mixed_script(_clean_foreign_script_text(proj.get("dates") or "", cv_language), font_name, GEORGIAN_PDF_FONT_NAME)
-                hdr = f"<b>{p_t}</b>"
-                if p_org:
-                    hdr += f" | {p_org}"
-                if p_dt:
-                    hdr += f' <font color="#475569">• {p_dt}</font>'
-                story.append(Paragraph(hdr, role_hdr_style))
-                for b in clean_bullets(proj.get("highlights"))[:3]:
-                    story.append(Paragraph(f"• {_format_pdf_mixed_script(_clean_foreign_script_text(b, cv_language), font_name, GEORGIAN_PDF_FONT_NAME)}", bullet_style))
-
-        def _append_pdf_education() -> None:
-            if not (education or certifications):
-                return
-            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=4, spaceAfter=4))
-            story.append(Paragraph(f"<b>{lbl_edu}</b>", sec_title_style))
-            for edu in (education or []):
-                row = _format_education_row(edu, is_ka)
-                if row["title"]:
-                    txt = f"• <b>{_format_pdf_mixed_script(row['title'], font_name, GEORGIAN_PDF_FONT_NAME)}</b>"
-                    if row["detail"]:
-                        txt += f" — {_format_pdf_mixed_script(row['detail'], font_name, GEORGIAN_PDF_FONT_NAME)}"
-                    story.append(Paragraph(txt, body_style))
-            for cert in (certifications or [])[:4]:
-                cert_c = _clean_foreign_script_text(cert, cv_language)
-                if cert_c:
-                    story.append(Paragraph(f"• {_format_pdf_mixed_script(cert_c, font_name, GEORGIAN_PDF_FONT_NAME)}", body_style))
-
-        if education_first:
-            _append_pdf_education()
-            _append_pdf_skills()
-            _append_pdf_experience()
-            _append_pdf_projects()
-        else:
-            _append_pdf_skills()
-            _append_pdf_experience()
-            _append_pdf_projects()
-            _append_pdf_education()
-
-        # 7. Spoken Languages ONLY
-        lang_line = languages_line or _format_candidate_languages(candidate, "", is_ka)
-        if lang_line:
-            story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cbd5e1"), spaceBefore=4, spaceAfter=4))
-            story.append(Paragraph(f"<b>{lbl_lang}</b>", sec_title_style))
-            story.append(Paragraph(_format_pdf_mixed_script(lang_line, font_name, GEORGIAN_PDF_FONT_NAME), body_style))
-
-        doc.build(story)
 
     def _build_cv_html(
         self,
@@ -1553,179 +1147,28 @@ class CVGeneratorService:
         education_first: bool = False,
         target_domain: str = "",
     ) -> str:
-        is_ka = cv_language == "ka"
-
-        def esc(v: Any) -> str:
-            return html_lib.escape(str(v or ""), quote=True)
-
-        ctx = _prepare_cv_render_context(candidate, candidate_headline, display_skills, cv_language, cv_style)
-        full_name = ctx["full_name"]
-        html_contact_parts = []
-        if ctx["email"]:
-            html_contact_parts.append(
-                f'<a href="{esc(normalize_contact_href(ctx["email"], is_email=True))}" style="color:#0369a1;">{esc(ctx["email"])}</a>'
-            )
-        if ctx["phone"]:
-            html_contact_parts.append(esc(ctx["phone"]))
-        if ctx["loc"]:
-            html_contact_parts.append(esc(ctx["loc"]))
-        for raw_url in (ctx["linkedin"], ctx["github"], ctx["portfolio"]):
-            if raw_url:
-                html_contact_parts.append(
-                    f'<a href="{esc(normalize_contact_href(raw_url))}" target="_blank" style="color:#0369a1;">{esc(raw_url)}</a>'
-                )
-        html_contact_line = " &nbsp;•&nbsp; ".join(x for x in html_contact_parts if x)
-
-        lbl = ctx["labels"]
-        lbl_summary, lbl_skills, lbl_exp, lbl_proj, lbl_edu, lbl_lang = (
-            lbl["summary"], lbl["skills"], lbl["exp"], lbl["proj"], lbl["edu"], lbl["lang"]
-        )
-
-        grouped_html = group_skills_into_ats_buckets(
-            display_skills[:60],
+        """Delegates HTML CV preview rendering to the modular cv_renderers.html_renderer."""
+        return _render_cv_html(
+            candidate=candidate,
+            target_role=target_role,
+            target_company=target_company,
+            human_summary=human_summary,
+            display_skills=display_skills,
+            work_history=work_history,
+            education=education,
+            prepare_context_fn=_prepare_cv_render_context,
+            group_skills_fn=group_skills_into_ats_buckets,
+            format_education_row_fn=_format_education_row,
+            format_languages_fn=_format_candidate_languages,
+            projects=projects,
+            certifications=certifications,
             cv_language=cv_language,
-            target_industry=target_domain or None,
-            headline=ctx["role_heading"],
+            candidate_headline=candidate_headline,
+            cv_style=cv_style,
+            languages_line=languages_line,
+            education_first=education_first,
+            target_domain=target_domain,
         )
-        if grouped_html:
-            skills_badges = "".join(
-                f'<div style="font-size:11.5px; margin-bottom:4px;"><strong>{esc(b_t)}:</strong> '
-                + ", ".join(esc(s) for s in b_vals)
-                + "</div>"
-                for b_t, b_vals in grouped_html
-            )
-        else:
-            skills_badges = "".join(
-                f'<span style="display:inline-block; background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600; margin:0 6px 6px 0;">{esc(s)}</span>'
-                for s in display_skills[:20]
-            )
-
-        exp_blocks = ""
-        for job in work_history[:5]:
-            bullets = "".join(f"<li style='margin-bottom:3.5px;'>{esc(b)}</li>" for b in clean_bullets(job.get("highlights"))[:5])
-            dates = f"{job.get('start_date', '')} – {job.get('end_date', '')}".strip(" –")
-            loc_j = _clean_foreign_script_text(job.get("location") or "", cv_language)
-            meta_right = " | ".join(p for p in (dates, loc_j) if p)
-            exp_blocks += f"""
-            <div class="exp-item" style="margin-bottom:13px;">
-              <div class="role-hdr" style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
-                <strong style="font-size:13px; color:#0f172a;">{esc(job.get('role', ''))} | <span style="color:#0284c7;">{esc(job.get('company', ''))}</span></strong>
-                <span style="font-size:11px; color:#64748b; white-space:nowrap;">{esc(meta_right)}</span>
-              </div>
-              <ul style="margin:5px 0 0 18px; padding:0; font-size:12px; color:#334155; line-height:1.5;">
-                {bullets}
-              </ul>
-            </div>
-            """
-        exp_label_html = ("რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE") if education_first else lbl_exp
-        exp_section = f'<div class="section-title">{exp_label_html}</div>\n{exp_blocks}' if exp_blocks else ""
-
-        proj_section = ""
-        if projects:
-            proj_items_html = ""
-            for proj in projects[:3]:
-                if not isinstance(proj, dict):
-                    continue
-                p_t = _clean_foreign_script_text(proj.get("title") or "", cv_language)
-                p_org = _clean_foreign_script_text(proj.get("organization") or "", cv_language)
-                p_dt = _clean_foreign_script_text(proj.get("dates") or "", cv_language)
-                p_bullets = "".join(f"<li style='margin-bottom:3px;'>{esc(_clean_foreign_script_text(b, cv_language))}</li>" for b in clean_bullets(proj.get("highlights"))[:3])
-                proj_items_html += f"""
-                <div style="margin-bottom:10px;">
-                  <div style="display:flex; justify-content:space-between; align-items:baseline;">
-                    <strong style="font-size:12.5px; color:#0f172a;">{esc(p_t)}{f' | <span style="color:#0284c7;">{esc(p_org)}</span>' if p_org else ''}</strong>
-                    <span style="font-size:11px; color:#64748b;">{esc(p_dt)}</span>
-                  </div>
-                  <ul style="margin:4px 0 0 18px; padding:0; font-size:12px; color:#334155; line-height:1.5;">{p_bullets}</ul>
-                </div>
-                """
-            if proj_items_html:
-                proj_section = f'<div class="section-title">{lbl_proj}</div>\n{proj_items_html}'
-
-        edu_blocks = ""
-        for edu in (education or []):
-            row = _format_education_row(edu, is_ka)
-            if row["title"]:
-                detail_html = f" — {esc(row['detail'])}" if row["detail"] else ""
-                edu_blocks += f"<div style='font-size:12px; color:#334155; margin-bottom:4px;'>• <strong>{esc(row['title'])}</strong>{detail_html}</div>"
-        for cert in (certifications or [])[:4]:
-            cert_c = _clean_foreign_script_text(cert, cv_language)
-            if cert_c:
-                edu_blocks += f"<div style='font-size:12px; color:#334155; margin-bottom:3px;'>• {esc(cert_c)}</div>"
-
-        role_display_html = _clean_foreign_script_text(candidate_headline or str(candidate.get('headline') or 'Specialist'), cv_language) or 'Specialist'
-        lang_line_html = languages_line or _format_candidate_languages(candidate, "", is_ka)
-        lang_section = (
-            f'<div class="section-title">{lbl_lang}</div><div style="font-size:12px; color:#334155;">{esc(lang_line_html)}</div>'
-            if lang_line_html
-            else ""
-        )
-
-        edu_section_html = f'<div class="section-title">{lbl_edu}</div>\n{edu_blocks}' if edu_blocks else ""
-        skills_section_html = f'<div class="section-title">{lbl_skills}</div>\n<div>{skills_badges}</div>'
-        body_sections_html = (
-            f"{edu_section_html}\n\n    {skills_section_html}\n\n    {exp_section}\n\n    {proj_section}"
-            if education_first
-            else f"{skills_section_html}\n\n    {exp_section}\n\n    {proj_section}\n\n    {edu_section_html}"
-        )
-
-        return f"""<!DOCTYPE html>
-<html lang="{esc(cv_language)}">
-<head>
-  <meta charset="UTF-8" />
-  <title>{esc(full_name)} — {esc(target_role)} CV</title>
-  <style>
-    body {{
-      font-family: {'"Sylfaen", "Segoe UI", sans-serif' if is_ka else '"Calibri", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif'};
-      color: #1e293b;
-      margin: 0;
-      padding: 24px;
-      line-height: 1.5;
-      background: #ffffff;
-    }}
-    .cv-container {{ max-width: 760px; margin: 0 auto; }}
-    .header {{ border-bottom: 2px solid #0284c7; padding-bottom: 14px; margin-bottom: 16px; }}
-    .name {{ font-size: 24px; font-weight: 700; color: #0f172a; margin: 0; }}
-    .role {{ font-size: 15px; font-weight: 600; color: #0284c7; margin: 4px 0 8px 0; }}
-    .contact {{ font-size: 11.5px; color: #475569; }}
-    .section-title {{
-      font-size: 12px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: #0369a1;
-      border-bottom: 1px solid #e2e8f0;
-      padding-bottom: 4px;
-      margin: 16px 0 10px 0;
-    }}
-    .summary {{ font-size: 12.5px; color: #1e293b; margin: 0; }}
-    @media print {{
-      @page {{ size: A4; margin: 12mm; }}
-      body {{ padding: 0; }}
-      .section-title, .role-hdr {{ break-after: avoid; page-break-after: avoid; }}
-      .exp-item {{ break-inside: avoid; page-break-inside: avoid; }}
-    }}
-  </style>
-</head>
-<body>
-  <div class="cv-container">
-    <div class="header">
-      <h1 class="name">{esc(full_name)}</h1>
-      <div class="role">{esc(role_display_html)}</div>
-      <div class="contact">
-        {html_contact_line}
-      </div>
-    </div>
-
-    <div class="section-title">{lbl_summary}</div>
-    <p class="summary">{esc(_clean_foreign_script_text(human_summary, cv_language))}</p>
-
-    {body_sections_html}
-
-    {lang_section}
-  </div>
-</body>
-</html>"""
 
     def prepare_email_application_package(
         self,
@@ -1740,6 +1183,7 @@ class CVGeneratorService:
         skills_md_override: Optional[str] = None,
         owner_email: Optional[str] = None,
         user_id: Optional[int] = None,
+        include_letters: bool = True,
     ) -> Dict[str, Any]:
         """
         Generates a complete, ready-to-send email package for any vacancy:
@@ -1820,20 +1264,19 @@ class CVGeneratorService:
         matched_exact = [
             r for r in req_skills if any(r.lower() in c.lower() or c.lower() in r.lower() for c in cand_skills)
         ]
+        from .domain_taxonomy import QA_TECH_NOISE_SKILLS
+
         if matched_exact:
             matched = matched_exact
         elif vacancy_domain != "qa_tech":
-            qa_noise_low = (
-                "playwright", "selenium", "cypress", "pytest", "vividus", "testrail",
-                "allure", "test case", "test plan", "regression", "uat", "postman",
-                "typescript", "rest api", "stlc", "smoke", "retest",
-            )
-            matched = [s for s in cand_skills if not any(q in s.lower() for q in qa_noise_low)][:6] or cand_skills[:6]
+            matched = [s for s in cand_skills if s.lower().strip() not in QA_TECH_NOISE_SKILLS and not any(q in s.lower() for q in ("playwright", "selenium", "cypress", "vividus", "testrail", "allure", "test case", "test plan"))][:6] or cand_skills[:6]
         else:
             matched = cand_skills[:6]
         missing = [r for r in req_skills if r not in matched]
 
         # Single Source of Truth: pre-compute adapted CV structure so Cover Letter NEVER cites omitted employers/skills
+        raw_exp_y = ps.get("years_of_experience") if ps.get("years_of_experience") is not None else candidate.get("experience_years")
+        exp_y_opt: Optional[float] = float(raw_exp_y) if raw_exp_y is not None else None
         pre_pivot = adapt_cv_for_vacancy(
             job_title=job_title,
             company=company,
@@ -1847,6 +1290,7 @@ class CVGeneratorService:
             required_skills=req_skills,
             cv_language=cv_lang,
             cv_style=cv_style,
+            experience_years=exp_y_opt,
         )
         ssot_work_history = list(pre_pivot["adapted_work_history"])
         ssot_skills = list(pre_pivot["adapted_skills"])
@@ -1888,6 +1332,7 @@ class CVGeneratorService:
             letter_language=cover_lang,
             user_id=resolved_uid,
             adapted_cv_json=ssot_cv_payload,
+            include_letters=include_letters,
         )
 
         cv_res = self.generate_vacancy_cv(
@@ -1909,6 +1354,9 @@ class CVGeneratorService:
             vault_override=gt,
             user_id=resolved_uid,
             job_description=description,
+            headline_suggestion=str(narratives.get("headline_suggestion") or ""),
+            precomputed_pivot=pre_pivot,
+            summary_from_llm=(narratives.get("cv_generation_mode") == "llm" or narratives.get("generation_mode") == "llm"),
         )
 
         # Clean subject & sanitize company (never address location strings, portal chrome, or foreign-script leaks)
@@ -1943,9 +1391,8 @@ class CVGeneratorService:
         if pre_pivot["is_domain_pivot"]:
             effective_matched = ssot_skills[:6]
         elif is_non_tech_domain:
-            tech_noise = {"playwright", "selenium", "cypress", "appium", "pytest", "junit", "postman", "jmeter", "webdriver", "qa", "automation", "regression", "api testing", "test cases", "uat"}
-            clean_matched = [r for r in matched if not any(t in r.lower() for t in tech_noise)]
-            clean_cand_skills = [s for s in gen_skills if not any(t in s.lower() for t in tech_noise)]
+            clean_matched = [r for r in matched if r.lower().strip() not in QA_TECH_NOISE_SKILLS]
+            clean_cand_skills = [s for s in gen_skills if s.lower().strip() not in QA_TECH_NOISE_SKILLS]
             effective_matched = (clean_matched or clean_cand_skills)[:5] or (
                 ["ანალიტიკური აზროვნება", "ორგანიზებულობა", "პროფესიული კომუნიკაცია"]
                 if cover_lang == "ka"
@@ -2027,15 +1474,22 @@ class CVGeneratorService:
         ai_motiv = (narratives.get("dou_motivational_letter") or "").strip()
         ai_email = (narratives.get("email_body") or "").strip()
         generation_mode = str(narratives.get("generation_mode") or "deterministic_fallback")
+        letter_gen_mode = str(narratives.get("letter_generation_mode") or generation_mode)
         fallback_reason = narratives.get("fallback_reason")
 
-        if generation_mode == "llm" and (len(ai_cover) >= 240 or len(ai_motiv) >= 240):
-            cover_letter = _finalize_ai_letter(ai_cover if len(ai_cover) >= 240 else ai_motiv)
-            motivational_letter = _finalize_ai_letter(ai_motiv if len(ai_motiv) >= 240 else ai_cover)
+        if not include_letters:
+            cover_letter = ""
+            motivational_letter = ""
+            email_body = ""
+        elif letter_gen_mode == "llm" and (len(ai_cover) >= 80 or len(ai_motiv) >= 80):
+            cover_letter = _finalize_ai_letter(ai_cover if len(ai_cover) >= 80 else ai_motiv)
+            motivational_letter = _finalize_ai_letter(ai_motiv if len(ai_motiv) >= 80 else ai_cover)
             email_body = _finalize_ai_letter(ai_email or cover_letter)
-            fallback_reason = None
+            if generation_mode == "llm":
+                fallback_reason = None
         else:
-            generation_mode = "deterministic_fallback"
+            if generation_mode != "partial_llm":
+                generation_mode = "deterministic_fallback"
             fallback_reason = fallback_reason or "no_api_key_configured"
             fb_pack = build_deterministic_narrative_pack(
                 lang=cover_lang,
@@ -2080,6 +1534,7 @@ class CVGeneratorService:
             "generation_mode": generation_mode,
             "fallback_reason": fallback_reason,
             "language_purity_warnings": purity_warnings,
+            "include_letters": include_letters,
             "email_body": email_body,
             "recipient_email": target_email or "",
             "subject": clean_subject,
@@ -2104,6 +1559,102 @@ class CVGeneratorService:
             "missing_skills": missing,
             "docx_path": cv_res["docx_path"],
             "pdf_path": cv_res["pdf_path"],
+        }
+
+    def export_letter_document(
+        self,
+        *,
+        letter_text: str,
+        title: str = "Cover Letter",
+        company: str = "",
+        fmt: str = "docx",
+        cv_language: str = "en",
+        user_id: Optional[int] = None,
+        owner_email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Exports a cover or motivational letter into a clean standalone Word (.docx) or PDF file."""
+        clean_text = (letter_text or "").strip()
+        if not clean_text:
+            raise ValueError("Letter text is empty.")
+        fmt_low = "pdf" if (fmt or "").strip().lower() == "pdf" else "docx"
+        is_ka = (cv_language or "en").strip().lower() == "ka" or bool(re.search(r"[\u10A0-\u10FF]", clean_text))
+        out_dir = user_generated_resumes_dir(user_id=user_id, owner_email=owner_email)
+        comp_slug = ascii_filename_slug(company or title or "Application", default="Application", max_len=24)
+        base_name = f"Cover_Letter_{comp_slug}_{uuid.uuid4().hex[:6]}"
+        filename = f"{base_name}.{fmt_low}"
+        filepath = out_dir / filename
+        paragraphs = [p.strip() for p in re.split(r"\n{2,}", clean_text) if p.strip()]
+
+        if fmt_low == "docx":
+            from docx import Document
+            from docx.shared import Inches, Pt, RGBColor
+
+            doc = Document()
+            for sec in doc.sections:
+                sec.top_margin = Inches(0.8)
+                sec.bottom_margin = Inches(0.8)
+                sec.left_margin = Inches(0.85)
+                sec.right_margin = Inches(0.85)
+            font_name = "Sylfaen" if is_ka else "Calibri"
+            hdr = doc.add_paragraph()
+            hdr.paragraph_format.space_after = Pt(10)
+            r_hdr = hdr.add_run(f"{title}{f' — {company}' if company else ''}")
+            r_hdr.bold = True
+            r_hdr.font.size = Pt(13)
+            r_hdr.font.color.rgb = RGBColor(15, 23, 42)
+            _apply_docx_run_font(r_hdr, font_name)
+            for para in paragraphs:
+                p = doc.add_paragraph()
+                p.paragraph_format.space_after = Pt(8)
+                r = p.add_run(para)
+                r.font.size = Pt(10.5)
+                _apply_docx_run_font(r, font_name)
+            doc.save(str(filepath))
+        else:
+            doc_pdf = SimpleDocTemplate(
+                str(filepath),
+                pagesize=A4,
+                leftMargin=18 * mm,
+                rightMargin=18 * mm,
+                topMargin=18 * mm,
+                bottomMargin=18 * mm,
+            )
+            styles = getSampleStyleSheet()
+            font_use = GEORGIAN_PDF_FONT_NAME if is_ka else UNICODE_FONT_NAME
+            hdr_style = ParagraphStyle("LtrHdr", parent=styles["Heading2"], fontName=font_use, fontSize=13, leading=17, spaceAfter=10)
+            body_style = ParagraphStyle("LtrBody", parent=styles["Normal"], fontName=font_use, fontSize=10.5, leading=15, spaceAfter=9)
+            story = [
+                Paragraph(
+                    _format_pdf_mixed_script(
+                        f"{title}{f' — {company}' if company else ''}",
+                        font_use,
+                        GEORGIAN_PDF_FONT_NAME,
+                    ),
+                    hdr_style,
+                )
+            ]
+            for para in paragraphs:
+                safe_p = "<br/>".join(
+                    _format_pdf_mixed_script(line, font_use, GEORGIAN_PDF_FONT_NAME)
+                    for line in para.splitlines()
+                )
+                story.append(Paragraph(safe_p, body_style))
+            doc_pdf.build(story)
+
+        if user_id is not None:
+            record_candidate_document(
+                user_id=user_id,
+                filename=filename,
+                file_path=filepath,
+                doc_type="generated_cover_letter",
+                target_company=company,
+                target_role=title,
+            )
+        return {
+            "filename": filename,
+            "url": f"/api/resumes/generated/{filename}",
+            "path": str(filepath),
+            "format": fmt_low,
         }
 
 

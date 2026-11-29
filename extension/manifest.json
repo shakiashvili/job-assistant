@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TalentFlow AI Job Copilot",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Domain-agnostic AI Job Copilot: authenticates with TalentFlow, analyzes LinkedIn/Workday/Greenhouse/Georgian jobs, builds & downloads tailored ATS PDF/DOCX CVs, fills multi-step forms safely, and syncs to the Kanban Tracker.",
   "permissions": [
     "activeTab",
@@ -40,7 +40,12 @@
     "*://*.teamtailor.com/*",
     "*://remotive.com/*",
     "*://himalayas.app/*",
-    "*://remoteok.com/*"
+    "*://remoteok.com/*",
+    "*://weworkremotely.com/*",
+    "*://wellfound.com/*",
+    "*://studentjob.ge/*",
+    "*://jobs.ss.ge/*",
+    "*://*.myjobs.ge/*"
   ],
   "optional_host_permissions": [
     "https://*/*",
@@ -84,7 +89,12 @@
         "*://*.teamtailor.com/*",
         "*://remotive.com/*",
         "*://himalayas.app/*",
-        "*://remoteok.com/*"
+        "*://remoteok.com/*",
+        "*://weworkremotely.com/*",
+        "*://wellfound.com/*",
+        "*://studentjob.ge/*",
+        "*://jobs.ss.ge/*",
+        "*://*.myjobs.ge/*"
       ],
       "js": [
         "shared/extractors.js",
