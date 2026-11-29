@@ -5,7 +5,10 @@ from .domain_taxonomy import DOMAIN_LETTER_FOCUS, detect_domain_short_code, norm
 from .georgian_utils import (
     inflect_georgian_genitive,
     inflect_georgian_in,
+    localize_bullet_ka,
+    localize_education_text_ka,
     localize_skill_ka,
+    shorten_org_name_ka,
 )
 
 
@@ -114,6 +117,26 @@ def _format_proof_clause_en(proof_bullets: List[Tuple[str, str]], skills_highlig
     return f"My verified toolkit spans {skills_highlight}. " + " ".join(lines)
 
 
+def _format_ka_tools_instrumental(skills: List[str]) -> str:
+    """Formats up to 3 core tools cleanly in Georgian instrumental/genitive (e.g., 'SQL/PostgreSQL-ისა და Python-ის გამოყენებით')."""
+    clean = [s.strip() for s in skills if s and s.strip()]
+    tech_tools: List[str] = []
+    for s in clean:
+        low = s.lower()
+        if low in ("sql", "postgresql", "mysql", "python", "excel", "power bi", "tableau", "jira", "git", "linux", "sap", "1c", "oris", "crm", "zendesk") and s not in tech_tools:
+            tech_tools.append(s)
+    if "SQL" in tech_tools and "PostgreSQL" in tech_tools:
+        tech_tools = ["SQL/PostgreSQL" if x == "SQL" else x for x in tech_tools if x != "PostgreSQL"]
+    picked = tech_tools[:3]
+    if not picked:
+        return ""
+    if len(picked) == 1:
+        return f"{inflect_georgian_genitive(picked[0])} გამოყენებით"
+    if len(picked) == 2:
+        return f"{inflect_georgian_genitive(picked[0])}ა და {inflect_georgian_genitive(picked[1])} გამოყენებით"
+    return f"{inflect_georgian_genitive(picked[0])}, {inflect_georgian_genitive(picked[1])}ა და {inflect_georgian_genitive(picked[2])} გამოყენებით"
+
+
 def _build_ka_pack(
     *,
     dom_code: str,
@@ -131,58 +154,122 @@ def _build_ka_pack(
     is_bank_or_fin_target: bool,
     ka_tuple: Tuple[str, str, str],
 ) -> Dict[str, str]:
-    skills_ka = ", ".join(localize_skill_ka(s) for s in top_matched) or top_skills_en
-    req_ka = ", ".join(localize_skill_ka(s) for s in req_list[:5]) or skills_ka
+    skills_ka_list = [localize_skill_ka(s) for s in top_matched if str(s).strip()]
+    skills_ka = ", ".join(skills_ka_list) or top_skills_en
     exp_ctx = f" ({companies_phrase})" if companies_phrase else ""
-    edu_sum = f" აკადემიური საფუძველი: {edu_phrase}." if edu_phrase else ""
-    summary, motiv = _ka_summary_and_motiv(dom_code, cur_company or "თქვენი კომპანია", cur_title, skills_ka, exp_ctx, edu_sum)
+    edu_ka = localize_education_text_ka(edu_phrase) if edu_phrase else ""
+    edu_sum = f" აკადემიური საფუძველი: {edu_ka}." if edu_ka else ""
+    short_org, short_org_ref_gen = shorten_org_name_ka(cur_company)
+    org_gen_first = inflect_georgian_genitive(short_org) if short_org else "თქვენი ორგანიზაციის"
+    summary, motiv = _ka_summary_and_motiv(dom_code, short_org or "თქვენი ორგანიზაცია", cur_title, skills_ka, exp_ctx, edu_sum)
 
     ka_area, ka_action, ka_goal = ka_tuple
-    comp_gen = inflect_georgian_genitive(cur_company) if cur_company else ""
-    salutation = f"მოგესალმებით, {comp_gen} გუნდს," if comp_gen else "მოგესალმებით, გუნდს,"
-    hook_comp = inflect_georgian_in(cur_company) if cur_company else "თქვენს კომპანიაში"
-    cta_comp = comp_gen if comp_gen else "თქვენი გუნდის"
-    sig = f"პატივისცემით,\n{footer}" if footer else "პატივისცემით"
-
-    has_distinct_req = bool(req_list) and {r.lower() for r in req_list[:5]} != {m.lower() for m in top_matched}
-    req_clause = (
-        f"ვაკანსიაში გამოკვეთილი მოთხოვნები ({req_ka}) პირდაპირ ემთხვევა ჩემს პრაქტიკულ გამოცდილებას {ka_area}."
-        if has_distinct_req
-        else f"ჩემი პრაქტიკული გამოცდილება {ka_area} და სისტემური მიდგომა პირდაპირ შეესაბამება პოზიციის ამოცანებს."
+    is_long_or_public = (
+        len(short_org) > 32
+        or dom_code == "legal"
+        or any(w in (cur_company or "").lower() for w in ("დეპარტამენტ", "სამინისტრო", "სააგენტო", "სსიპ", "დაწესებულება", "მერია", "სამსახური"))
     )
-    exp_origin = f"{companies_phrase}-ში მუშაობისას" if companies_phrase else "პრაქტიკული პროექტების განმავლობაში"
-    if proof_list:
-        b_ka = "; ".join(f"{comp}: {txt}" if comp else txt for comp, txt in proof_list[:2])
-        proof_para = f"{exp_origin} ყოველდღიურად ვიყენებდი {skills_ka} — ვფარავდი {ka_action}. კონკრეტული შედეგებიდან: {b_ka}."
+    if is_long_or_public or not short_org:
+        salutation = "მოგესალმებით,"
+        opening_target = f"{org_gen_first} „{cur_title}“ პოზიციაზე" if short_org else f"„{cur_title}“ პოზიციაზე"
+        repeat_org_gen = short_org_ref_gen
     else:
-        proof_para = f"{exp_origin} პრაქტიკულად გამოვიყენე {skills_ka}, რაც მოიცავდა {ka_action}."
+        salutation = f"მოგესალმებით, {org_gen_first} გუნდს,"
+        opening_target = f"{inflect_georgian_in(short_org)} „{cur_title}“ პოზიციაზე"
+        repeat_org_gen = "გუნდის"
 
-    has_econ = any(w in edu_phrase.lower() for w in ("economic", "finance", "business", "ეკონომიკ", "ფინანს"))
+    sig = f"პატივისცემით,\n{footer}" if footer else "პატივისცემით"
+    tools_inst = _format_ka_tools_instrumental(top_matched)
+
+    # Localize any English proof bullets cleanly into Georgian so zero English prose leaks into `ka` letters
+    localized_proofs: List[str] = []
+    for comp_p, txt_p in (proof_list or [])[:2]:
+        loc_b = localize_bullet_ka(txt_p, target_domain=dom_code).rstrip(".")
+        if loc_b:
+            localized_proofs.append(f"{comp_p}: {loc_b}" if comp_p else loc_b)
+
+    # Dedicated clean Georgian structure for Analytics / Economics / Public-Sector roles (zero QA text, zero raw skill dumps)
+    if dom_code in ("data", "legal", "fin") or is_long_or_public:
+        p1 = f"გიგზავნით განაცხადს {opening_target}."
+        edu_lead = (
+            f"ჩემი აკადემიური განათლება ({edu_ka}) მაძლევს ძლიერ ანალიტიკურ და რაოდენობრივ საფუძველს."
+            if edu_ka
+            else "მაქვს ძლიერი ანალიტიკური, კვლევითი და სტრუქტურირებული მუშაობის გამოცდილება."
+        )
+        prac_parts: List[str] = []
+        if tools_inst:
+            prac_parts.append(f"მონაცემთა სიზუსტის შემოწმებას {tools_inst}")
+        prac_parts.append("ბიზნეს-წესებისა და მოთხოვნების ანალიზს, აგრეთვე სტრუქტურირებული დოკუმენტაციის წარმოებას")
+        comp_note = f" ({companies_phrase})" if companies_phrase else ""
+        p2 = f"{edu_lead} პრაქტიკული გამოცდილება{comp_note} მოიცავს {', '.join(prac_parts)}."
+
+        p3 = (
+            f"აღნიშნული უნარები დამეხმარება სწრაფად გავეცნო {repeat_org_gen} მუშაობის სპეციფიკასა და "
+            f"სამსახურებრივ დოკუმენტაციას, სისტემურად დავამუშაო ინფორმაცია და ეფექტურად ჩავერთო სამუშაო პროცესში."
+        )
+        p4 = "თანდართულია ჩემი რეზიუმე. მოხარული ვიქნები გასაუბრებაზე უფრო დეტალურად განვიხილო ჩემი კანდიდატურა."
+
+        email_body = "\n\n".join([salutation, f"{p1} {p2}", p4, sig])
+        cover_letter = "\n\n".join([salutation, p1, p2, p3, p4, sig])
+        motiv_letter = "\n\n".join([
+            salutation,
+            f"დიდი ინტერესით გიგზავნით განაცხადს {opening_target}.",
+            p2,
+            p3,
+            p4,
+            sig,
+        ])
+        return {
+            "human_tone_summary": summary,
+            "motivation_statement": motiv,
+            "email_body": email_body,
+            "cover_letter": cover_letter,
+            "dou_motivational_letter": motiv_letter,
+            "generation_mode": "deterministic_fallback",
+        }
+
+    # Universal domain-agnostic Georgian template (zero QA phrasing unless vacancy itself is explicitly QA)
+    exp_origin = f"{companies_phrase}-ში მუშაობისას" if companies_phrase else "პრაქტიკული პროექტების განმავლობაში"
+    if localized_proofs:
+        proof_para = f"{exp_origin} ვფარავდი {ka_action}. პრაქტიკული გამოცდილების ძირითადი მიმართულებები: {'; '.join(localized_proofs)}."
+    elif tools_inst:
+        proof_para = f"{exp_origin} პრაქტიკულად ვმუშაობდი {tools_inst}, რაც მოიცავდა {ka_action}."
+    else:
+        proof_para = f"{exp_origin} პრაქტიკულად ვფარავდი {ka_action} (ძირითადი კომპეტენციები: {skills_ka})."
+
+    has_econ = any(w in edu_ka.lower() for w in ("economic", "finance", "business", "ეკონომიკ", "ფინანს"))
     edu_para = ""
-    if edu_phrase:
-        fin_note = " რაც განსაკუთრებით ღირებულია საბანკო და კრიტიკული ბიზნეს-ლოგიკის სისტემების შემოწმებისას." if (is_bank_or_fin_target and has_econ) else "."
-        edu_para = f"აკადემიური საფუძველი ({edu_phrase}) მაძლევს ძლიერ ანალიტიკურ და რაოდენობრივ აზროვნებას{fin_note}"
-    gap_ka = f" რაც შეეხება დამატებით მიმართულებებს ({', '.join(miss_list[:2])}), ჩემი არსებული ტექნიკური ბაზა უზრუნველყოფს სწრაფ ონბორდინგს." if (miss_list and not is_non_tech) else ""
+    if edu_ka:
+        fin_note = " რაც განსაკუთრებით ღირებულია საბანკო და ფინანსური პროცესების ანალიზისას." if (is_bank_or_fin_target and has_econ) else "."
+        edu_para = f"აკადემიური საფუძველი ({edu_ka}) მაძლევს ძლიერ ანალიტიკურ და სისტემურ აზროვნებას{fin_note}"
+    gap_ka = f" დამატებითი ინსტრუმენტების ({', '.join(miss_list[:2])}) სწრაფად ათვისებას უზრუნველყოფს ჩემი არსებული პრაქტიკული ბაზა." if (miss_list and not is_non_tech) else ""
     third_para = f"{edu_para}{gap_ka}".strip()
 
     email_body = "\n\n".join([
         salutation,
-        f"თქვენი „{cur_title}“ ვაკანსია {hook_comp} პირდაპირ ემთხვევა ჩემს პრაქტიკულ გამოცდილებას ({skills_ka}){exp_ctx}. {proof_para}",
-        "თანდართულია ჩემი რეზიუმე (CV) — სიამოვნებით განვიხილავ დეტალებს მოკლე გასაუბრებაზე.",
+        f"გიგზავნით განაცხადს {opening_target}. ჩემი პრაქტიკული გამოცდილება {ka_area} პირდაპირ შეესაბამება პოზიციის ამოცანებს.",
+        proof_para,
+        "თანდართულია ჩემი რეზიუმე (CV) — სიამოვნებით განვიხილავ დეტალებს გასაუბრებაზე.",
         sig,
     ])
-    cov_paras = [salutation, f"გიგზავნით განაცხადს „{cur_title}“ პოზიციაზე {hook_comp}. {req_clause}", proof_para]
+    cov_paras = [
+        salutation,
+        f"გიგზავნით განაცხადს {opening_target}. ჩემი გამოცდილება {ka_area} და სისტემური მიდგომა პირდაპირ ემთხვევა პოზიციის მოთხოვნებს.",
+        proof_para,
+    ]
     if third_para:
         cov_paras.append(third_para)
-    cov_paras.append(f"თანდართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები შევუერთდე {cta_comp} გუნდს, წვლილი შევიტანო {ka_goal} და გასაუბრებაზე განვიხილო დეტალები.")
+    cov_paras.append(
+        f"თანდართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები წვლილი შევიტანო {repeat_org_gen} მუშაობაში ({ka_goal}) და გასაუბრებაზე განვიხილო დეტალები."
+    )
     cov_paras.append(sig)
 
     motiv_paras = [
         salutation,
-        f"განსაკუთრებული მოტივაციით გიგზავნით სამოტივაციო წერილს „{cur_title}“ პოზიციაზე {hook_comp}. ჩემთვის მნიშვნელოვანია იმ გუნდში მუშაობა, სადაც სიზუსტე, ხარისხი და პასუხისმგებლობა მთავარი პრიორიტეტია.",
+        f"დიდი ინტერესით გიგზავნით სამოტივაციო წერილს {opening_target}. ჩემთვის მნიშვნელოვანია იმ გარემოში მუშაობა, სადაც სიზუსტე, ხარისხი და პასუხისმგებლობა მთავარი პრიორიტეტია.",
         proof_para,
         *([third_para] if third_para else []),
-        f"დარწმუნებული ვარ, ჩემი გამოცდილება ({skills_ka}) და სწრაფი ადაპტაციის უნარი რეალურ ღირებულებას შეუქმნის {cta_comp} გუნდს ({ka_goal}). თანდართულია ჩემი CV და მოხარული ვიქნები გასაუბრებაზე შეხვედრით.",
+        f"დარწმუნებული ვარ, ჩემი პრაქტიკული ბაზა და სწრაფი ადაპტაციის უნარი რეალურ ღირებულებას შეუქმნის {repeat_org_gen} გუნდს ({ka_goal}). თანდართულია ჩემი რეზიუმე და მოხარული ვიქნები გასაუბრებაზე შეხვედრით.",
         sig,
     ]
     return {

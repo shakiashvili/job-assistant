@@ -1558,8 +1558,19 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
               </div>
 
               <div className="pt-2 mt-2 border-t border-slate-800/60 space-y-2 text-[10px]">
-                <div className="flex items-center justify-between">
-                  <span className="text-emerald-300 font-semibold">View Details &amp; Tailor CV</span>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectJob(job);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-700 text-emerald-200 hover:text-white border border-emerald-700/70 font-semibold transition-colors"
+                    title="Load this vacancy into the Audit & CV Tailor workspace below"
+                  >
+                    <Sparkles className="w-3 h-3" aria-hidden="true" />
+                    <span>Tailor CV &amp; Audit</span>
+                  </button>
                   <span className="text-slate-300">Lang: {(job.language_requirements || []).join(', ') || 'EN'}</span>
                 </div>
 

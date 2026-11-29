@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set
 
 _KNOWN_FABRICATED_EMPLOYERS = (
     "google", "meta", "amazon", "microsoft", "apple", "netflix", "stripe", "goldman sachs",
@@ -12,6 +12,64 @@ _KNOWN_FABRICATED_HONORS = (
 )
 _PERCENT_RE = re.compile(r"\b(\d{1,3}(?:\.\d+)?)\s*%")
 _NUMBER_TOKEN_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?\+?\b")
+_URL_OR_EMAIL_RE = re.compile(r"https?://\S+|\b[\w.+-]+@[\w-]+\.[\w.-]+\b", re.IGNORECASE)
+_LATIN_SPAN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'&/+._-]*(?:[\s,;:()–—/-]+[A-Za-z][A-Za-z0-9'&/+._-]*){4,}")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9'_-]*")
+
+_ALLOWED_TECH_AND_BRAND_TOKENS: FrozenSet[str] = frozenset({
+    "sql", "postgresql", "mysql", "mongodb", "python", "typescript", "javascript", "java",
+    "html", "css", "bash", "go", "rust", "react", "fastapi", "django", "node", "docker",
+    "git", "github", "gitlab", "actions", "ci", "cd", "jira", "postman", "rest", "api",
+    "json", "xml", "http", "https", "swagger", "openapi", "graphql", "playwright",
+    "selenium", "cypress", "pytest", "allure", "testrail", "vividus", "pom", "excel",
+    "power", "bi", "tableau", "looker", "pandas", "etl", "sap", "erp", "crm", "zendesk",
+    "salesforce", "hubspot", "intercom", "servicenow", "active", "directory", "windows",
+    "server", "linux", "tcp", "ip", "dns", "dhcp", "vpn", "microsoft", "office", "365",
+    "intune", "vmware", "hyper-v", "itil", "sla", "csat", "kyc", "ifrs", "gaap", "oris",
+    "1c", "emr", "ehr", "opera", "pms", "fidelio", "wms", "seo", "sem", "smm", "ga4",
+    "aws", "gcp", "azure", "kubernetes", "terraform", "agile", "scrum", "sdlc", "stlc",
+    "b2b", "cv", "pdf", "docx", "ats", "hr", "it", "qa", "sdet", "ui", "ux", "gpa",
+    "m.sc", "b.sc", "msc", "bsc", "mba", "tsu", "ep", "bva", "crud", "rdp", "anydesk",
+})
+
+
+def check_language_purity(
+    text: str,
+    target_language: str = "ka",
+    allowed_latin_terms: Optional[Iterable[str]] = None,
+) -> List[str]:
+    """
+    Post-generation language purity validator.
+    For Georgian (`ka`) outputs, flags any contiguous span of 5+ Latin words that is NOT
+    purely composed of URLs/emails/brand names/universal tech stack acronyms.
+    """
+    if (target_language or "").strip().lower() != "ka":
+        return []
+    raw = (text or "").strip()
+    if not raw:
+        return []
+
+    extra_allowed: Set[str] = set(_ALLOWED_TECH_AND_BRAND_TOKENS)
+    for term in (allowed_latin_terms or []):
+        for tok in _LATIN_WORD_RE.findall(str(term or "").lower()):
+            if tok:
+                extra_allowed.add(tok)
+
+    cleaned = _URL_OR_EMAIL_RE.sub(" ", raw)
+    violations: List[str] = []
+    for match in _LATIN_SPAN_RE.finditer(cleaned):
+        span = match.group(0).strip()
+        words = _LATIN_WORD_RE.findall(span)
+        if len(words) < 5:
+            continue
+        non_tech_words = [w for w in words if w.lower() not in extra_allowed]
+        # Flag if 5+ Latin words appear consecutively and at least 3 are ordinary English prose words
+        if len(non_tech_words) >= 3:
+            preview = span[:90] + ("..." if len(span) > 90 else "")
+            violations.append(
+                f"Language purity violation (ka): untranslated English phrase '{preview}' — translate fully into Georgian"
+            )
+    return violations
 
 BANNED_OPENINGS = (
     "i am writing to apply for",
@@ -100,6 +158,14 @@ def validate_generated_narrative(
                 violations.append(f"{field_name}: banned AI cliché '{cliche}'")
         if field_name == "human_tone_summary" and _FIRST_PERSON_RE.search(low):
             violations.append("human_tone_summary: contains first-person pronoun")
+
+    if lang == "ka":
+        allowed_terms = [company, candidate_name]
+        for w in (profile.get("work_history") or []):
+            if isinstance(w, dict) and w.get("company"):
+                allowed_terms.append(str(w.get("company")))
+        purity_issues = check_language_purity(text, target_language="ka", allowed_latin_terms=allowed_terms)
+        violations.extend(f"{field_name}: {p}" for p in purity_issues)
 
     clean_name = (candidate_name or "").strip()
     if (

@@ -308,4 +308,99 @@ def test_georgian_public_analytics_intern_generates_georgian_education_first_cv_
     exp_pos = html.find("რელევანტური პრაქტიკული გამოცდილება")
     assert edu_pos != -1 and exp_pos != -1 and edu_pos < exp_pos
     assert "Test Automation" not in html
+    # Spoken language proficiencies, dates, and bullets are localized into Georgian (no raw English leakage)
+    assert "Native" not in html
+    assert "Professional Working Proficiency" not in html
+    assert "მშობლიური" in html
+    assert "Executed 30+ REST API test cases" not in html
+
+
+def test_universal_language_detector_purity_validator_and_single_source_of_truth():
+    from app.services.cv_pivot_adapter import detect_vacancy_language, resolve_auto_cv_language
+    from app.services.groundedness_guard import check_language_purity
+
+    # 1. >25% Georgian script sets target_language='ka' for BOTH CV and Cover Letter even on IT roles
+    assert detect_vacancy_language(
+        job_title="Python დეველოპერი",
+        description="ვეძებთ პითონის დეველოპერს თბილისში. მოთხოვნები: Python, SQL, Django, გუნდური მუშაობა.",
+        portal="jobs.ge",
+    ) == "ka"
+    assert resolve_auto_cv_language(
+        requested_language="auto",
+        job_title="QA Engineer / ტესტერი",
+        description="ვეძებთ ტესტერს ჩვენს გუნდში. ფუნქციები: მონაცემთა შემოწმება, ხარვეზების აღრიცხვა.",
+        portal="jobs.ge",
+        candidate_industry="qa_tech",
+    ) == ("ka", "ka")
+    assert resolve_auto_cv_language(
+        requested_language="auto",
+        job_title="Senior QA Engineer",
+        description="We are looking for a remote QA Engineer with Playwright, Python, and SQL.",
+        portal="remotive.com",
+    ) == ("en", "en")
+
+    # 2. Language purity validator flags 5+ consecutive Latin prose words in `ka`, allows tech/brand terms
+    dirty_ka = "ჩემი გამოცდილება: Executed 30+ REST API test cases and ran PostgreSQL queries to verify backend records."
+    clean_ka = "ჩემი გამოცდილება მოიცავს მონაცემთა შემოწმებას SQL, PostgreSQL, Python და Jira ინსტრუმენტების გამოყენებით."
+    assert len(check_language_purity(dirty_ka, target_language="ka")) >= 1
+    assert check_language_purity(clean_ka, target_language="ka") == []
+
+    # 3. Single Source of Truth + Zero Hardcoded QA Fallback + No 4x org repetition
+    four_company_md = (
+        "# Giorgi Shakiashvili\n"
+        "QA Engineer | Tbilisi, Georgia | +995 571 15 68 07 | giorgi@example.com\n\n"
+        "## Core Skills\n"
+        "- Playwright, Selenium, PyTest, UAT, TypeScript, Postman, SQL, PostgreSQL, Python, Requirements Analysis, Jira\n\n"
+        "## Work Experience\n"
+        "### Full-Stack QA Trainee | Vention Teams\n"
+        "*May 2026 – Sep 2026*\n"
+        "- Ran PostgreSQL queries to verify backend records and data consistency.\n\n"
+        "### Junior Software Testing Engineer | EPAM Systems\n"
+        "*Jan 2025 – Jun 2025*\n"
+        "- Analyzed functional and business requirements with stakeholders.\n\n"
+        "### Data Validation Intern | Bank of Georgia\n"
+        "*May 2024 – Dec 2024*\n"
+        "- Prepared weekly operational reconciliation summaries in SQL and Excel.\n\n"
+        "### Software QA Intern | Exactpro Systems\n"
+        "*Sep 2023 – Jan 2024*\n"
+        "- Executed regression checks for exchange matching engine.\n\n"
+        "## Education\n"
+        "### M.Sc. in Economics | Tbilisi State University (TSU)\n"
+        "*2026 – Present*\n"
+        "- Coursework: Statistics, Econometrics, Financial Markets, Macroeconomic Policy\n\n"
+        "## Languages\n"
+        "- Georgian: Native\n"
+        "- English: Professional Working Proficiency\n"
+    )
+    long_org = "სახელმწიფო საქვეუწყებო დაწესებულება - გარემოსდაცვითი ზედამხედველობის დეპარტამენტი"
+    pkg = cv_generator_service.prepare_email_application_package(
+        job_title="ანალიტიკური სამსახურის სტაჟიორი",
+        company=long_org,
+        description="ანალიტიკური სამსახურის სტაჟიორი. მონაცემთა დამუშავება, ანალიტიკური ანგარიშების მომზადება, სტატისტიკური ანალიზი.",
+        portal="hr.gov.ge",
+        cv_language="auto",
+        cv_style="tailored",
+        skills_md_override=four_company_md,
+    )
+    assert pkg["cv_language"] == "ka"
+    assert pkg["letter_language"] == "ka"
+    assert pkg["language_purity_warnings"] == []
+    letter = pkg["cover_letter"]
+    # Zero hardcoded QA fallback phrases!
+    assert "QA ავტომატიზაცი" not in letter
+    assert "რეგრესიული ტესტების" not in letter
+    assert "ვიყენებდი UAT" not in letter
+    # Single Source of Truth: 4th omitted company (Exactpro Systems) is NOT in CV and NOT in Cover Letter!
+    cv_companies = [w["company"] for w in pkg["cv_sections"]["work_history"]]
+    assert "Exactpro Systems" not in cv_companies
+    assert "Exactpro Systems" not in letter
+    # Long org prefix is cleaned and not repeated 4 times
+    assert letter.count("გარემოსდაცვითი ზედამხედველობის") <= 1
+    assert "დეპარტამენტის" in letter
+    assert "მოგესალმებით," in letter
+    # Language proficiency localized in CV HTML
+    assert "Native" not in pkg["rendered_html"]
+    assert "Professional Working Proficiency" not in pkg["rendered_html"]
+    assert "მშობლიური" in pkg["rendered_html"]
+    assert "პროფესიული სამუშაო დონე" in pkg["rendered_html"]
 

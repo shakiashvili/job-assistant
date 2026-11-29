@@ -71,6 +71,9 @@ class TailoredCVResult(BaseModel):
     version_number: int = 1
     bullet_diffs: List[Dict[str, Any]] = Field(default_factory=list)
     ats_parse_report: Dict[str, Any] = Field(default_factory=dict)
+    generation_mode: str = "deterministic_fallback"
+    fallback_reason: Optional[str] = None
+    language_purity_warnings: List[str] = Field(default_factory=list)
 
 
 class Blocker(BaseModel):

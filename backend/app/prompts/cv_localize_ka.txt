@@ -12,7 +12,7 @@ NON-NEGOTIABLE TRUTH & TERMINOLOGY RULES:
 3. NATURAL GEORGIAN GRAMMAR:
    - Use correct Georgian declension without broken hyphens on Georgian-script words (e.g., `მაგთის`, `თიბისის`, `ლიბერთი ბანკის`, `მაგთიში`, `თიბისიში`; hyphenate only Latin brand names like `ProCredit-ის`, `Glovo-ს`).
    - Use concise active Georgian verbs in resume bullets (e.g., „ვახორციელებდი“, „ვმართავდი“, „ვუზრუნველყოფდი“, „შევქმენი“, „ავამუშავე“, „ვამოწმებდი“).
-4. STRICT PURITY: Zero Cyrillic/Russian words anywhere in the output. Preserve the exact array lengths and ordering of `work_history`, `education`, `projects`, and `skills`.
+4. STRICT PURITY: Zero Cyrillic/Russian words and ZERO untranslated English sentences (5+ consecutive Latin words) anywhere in the output. Translate education institution names, degrees, coursework/details, role titles, and every single work bullet fully into natural Georgian while preserving the exact array lengths and ordering of `work_history`, `education`, `projects`, and `skills`.
 
 Target Industry Context: {industry}
 
@@ -30,7 +30,9 @@ Return STRICT JSON matching this exact schema:
   ],
   "education": [
     {{
-      "degree": "Localized Georgian degree"
+      "degree": "Localized Georgian degree",
+      "institution": "Localized Georgian institution name",
+      "details": "Localized Georgian coursework/focus"
     }}
   ],
   "projects": [

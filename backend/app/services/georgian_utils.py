@@ -1,7 +1,7 @@
 """Native Georgian (ka) grammar declension, professional skill/role/degree glossary, and offline localization helpers."""
 
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 _GEORGIAN_CHAR_RE = re.compile(r"[\u10A0-\u10FF]")
 _LATIN_VOWELS = frozenset("aeiouyAEIOUY")
@@ -336,3 +336,297 @@ def localize_degree_ka(degree: str) -> str:
     for en_phrase, ka_phrase in _DEGREE_PHRASE_MAP_KA:
         out = re.sub(re.escape(en_phrase), ka_phrase, out, flags=re.IGNORECASE)
     return out
+
+
+_PROFICIENCY_MAP_KA: Tuple[Tuple[str, str], ...] = (
+    ("Native / Bilingual", "მშობლიური"),
+    ("Native or Bilingual", "მშობლიური"),
+    ("Native", "მშობლიური"),
+    ("Mother Tongue", "მშობლიური"),
+    ("Full Professional Proficiency", "სრული პროფესიული დონე"),
+    ("Professional Working Proficiency", "პროფესიული სამუშაო დონე"),
+    ("Limited Working Proficiency", "საბაზისო სამუშაო დონე"),
+    ("Elementary Proficiency", "საბაზისო დონე"),
+    ("Upper-Intermediate", "მაღალი საშუალო"),
+    ("Upper Intermediate", "მაღალი საშუალო"),
+    ("Pre-Intermediate", "საშუალოზე დაბალი"),
+    ("Intermediate", "საშუალო"),
+    ("Advanced", "მაღალი"),
+    ("Fluent", "თავისუფალი"),
+    ("Proficient", "მაღალი დონე"),
+    ("Conversational", "სასაუბრო"),
+    ("Working Knowledge", "სამუშაო დონე"),
+    ("Basic", "საბაზისო"),
+    ("Beginner", "დამწყები"),
+)
+
+_MONTH_AND_DATE_MAP_KA: Tuple[Tuple[str, str], ...] = (
+    (r"\bPresent\b", "დღემდე"),
+    (r"\bCurrent\b", "დღემდე"),
+    (r"\bExpected\b", "მოსალოდნელი"),
+    (r"\bJanuary\b", "იანვარი"),
+    (r"\bFebruary\b", "თებერვალი"),
+    (r"\bMarch\b", "მარტი"),
+    (r"\bApril\b", "აპრილი"),
+    (r"\bMay\b", "მაისი"),
+    (r"\bJune\b", "ივნისი"),
+    (r"\bJuly\b", "ივლისი"),
+    (r"\bAugust\b", "აგვისტო"),
+    (r"\bSeptember\b", "სექტემბერი"),
+    (r"\bOctober\b", "ოქტომბერი"),
+    (r"\bNovember\b", "ნოემბერი"),
+    (r"\bDecember\b", "დეკემბერი"),
+    (r"\bJan\b\.?", "იან"),
+    (r"\bFeb\b\.?", "თებ"),
+    (r"\bMar\b\.?", "მარ"),
+    (r"\bApr\b\.?", "აპრ"),
+    (r"\bJun\b\.?", "ივნ"),
+    (r"\bJul\b\.?", "ივლ"),
+    (r"\bAug\b\.?", "აგვ"),
+    (r"\bSep\b\.?", "სექ"),
+    (r"\bSept\b\.?", "სექ"),
+    (r"\bOct\b\.?", "ოქტ"),
+    (r"\bNov\b\.?", "ნოე"),
+    (r"\bDec\b\.?", "დეკ"),
+)
+
+_LOCATION_MAP_KA: Tuple[Tuple[str, str], ...] = (
+    ("Tbilisi, Georgia", "თბილისი, საქართველო"),
+    ("Batumi, Georgia", "ბათუმი, საქართველო"),
+    ("Kutaisi, Georgia", "ქუთაისი, საქართველო"),
+    ("Rustavi, Georgia", "რუსთავი, საქართველო"),
+    ("Tbilisi", "თბილისი"),
+    ("Batumi", "ბათუმი"),
+    ("Kutaisi", "ქუთაისი"),
+    ("Georgia", "საქართველო"),
+    ("Remote", "დისტანციური"),
+    ("Hybrid", "ჰიბრიდული"),
+    ("On-site", "ადგილზე"),
+    ("Onsite", "ადგილზე"),
+)
+
+_EDU_TEXT_MAP_KA: Tuple[Tuple[str, str], ...] = (
+    ("Coursework:", "ძირითადი საგნები:"),
+    ("Relevant Coursework:", "ძირითადი საგნები:"),
+    ("Focus:", "მიმართულება:"),
+    ("Specialization:", "სპეციალიზაცია:"),
+    ("Thesis:", "სამაგისტრო/სადიპლომო ნაშრომი:"),
+    ("Quantitative Economics", "რაოდენობრივი ეკონომიკა"),
+    ("Macroeconomic Policy", "მაკროეკონომიკური პოლიტიკა"),
+    ("Microeconomic Policy", "მიკროეკონომიკური პოლიტიკა"),
+    ("Macroeconomics", "მაკროეკონომიკა"),
+    ("Microeconomics", "მიკროეკონომიკა"),
+    ("Financial Markets", "ფინანსური ბაზრები"),
+    ("Financial Logic", "ფინანსური ლოგიკა"),
+    ("Financial Analysis", "ფინანსური ანალიზი"),
+    ("Empirical Analysis", "ემპირიული ანალიზი"),
+    ("Business Process Analysis", "ბიზნეს-პროცესების ანალიზი"),
+    ("Data Analysis", "მონაცემთა ანალიზი"),
+    ("Applied Statistics", "გამოყენებითი სტატისტიკა"),
+    ("Probability Theory", "ალბათობის თეორია"),
+    ("Statistics", "სტატისტიკა"),
+    ("Econometrics", "ეკონომეტრიკა"),
+    ("Public Finance", "საჯარო ფინანსები"),
+    ("Public Policy", "საჯარო პოლიტიკა"),
+    ("Public Administration", "საჯარო ადმინისტრირება"),
+    ("International Economics", "საერთაშორისო ეკონომიკა"),
+    ("Monetary Policy", "მონეტარული პოლიტიკა"),
+    ("Accounting", "ბუღალტრული აღრიცხვა"),
+    ("Finance", "ფინანსები"),
+    ("Economics", "ეკონომიკა"),
+    ("Mathematics", "მათემატიკა"),
+    ("Banking", "საბანკო საქმე"),
+)
+
+_ORG_PREFIX_STRIP_RE = re.compile(
+    r"^(?:სახელმწიფო\s+საქვეუწყებო\s+დაწესებულება\s*[-–—]\s*|"
+    r"სსიპ\s*[-–—]\s*|"
+    r"ა\(ა\)იპ\s*[-–—]\s*|"
+    r"შპს\s+[\"„]?|"
+    r"სს\s+[\"„]?)",
+    re.IGNORECASE,
+)
+
+
+def localize_proficiency_ka(proficiency: str) -> str:
+    """Translates English language proficiency labels into natural Georgian."""
+    text = (proficiency or "").strip()
+    if not text or has_georgian_script(text):
+        return text
+    out = text
+    for en_lbl, ka_lbl in _PROFICIENCY_MAP_KA:
+        out = re.sub(re.escape(en_lbl), ka_lbl, out, flags=re.IGNORECASE)
+    return out
+
+
+def localize_date_ka(date_str: str) -> str:
+    """Translates English month names and Present/Current into natural Georgian."""
+    text = (date_str or "").strip()
+    if not text:
+        return text
+    out = text
+    for pat, ka_val in _MONTH_AND_DATE_MAP_KA:
+        out = re.sub(pat, ka_val, out, flags=re.IGNORECASE)
+    return out
+
+
+def localize_location_ka(loc: str) -> str:
+    """Translates common English location strings (Tbilisi, Georgia, Remote) into Georgian."""
+    text = (loc or "").strip()
+    if not text or has_georgian_script(text):
+        return text
+    out = text
+    for en_loc, ka_loc in _LOCATION_MAP_KA:
+        out = re.sub(rf"\b{re.escape(en_loc)}\b", ka_loc, out, flags=re.IGNORECASE)
+    return out
+
+
+def localize_education_text_ka(text: str) -> str:
+    """Translates English education coursework/focus/degree fragments into Georgian."""
+    raw = (text or "").strip()
+    if not raw or has_georgian_script(raw):
+        return raw
+    out = localize_degree_ka(raw)
+    for en_term, ka_term in _EDU_TEXT_MAP_KA:
+        out = re.sub(re.escape(en_term), ka_term, out, flags=re.IGNORECASE)
+    return out
+
+
+def shorten_org_name_ka(company: str) -> Tuple[str, str]:
+    """
+    Returns `(display_name, short_ref_genitive)` so long Georgian public-sector organization names
+    are not awkwardly repeated 4 times in a single cover letter.
+
+    Example:
+    - 'სახელმწიფო საქვეუწყებო დაწესებულება - გარემოსდაცვითი ზედამხედველობის დეპარტამენტი'
+      -> ('გარემოსდაცვითი ზედამხედველობის დეპარტამენტი', 'დეპარტამენტის')
+    """
+    clean = (company or "").strip().rstrip(".,;:")
+    if not clean:
+        return "", "ორგანიზაციის"
+    display = _ORG_PREFIX_STRIP_RE.sub("", clean).strip().strip('„"”') or clean
+    low = display.lower()
+    for noun, gen in (
+        ("დეპარტამენტი", "დეპარტამენტის"),
+        ("სააგენტო", "სააგენტოს"),
+        ("სამინისტრო", "სამინისტროს"),
+        ("სამსახური", "სამსახურის"),
+        ("ბანკი", "ბანკის"),
+        ("კლინიკა", "კლინიკის"),
+        ("უნივერსიტეტი", "უნივერსიტეტის"),
+        ("ცენტრი", "ცენტრის"),
+    ):
+        if low.endswith(noun):
+            return display, gen
+    return display, "ორგანიზაციის" if len(display) > 35 else inflect_georgian_genitive(display)
+
+
+_BULLET_TOOL_CATALOG: Tuple[Tuple[str, str], ...] = (
+    ("PostgreSQL", "postgresql"),
+    ("SQL", "sql"),
+    ("Python", "python"),
+    ("Excel", "excel"),
+    ("Power BI", "power bi"),
+    ("Tableau", "tableau"),
+    ("Jira", "jira"),
+    ("Postman", "postman"),
+    ("REST API", "rest api"),
+    ("GitHub Actions", "github actions"),
+    ("Git", "git"),
+    ("Docker", "docker"),
+    ("Linux", "linux"),
+    ("Active Directory", "active directory"),
+    ("Microsoft 365", "microsoft 365"),
+    ("CRM", "crm"),
+    ("Zendesk", "zendesk"),
+    ("SAP", "sap"),
+    ("1C", "1c"),
+    ("Oris", "oris"),
+    ("Playwright", "playwright"),
+    ("Selenium", "selenium"),
+)
+
+_QA_ONLY_BULLET_TOOLS = frozenset({"Playwright", "Selenium", "Postman", "GitHub Actions", "Docker"})
+
+_BULLET_PATTERNS_KA: Tuple[Tuple[Tuple[str, ...], str, Optional[str]], ...] = (
+    (
+        ("specification", "business rules", "functional", "requirements", "policy management"),
+        "ფუნქციური და ბიზნეს-მოთხოვნების ანალიზი, სტრუქტურირებული დოკუმენტაციისა და სამუშაო სცენარების მომზადება{num}{tools}.",
+        None,
+    ),
+    (
+        ("financial", "banking", "calculation", "reconcil", "accounting", "ifrs"),
+        "ფინანსური და ბიზნეს-ლოგიკის მონაცემების ანალიზი, გამოთვლების სიზუსტისა და ანგარიშგების შემოწმება{num}{tools}.",
+        None,
+    ),
+    (
+        ("python", "parsing", "script", "data", "report", "metric", "dashboard"),
+        "მონაცემთა დამუშავება, ანალიტიკური შემოწმება და სტრუქტურირებული ანგარიშების მომზადება{tools}{num}.",
+        None,
+    ),
+    (
+        ("jira", "defect", "bug", "incident", "ticket", "escalation"),
+        "სისტემური ხარვეზებისა და სამუშაო ამოცანების აღრიცხვა, დოკუმენტირება და გადაწყვეტის მონიტორინგი{tools}{num}.",
+        "ხარვეზების დოკუმენტირება, პრიორიტეტიზაცია და გადამოწმება{tools}{num}.",
+    ),
+    (
+        ("customer", "client", "guest", "patient", "support", "helpdesk"),
+        "მომხმარებელთა მომართვების ოპერატიული დამუშავება, კონსულტაცია და ჩანაწერების წარმოება{tools}{num}.",
+        None,
+    ),
+    (
+        ("collaborat", "stakeholder", "cross-functional", "team", "agile", "scrum"),
+        "გუნდური კოორდინაცია დაინტერესებულ მხარეებთან, სამუშაო პროცესებისა და დოკუმენტაციის თანმიმდევრული წარმართვა{tools}.",
+        None,
+    ),
+    (
+        ("api", "postman", "json", "http", "endpoint"),
+        "სისტემური ინტერფეისებისა და მონაცემთა მიმოცვლის (API/JSON) სიზუსტის შემოწმება{tools}{num}.",
+        None,
+    ),
+    (
+        ("test", "regression", "automat", "playwright", "selenium"),
+        "სისტემის მუშაობის სტრუქტურირებული შემოწმება, მონაცემთა ვალიდაცია და ხარისხის კონტროლი{tools}{num}.",
+        "ფუნქციური და რეგრესიული ტესტირების დაგეგმვა და შესრულება{tools}{num}.",
+    ),
+)
+
+
+def _extract_bullet_tools(low: str, target_domain: str) -> str:
+    skip_qa = target_domain not in ("qa_tech", "software_engineering")
+    tools: List[str] = []
+    for label, kw in _BULLET_TOOL_CATALOG:
+        if kw in low and label not in tools and not (skip_qa and label in _QA_ONLY_BULLET_TOOLS):
+            tools.append(label)
+    if "PostgreSQL" in tools and "SQL" in tools:
+        tools.remove("SQL")
+    return f" ({', '.join(tools[:3])})" if tools else ""
+
+
+def localize_bullet_ka(bullet: str, target_domain: str = "general_professional") -> str:
+    """
+    Offline factual Georgian reframer/localizer for English CV bullets when LLM is unavailable.
+    Preserves verified numbers and universal tools (SQL, PostgreSQL, Python, Jira, Excel, etc.)
+    without fabricating facts or leaving raw English sentences inside a Georgian CV.
+    """
+    raw = (bullet or "").strip()
+    if not raw:
+        return ""
+    if len(_GEORGIAN_CHAR_RE.findall(raw)) >= 15 and len(re.findall(r"[A-Za-z]{2,}", raw)) < 5:
+        return raw
+
+    low = raw.lower()
+    nums = re.findall(r"\b\d+(?:[.,]\d+)?%?\+?\b", raw)
+    num_tag = f" ({nums[0]})" if nums else ""
+    tools_clause = _extract_bullet_tools(low, target_domain)
+
+    if any(w in low for w in ("postgresql", "sql", "database", "backend records", "data consistency")):
+        db_tool = "PostgreSQL/SQL" if "postgresql" in low else "SQL"
+        return f"{db_tool} მოთხოვნების საშუალებით მონაცემთა ბაზების ჩანაწერების სიზუსტისა და თანმიმდევრულობის შემოწმება{num_tag}."
+
+    for keywords, generic_tpl, qa_tpl in _BULLET_PATTERNS_KA:
+        if any(w in low for w in keywords):
+            tpl = qa_tpl if (target_domain == "qa_tech" and qa_tpl) else generic_tpl
+            return tpl.format(num=num_tag, tools=tools_clause)
+
+    return f"სამუშაო პროცესების ანალიზი, მონაცემთა სიზუსტის შემოწმება და სტრუქტურირებული დოკუმენტაციის წარმოება{tools_clause}{num_tag}."

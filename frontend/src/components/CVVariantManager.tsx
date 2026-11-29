@@ -198,10 +198,11 @@ export const CVVariantManager: React.FC = () => {
       setCustomJobUrl(found.url || '');
       setCustomJobDescription(found.description_raw || '');
       const combined = `${found.title || ''}\n${found.description_raw || ''}`;
-      const hasGeorgian = /[\u10A0-\u10FF]{4,}/.test(combined);
+      const kaChars = (combined.match(/[\u10A0-\u10FF]/g) || []).length;
+      const alphaChars = (combined.match(/[\u10A0-\u10FFA-Za-z]/g) || []).length;
       const isPublicGe = (found.portal || '').toLowerCase() === 'hr.gov.ge';
-      const isQaSweTitle = /\b(qa|tester|sdet|automation|developer|software engineer|backend|frontend)\b/i.test(found.title || '');
-      setCvLanguage(isPublicGe || (hasGeorgian && !isQaSweTitle) ? 'ka' : 'en');
+      const isGeorgianVacancy = isPublicGe || (alphaChars > 0 && kaChars / alphaChars > 0.25);
+      setCvLanguage(isGeorgianVacancy ? 'ka' : 'en');
     }
   };
 
@@ -235,6 +236,8 @@ export const CVVariantManager: React.FC = () => {
         ats_parse_report: res.ats_parse_report || (res.cv_sections?.ats_parse_report as ATSParseReport | undefined),
         matched_skills: res.matched_skills || [],
         missing_skills: res.missing_skills || [],
+        generation_mode: (res as any).generation_mode,
+        fallback_reason: (res as any).fallback_reason ?? null,
       });
 
       const versionsRes = await fetchCvVersions().catch(() => ({ items: [] as CVVersionItem[] }));
@@ -733,6 +736,23 @@ export const CVVariantManager: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {generatedOutput.generation_mode && generatedOutput.generation_mode !== 'llm' && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs leading-relaxed"
+            >
+              <strong>
+                {isKa
+                  ? 'AI ადაპტაცია დროებით მიუწვდომელია'
+                  : 'AI Tailoring Temporarily Unavailable'}
+              </strong>{' '}
+              ({generatedOutput.fallback_reason || 'deterministic_fallback'}) —{' '}
+              {isKa
+                ? 'გამოყენებულია ნეიტრალური ლოკალური გენერატორი. სრული AI ადაპტაციისთვის გადაამოწმეთ GEMINI_API_KEY და მოდელის კონფიგურაცია.'
+                : 'Neutral local generator was used. Verify GEMINI_API_KEY and model configuration to enable live AI rewriting.'}
+            </div>
+          )}
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

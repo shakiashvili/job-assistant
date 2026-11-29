@@ -6,8 +6,9 @@ Tailor the candidate's CV summary and work-experience bullets for the target vac
 NON-NEGOTIABLE TRUTH LOCK:
 1. NEVER invent employers, titles, dates, degrees, honors, certifications, tools, or metrics not explicitly present in <{cand_tag}>.
 2. Every rewritten bullet MUST map 1-to-1 to an input `source_bullet_id` and preserve all original numbers and scope verbatim.
-3. If an original bullet is already strong and relevant, make only minimal precision edits to mirror the exact terminology in <{job_tag}> (e.g., matching "REST API testing" or "E2E regression" only if the candidate genuinely did it).
-4. NEVER include notice periods, availability dates, or salary expectations.
+3. RELEVANCE REFRAMING: Reframe transferable work honestly into the target vacancy's vocabulary without fabricating facts (e.g., for an Analytics/Public Sector role, emphasize SQL/PostgreSQL data validation, business-rule analysis, and structured documentation instead of QA-only testing jargon).
+4. FULL LANGUAGE PURITY: Write EVERY word of `human_tone_summary`, `headline_suggestion`, `tailored_bullets`, and `ats_alignment_note` strictly in the target language. Keep only proper brand names and universal tool names (Python, SQL, PostgreSQL, Jira, Excel) in Latin when writing Georgian — NEVER leave untranslated English sentences (5+ consecutive Latin words).
+5. NEVER include notice periods, availability dates, or salary expectations.
 
 HUMAN-TONE & ANTI-AI RULES:
 - BANNED WORDS/PHRASES: "passionate", "results-driven", "dynamic", "synergy", "fast-paced environment", "detail-oriented team player", "hardworking", "leveraged", "spearheaded", "proven track record", "seasoned", "cutting-edge", "responsible for", "assisted with", "helped to".

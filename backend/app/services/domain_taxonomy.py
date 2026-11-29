@@ -41,7 +41,7 @@ DOMAIN_DETECTION_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("sales_bd", ("sales", "account executive", "business development", "გაყიდვ")),
     ("hr_recruiting", ("recruiter", "human resources", "talent acquisition", "people operations", "hr generalist", "hrbp", "რეკრუტ", "ადამიანური რესურს")),
     ("public_admin_legal", ("legal", "lawyer", "legal counsel", "compliance", "public administration", "იურისტ", "სამართალ", "საჯარო")),
-    ("data_analytics", ("data analyst", "business intelligence", "analytics", "ანალიტიკოს")),
+    ("data_analytics", ("data analyst", "business intelligence", "analytics", "ანალიტიკ", "სტატისტიკ", "ეკონომიკ", "კვლევ")),
     ("software_engineering", ("software engineer", "developer", "backend", "frontend", "პროგრამისტ", "დეველოპერ")),
     ("qa_tech", ("qa", "quality assurance", "tester", "test engineer", "sdet", "ტესტ", "ხარისხის უზრუნველყოფ", "ავტომატიზ")),
 )

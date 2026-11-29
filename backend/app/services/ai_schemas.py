@@ -71,6 +71,8 @@ class CVLocalizedWorkItemSchema(BaseModel):
 
 class CVLocalizedEduItemSchema(BaseModel):
     degree: str = Field(default="", max_length=240)
+    institution: str = Field(default="", max_length=240)
+    details: str = Field(default="", max_length=400)
 
 
 class CVLocalizedProjectItemSchema(BaseModel):

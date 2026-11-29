@@ -1223,21 +1223,32 @@ class GeminiService:
         target_letter_lang: str,
         profile_ctx: Dict[str, Any],
         user_id: Optional[int],
+        adapted_cv_json: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, str]]:
-        """Runs focused `cover_letter_craft.txt` pass + runtime groundedness/cliché/sign-off validation with 1 repair retry."""
+        """Runs focused `cover_letter_craft.txt` pass grounded on adapted CV JSON + runtime groundedness/purity validation with 1 repair retry."""
+        from .georgian_utils import inflect_georgian_genitive, shorten_org_name_ka
         from .groundedness_guard import validate_generated_narrative
 
         job_tag, wrapped_job = wrap_untrusted_input("job_requirements", job_excerpt, max_chars=4400)
         comp_summary = str(job_details.get("company_summary") or f"{ltr_company} ({industry})").strip()
         company_tag, wrapped_company = wrap_untrusted_input("company_context", comp_summary, max_chars=1200)
-        cand_tag, wrapped_skills = wrap_untrusted_input("candidate_skills", skills_md, max_chars=8000)
+        # Single Source of Truth: ground the cover letter strictly on the adapted CV JSON when available
+        cand_source = (
+            json.dumps(adapted_cv_json, ensure_ascii=False, indent=2)
+            if adapted_cv_json
+            else skills_md
+        )
+        cand_tag, wrapped_skills = wrap_untrusted_input("adapted_cv", cand_source, max_chars=8000)
 
         ltr_lang_name = "GEORGIAN (ქართული ენა)" if target_letter_lang == "ka" else "crisp executive HUMAN English"
-        salutation_rule = (
-            f"Start with 'მოგესალმებით, {ltr_company}-ის გუნდს,' and end with 'პატივისცემით,\\n{candidate_name}'"
-            if target_letter_lang == "ka"
-            else f"Start with 'Dear {ltr_company} Hiring Team,' and end with 'Best regards,\\n{candidate_name}'"
-        )
+        short_org_ka, _ = shorten_org_name_ka(ltr_company)
+        if target_letter_lang == "ka":
+            if len(short_org_ka) > 35 or (job_details.get("portal") or "").lower() == "hr.gov.ge":
+                salutation_rule = f"Start with 'მოგესალმებით,' and end with 'პატივისცემით,\\n{candidate_name}'"
+            else:
+                salutation_rule = f"Start with 'მოგესალმებით, {inflect_georgian_genitive(short_org_ka)} გუნდს,' and end with 'პატივისცემით,\\n{candidate_name}'"
+        else:
+            salutation_rule = f"Start with 'Dear {ltr_company} Hiring Team,' and end with 'Best regards,\\n{candidate_name}'"
         lang_instruction = f"Write email_body, cover_letter, and motivation_statement in {ltr_lang_name}. {salutation_rule}."
         sys_inst = (
             "You are a hiring manager writing a sharp, grounded, unmistakably human application note on behalf of a real candidate. "
@@ -1324,11 +1335,13 @@ class GeminiService:
         candidate_name: str = "Candidate",
         letter_language: Optional[str] = None,
         user_id: Optional[int] = None,
+        adapted_cv_json: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Generates Top 1% ATS & Executive narratives via split prompts (`cv_tailor.txt` + `cover_letter_craft.txt`),
-        enforcing runtime groundedness, anti-cliché, and sign-off validation with 1 automatic repair retry
-        before falling back cleanly to verified deterministic templates.
+        enforcing Single Source of Truth (Cover Letter anchored to adapted CV JSON), runtime groundedness,
+        language purity (5+ Latin words check in `ka`), anti-cliché, and sign-off validation with 1 automatic
+        repair retry before falling back cleanly to domain-agnostic deterministic templates.
         """
         raw_company = str(job_details.get("company") or "your organization").strip()
         target_letter_lang = letter_language or cv_language
@@ -1337,7 +1350,7 @@ class GeminiService:
         title = self._clean_foreign_script(raw_title, cv_language) or "Specialist"
         ltr_company = self._clean_foreign_script(raw_company, target_letter_lang) or "Hiring Company"
         ltr_title = self._clean_foreign_script(raw_title, target_letter_lang) or "Specialist"
-        industry = job_details.get("industry", "qa_tech")
+        industry = str(job_details.get("industry") or "general_professional").strip() or "general_professional"
         if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+){2,}", str(candidate_name or "").strip()):
             candidate_name = "Candidate"
         top_skills = ", ".join(matched_skills[:6]) if matched_skills else "core domain skills"
@@ -1349,8 +1362,8 @@ class GeminiService:
         profile_ctx = {
             "skills_md": skills_md,
             "matched_skills": matched_skills,
-            "work_history": job_details.get("work_history") or [],
-            "education": job_details.get("education") or [],
+            "work_history": (adapted_cv_json or {}).get("work_history") if adapted_cv_json else (job_details.get("work_history") or []),
+            "education": (adapted_cv_json or {}).get("education") if adapted_cv_json else (job_details.get("education") or []),
         }
 
         fallback_reason: Optional[str] = None
@@ -1369,6 +1382,24 @@ class GeminiService:
                     profile_ctx=profile_ctx,
                     user_id=user_id,
                 )
+                # Build Single Source of Truth adapted CV context for the Cover Letter step
+                ssot_cv = dict(adapted_cv_json) if isinstance(adapted_cv_json, dict) else {
+                    "skills": list(matched_skills[:12]),
+                    "work_history": [
+                        {
+                            "company": str(w.get("company") or ""),
+                            "role": str(w.get("role") or ""),
+                            "highlights": list(w.get("highlights") or [])[:3],
+                        }
+                        for w in (job_details.get("work_history") or [])[:3]
+                        if isinstance(w, dict)
+                    ],
+                    "education": list(job_details.get("education") or [])[:2],
+                }
+                if cv_out:
+                    ssot_cv["summary"] = cv_out["human_tone_summary"]
+                    if cv_out.get("headline_suggestion"):
+                        ssot_cv["headline"] = cv_out["headline_suggestion"]
                 ltr_out = self._run_guarded_letter_craft(
                     job_details=job_details,
                     skills_md=skills_md,
@@ -1382,6 +1413,7 @@ class GeminiService:
                     target_letter_lang=target_letter_lang,
                     profile_ctx=profile_ctx,
                     user_id=user_id,
+                    adapted_cv_json=ssot_cv,
                 )
                 if cv_out and ltr_out:
                     return {
@@ -1470,29 +1502,70 @@ class GeminiService:
         user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
-        Single-pass Georgian CV localization (headline, role titles, bullets, degrees, projects, skills).
-        Preserves universal Latin acronyms (SQL, Jira, Active Directory, CRM, Excel, TCP/IP) while localizing
-        titles, responsibilities, and degrees into natural Georgian — with deterministic offline fallback.
+        Single-pass Georgian CV localization (headline, role titles, bullets, dates, degrees,
+        institutions, coursework, projects, skills) with post-generation language-purity check
+        (flags 5+ consecutive Latin prose words and retries once) plus full Georgian offline fallback.
         """
-        from .georgian_utils import localize_degree_ka, localize_role_title_ka, localize_skill_ka
+        from .georgian_utils import (
+            localize_bullet_ka,
+            localize_date_ka,
+            localize_degree_ka,
+            localize_education_text_ka,
+            localize_location_ka,
+            localize_role_title_ka,
+            localize_skill_ka,
+        )
+        from .groundedness_guard import check_language_purity
 
         det_headline = localize_role_title_ka(headline)
         det_skills = [localize_skill_ka(s) for s in skills]
-        det_work = [
-            {
-                **job,
-                "role": localize_role_title_ka(str(job.get("role") or "")),
-            }
-            for job in work_history
-        ]
-        det_edu = [
-            {
-                **ed,
-                "degree": localize_degree_ka(str(ed.get("degree") or "")),
-            }
-            for ed in education
-        ]
-        det_projects = [dict(p) for p in projects]
+        det_work: List[Dict[str, Any]] = []
+        for job in work_history:
+            if not isinstance(job, dict):
+                continue
+            j_copy = dict(job)
+            j_copy["role"] = localize_role_title_ka(str(job.get("role") or ""))
+            if job.get("start_date"):
+                j_copy["start_date"] = localize_date_ka(str(job.get("start_date")))
+            if job.get("end_date"):
+                j_copy["end_date"] = localize_date_ka(str(job.get("end_date")))
+            if job.get("dates"):
+                j_copy["dates"] = localize_date_ka(str(job.get("dates")))
+            if job.get("location"):
+                j_copy["location"] = localize_location_ka(str(job.get("location")))
+            j_copy["highlights"] = [
+                localize_bullet_ka(str(b), target_domain=industry)
+                for b in (job.get("highlights") or [])
+                if str(b).strip()
+            ]
+            det_work.append(j_copy)
+
+        det_edu: List[Dict[str, Any]] = []
+        for ed in education:
+            if not isinstance(ed, dict):
+                continue
+            e_copy = dict(ed)
+            e_copy["degree"] = localize_degree_ka(str(ed.get("degree") or ""))
+            if ed.get("institution"):
+                e_copy["institution"] = localize_education_text_ka(str(ed.get("institution")))
+            if ed.get("dates"):
+                e_copy["dates"] = localize_date_ka(str(ed.get("dates")))
+            if ed.get("field_of_study"):
+                e_copy["field_of_study"] = localize_education_text_ka(str(ed.get("field_of_study")))
+            if isinstance(ed.get("modules"), list):
+                e_copy["modules"] = [localize_education_text_ka(str(m)) for m in ed["modules"] if str(m).strip()]
+            det_edu.append(e_copy)
+
+        det_projects: List[Dict[str, Any]] = []
+        for pr in projects:
+            if not isinstance(pr, dict):
+                continue
+            p_copy = dict(pr)
+            if pr.get("dates"):
+                p_copy["dates"] = localize_date_ka(str(pr.get("dates")))
+            if isinstance(pr.get("highlights"), list):
+                p_copy["highlights"] = [localize_bullet_ka(str(b), target_domain=industry) for b in pr["highlights"] if str(b).strip()]
+            det_projects.append(p_copy)
 
         if not self.is_available:
             return {
@@ -1513,93 +1586,137 @@ class GeminiService:
                 }
                 for j in work_history
             ],
-            "education": [{"degree": str(e.get("degree") or "")} for e in education],
+            "education": [
+                {
+                    "degree": str(e.get("degree") or ""),
+                    "institution": str(e.get("institution") or ""),
+                    "details": str(e.get("field_of_study") or ", ".join(str(m) for m in (e.get("modules") or []))),
+                }
+                for e in education
+            ],
             "projects": [
                 {
-                    "name": str(p.get("name") or ""),
+                    "name": str(p.get("name") or p.get("title") or ""),
                     "description": str(p.get("description") or ""),
                 }
                 for p in projects
             ],
         }
+        allowed_companies = [str(j.get("company") or "") for j in work_history if isinstance(j, dict)]
         try:
             cv_tag, wrapped_cv = wrap_untrusted_input("cv_payload", json.dumps(payload, ensure_ascii=False), max_chars=9000)
-            prompt, p_ver = render_prompt_template(
+            base_prompt, p_ver = render_prompt_template(
                 "cv_localize_ka",
                 cv_tag=cv_tag,
                 industry=industry,
                 wrapped_cv=wrapped_cv,
             )
-            validated = self.generate_json(
-                prompt,
-                task_type="cv_localize_ka",
-                model_tier="fast",
-                response_schema=CVLocalizationKaSchema,
-                system_instruction="You are a native Georgian Executive Career Editor. Never fabricate facts or mix Cyrillic.",
-                user_id=user_id,
-                ttl_seconds=3600,
-                prompt_version=p_ver,
-            )
-            parsed = (
-                validated.model_dump(mode="json")
-                if hasattr(validated, "model_dump")
-                else (validated if isinstance(validated, dict) else None)
-            )
-            if not isinstance(parsed, dict):
-                raise ValueError("Invalid localization payload")
+            prompt_to_run = base_prompt
+            best_result: Optional[Dict[str, Any]] = None
+            for attempt in range(2):
+                validated = self.generate_json(
+                    prompt_to_run,
+                    task_type="cv_localize_ka",
+                    model_tier="fast",
+                    response_schema=CVLocalizationKaSchema,
+                    system_instruction="You are a native Georgian Executive Career Editor. Never fabricate facts, never mix Cyrillic, and never leave untranslated English sentences.",
+                    user_id=user_id,
+                    ttl_seconds=3600,
+                    use_cache=(attempt == 0),
+                    prompt_version=p_ver,
+                )
+                parsed = (
+                    validated.model_dump(mode="json")
+                    if hasattr(validated, "model_dump")
+                    else (validated if isinstance(validated, dict) else None)
+                )
+                if not isinstance(parsed, dict):
+                    raise ValueError("Invalid localization payload")
 
-            out_headline = self._clean_foreign_script(str(parsed.get("headline") or ""), "ka") or det_headline
-            raw_sk = parsed.get("skills") or []
-            out_skills = [
-                self._clean_foreign_script(str(raw_sk[i]), "ka") if i < len(raw_sk) and str(raw_sk[i]).strip() else det_skills[i]
-                for i in range(len(det_skills))
-            ]
-            raw_wh = parsed.get("work_history") or []
-            out_work: List[Dict[str, Any]] = []
-            for idx, job in enumerate(det_work):
-                j_copy = dict(job)
-                if idx < len(raw_wh) and isinstance(raw_wh[idx], dict):
-                    loc_role = self._clean_foreign_script(str(raw_wh[idx].get("role") or ""), "ka")
-                    if loc_role:
-                        j_copy["role"] = loc_role
-                    orig_b = list(j_copy.get("highlights") or [])
-                    loc_b = raw_wh[idx].get("highlights") or []
-                    if isinstance(loc_b, list) and len(loc_b) == len(orig_b):
-                        j_copy["highlights"] = [
-                            self._clean_foreign_script(str(b), "ka") or orig_b[bi]
-                            for bi, b in enumerate(loc_b)
-                        ]
-                out_work.append(j_copy)
+                out_headline = self._clean_foreign_script(str(parsed.get("headline") or ""), "ka") or det_headline
+                raw_sk = parsed.get("skills") or []
+                out_skills = [
+                    self._clean_foreign_script(str(raw_sk[i]), "ka") if i < len(raw_sk) and str(raw_sk[i]).strip() else det_skills[i]
+                    for i in range(len(det_skills))
+                ]
+                raw_wh = parsed.get("work_history") or []
+                out_work: List[Dict[str, Any]] = []
+                for idx, job in enumerate(det_work):
+                    j_copy = dict(job)
+                    if idx < len(raw_wh) and isinstance(raw_wh[idx], dict):
+                        loc_role = self._clean_foreign_script(str(raw_wh[idx].get("role") or ""), "ka")
+                        if loc_role:
+                            j_copy["role"] = loc_role
+                        orig_b = list(j_copy.get("highlights") or [])
+                        loc_b = raw_wh[idx].get("highlights") or []
+                        if isinstance(loc_b, list) and len(loc_b) == len(orig_b):
+                            cleaned_b = []
+                            for bi, b in enumerate(loc_b):
+                                cand_b = self._clean_foreign_script(str(b), "ka") or orig_b[bi]
+                                if attempt == 1 and check_language_purity(cand_b, "ka", allowed_latin_terms=allowed_companies):
+                                    cand_b = orig_b[bi]
+                                cleaned_b.append(cand_b)
+                            j_copy["highlights"] = cleaned_b
+                    out_work.append(j_copy)
 
-            raw_edu = parsed.get("education") or []
-            out_edu: List[Dict[str, Any]] = []
-            for idx, ed in enumerate(det_edu):
-                e_copy = dict(ed)
-                if idx < len(raw_edu) and isinstance(raw_edu[idx], dict):
-                    loc_deg = self._clean_foreign_script(str(raw_edu[idx].get("degree") or ""), "ka")
-                    if loc_deg:
-                        e_copy["degree"] = loc_deg
-                out_edu.append(e_copy)
+                raw_edu = parsed.get("education") or []
+                out_edu: List[Dict[str, Any]] = []
+                for idx, ed in enumerate(det_edu):
+                    e_copy = dict(ed)
+                    if idx < len(raw_edu) and isinstance(raw_edu[idx], dict):
+                        loc_deg = self._clean_foreign_script(str(raw_edu[idx].get("degree") or ""), "ka")
+                        if loc_deg:
+                            e_copy["degree"] = loc_deg
+                        loc_inst = self._clean_foreign_script(str(raw_edu[idx].get("institution") or ""), "ka")
+                        if loc_inst:
+                            e_copy["institution"] = loc_inst
+                        loc_det = self._clean_foreign_script(str(raw_edu[idx].get("details") or ""), "ka")
+                        if loc_det and not e_copy.get("modules"):
+                            e_copy["field_of_study"] = loc_det
+                    out_edu.append(e_copy)
 
-            raw_proj = parsed.get("projects") or []
-            out_proj: List[Dict[str, Any]] = []
-            for idx, pr in enumerate(det_projects):
-                p_copy = dict(pr)
-                if idx < len(raw_proj) and isinstance(raw_proj[idx], dict):
-                    loc_name = self._clean_foreign_script(str(raw_proj[idx].get("name") or ""), "ka")
-                    loc_desc = self._clean_foreign_script(str(raw_proj[idx].get("description") or ""), "ka")
-                    if loc_name:
-                        p_copy["name"] = loc_name
-                    if loc_desc:
-                        p_copy["description"] = loc_desc
-                out_proj.append(p_copy)
+                raw_proj = parsed.get("projects") or []
+                out_proj: List[Dict[str, Any]] = []
+                for idx, pr in enumerate(det_projects):
+                    p_copy = dict(pr)
+                    if idx < len(raw_proj) and isinstance(raw_proj[idx], dict):
+                        loc_name = self._clean_foreign_script(str(raw_proj[idx].get("name") or ""), "ka")
+                        loc_desc = self._clean_foreign_script(str(raw_proj[idx].get("description") or ""), "ka")
+                        if loc_name:
+                            p_copy["name"] = loc_name
+                        if loc_desc:
+                            p_copy["description"] = loc_desc
+                    out_proj.append(p_copy)
 
+                best_result = {
+                    "headline": out_headline,
+                    "skills": out_skills,
+                    "work_history": out_work,
+                    "education": out_edu,
+                    "projects": out_proj,
+                }
+                # Post-generation language purity check across all localized fields (retry once if 5+ Latin words remain)
+                purity_blob = "\n".join(
+                    [out_headline]
+                    + [b for j in out_work for b in (j.get("highlights") or [])]
+                    + [f"{e.get('degree', '')} {e.get('institution', '')} {e.get('field_of_study', '')}" for e in out_edu]
+                )
+                purity_violations = check_language_purity(purity_blob, "ka", allowed_latin_terms=allowed_companies)
+                if not purity_violations:
+                    return best_result
+                if attempt == 0:
+                    prompt_to_run = (
+                        f"{base_prompt}\n\nLANGUAGE PURITY RETRY — Translate EVERY remaining English sentence below completely into Georgian (keep only tech names like SQL/Python/Jira):\n- "
+                        + "\n- ".join(purity_violations[:6])
+                    )
+            if best_result is not None:
+                return best_result
             return {
-                "headline": out_headline,
-                "skills": out_skills,
-                "work_history": out_work,
-                "education": out_edu,
-                "projects": out_proj,
+                "headline": det_headline,
+                "skills": det_skills,
+                "work_history": det_work,
+                "education": det_edu,
+                "projects": det_projects,
             }
         except Exception as err:
             logger.debug("Georgian CV localization fell back to deterministic glossary: %s", err)

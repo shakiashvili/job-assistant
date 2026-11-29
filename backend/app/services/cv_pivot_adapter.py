@@ -53,6 +53,29 @@ _EDU_COMPETENCY_EXTRACTORS: Tuple[Tuple[str, str], ...] = (
 )
 
 
+def detect_vacancy_language(
+    *,
+    job_title: str,
+    description: str,
+    portal: str = "",
+) -> str:
+    """
+    Universal vacancy-driven language detector:
+    If Georgian script (`[\\u10A0-\\u10FF]`) makes up >25% of alphabetic characters in the posting
+    (or the posting comes from Georgian public-sector portal `hr.gov.ge`), returns `'ka'`; else `'en'`.
+    """
+    if (portal or "").strip().lower() == "hr.gov.ge":
+        return "ka"
+    combined = f"{job_title or ''}\n{description or ''}"
+    ka_chars = len(re.findall(r"[\u10A0-\u10FF]", combined))
+    alpha_chars = len(re.findall(r"[\u10A0-\u10FFA-Za-z]", combined))
+    if alpha_chars == 0:
+        return "en"
+    if (ka_chars / alpha_chars) > 0.25:
+        return "ka"
+    return "en"
+
+
 def is_georgian_public_or_non_swe_posting(
     *,
     job_title: str,
@@ -60,24 +83,9 @@ def is_georgian_public_or_non_swe_posting(
     portal: str,
     company: str = "",
 ) -> bool:
-    """True when a Georgian-language posting should generate a Georgian CV in auto mode."""
-    from .matcher_service import is_public_sector_vacancy
-
-    combined = f"{job_title}\n{description or ''}"
-    ka_chars = len(re.findall(r"[\u10A0-\u10FF]", combined))
-    is_pub = (portal or "").lower() == "hr.gov.ge" or is_public_sector_vacancy(
-        portal or "", company=company or "", title=job_title or "", description=description or ""
-    )
-    if is_pub and (ka_chars >= 15 or (portal or "").lower() == "hr.gov.ge"):
-        return True
-    if ka_chars < 20:
-        return False
-    head_low = f"{job_title}\n{(description or '')[:700]}".lower()
-    explicit_qa_swe = any(
-        kw in head_low
-        for kw in ("qa", "quality assurance", "tester", "sdet", "automation", "developer", "software engineer", "backend", "frontend", "ტესტ", "ავტომატიზ", "დეველოპ", "პროგრამისტ")
-    )
-    return not explicit_qa_swe
+    """True when a vacancy is Georgian-language (>25% Georgian script or `hr.gov.ge`)."""
+    del company
+    return detect_vacancy_language(job_title=job_title, description=description, portal=portal) == "ka"
 
 
 def resolve_auto_cv_language(
@@ -89,32 +97,16 @@ def resolve_auto_cv_language(
     company: str = "",
     candidate_industry: str = "general_professional",
 ) -> Tuple[str, str]:
-    """Resolves `(cv_language, cover_letter_language)` intelligently without forcing English onto Georgian public/analytics roles."""
+    """
+    Resolves `(cv_language, cover_letter_language)` strictly from the vacancy text in `auto` mode:
+    Both CV and Cover Letter share the exact same `target_language` determined by the vacancy (>25% Georgian -> `ka`, else `en`).
+    """
+    del company, candidate_industry
     req = (requested_language or "auto").strip().lower()
-    combined = f"{job_title}\n{description or ''}"
-    ka_chars = len(re.findall(r"[\u10A0-\u10FF]", combined))
-    is_pub_ge = is_georgian_public_or_non_swe_posting(
-        job_title=job_title,
-        description=description,
-        portal=portal,
-        company=company,
-    )
-    cover_lang = "ka" if (ka_chars >= 20 or (portal or "").lower() == "hr.gov.ge") else "en"
-
     if req in ("en", "ka"):
         return req, req
-
-    if is_pub_ge:
-        return "ka", "ka"
-
-    is_qa_swe_profile = normalize_domain_key(candidate_industry) in ("qa_tech", "software_engineering")
-    head_low = f"{job_title}\n{(description or '')[:800]}".lower()
-    is_qa_swe_role = is_qa_swe_profile and any(
-        kw in head_low
-        for kw in ("qa", "quality assurance", "tester", "sdet", "automation", "developer", "software engineer", "backend", "frontend", "ტესტ", "ავტომატიზ", "დეველოპ", "პროგრამისტ")
-    )
-    cv_lang = "en" if is_qa_swe_role else cover_lang
-    return cv_lang, cover_lang
+    target_lang = detect_vacancy_language(job_title=job_title, description=description, portal=portal)
+    return target_lang, target_lang
 
 
 def detect_vacancy_target_domain(

@@ -373,6 +373,9 @@ export interface TailoredCVResult {
   ats_keywords_covered: string[];
   bullet_diffs?: BulletDiffItem[];
   ats_parse_report?: ATSParseReport;
+  generation_mode?: string;
+  fallback_reason?: string | null;
+  language_purity_warnings?: string[];
   start_date_default: string;
   expected_salary: string;
 }
