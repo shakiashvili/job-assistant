@@ -738,6 +738,8 @@ class TrackerRepository:
             if app_t:
                 if item_update.cv_version_id is not None:
                     app_t.cv_version_id = item_update.cv_version_id
+                if item_update.cv_pdf_url is not None:
+                    app_t.cv_pdf_path = item_update.cv_pdf_url
                 if item_update.calendar_event_id is not None:
                     app_t.calendar_event_id = item_update.calendar_event_id
                 if item_update.prep_calendar_event_id is not None:

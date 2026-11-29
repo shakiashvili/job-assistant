@@ -32,7 +32,19 @@ import {
   B2BInvoiceResponse,
 } from '../types';
 
-export const BACKEND_ORIGIN = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+function resolveDefaultBackendOrigin(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (typeof window !== 'undefined' && window.location) {
+    const host = window.location.hostname;
+    if (host === '127.0.0.1' || host === 'localhost') {
+      return `http://${host}:8000`;
+    }
+  }
+  return 'http://127.0.0.1:8000';
+}
+
+export const BACKEND_ORIGIN = resolveDefaultBackendOrigin();
 const API_BASE = `${BACKEND_ORIGIN}/api`;
 const LEGACY_ACCESS_TOKEN_KEY = 'talentflow_token';
 const LEGACY_REFRESH_TOKEN_KEY = 'talentflow_refresh_token';
@@ -644,12 +656,19 @@ export const verifyOtp = (email: string, otp_code: string): Promise<AuthResponse
 
 export async function fetchSmtpStatus(): Promise<{
   smtp_configured: boolean;
+  otp_enabled?: boolean;
   otp_available?: boolean;
   provider?: string;
   can_configure_local_smtp?: boolean;
+  setup_hint?: string;
 }> {
-  const res = await fetch(`${API_BASE}/auth/smtp-status`);
-  return res.ok ? res.json() : { smtp_configured: false, otp_available: false, can_configure_local_smtp: false };
+  try {
+    const res = await fetch(`${API_BASE}/auth/smtp-status`);
+    if (res.ok) return res.json();
+  } catch {
+    // network error handled below
+  }
+  return { smtp_configured: false, otp_enabled: true, otp_available: false, provider: 'none', can_configure_local_smtp: true };
 }
 
 export const configureSmtp = (
@@ -770,6 +789,7 @@ export const triggerSavedSearchDigest = (params?: {
   telegram_chat_id?: string;
   min_score?: number;
   include_all_vacancies?: boolean;
+  language?: 'en' | 'ka';
   dry_run?: boolean;
 }): Promise<{
   status: string;
@@ -787,8 +807,35 @@ export const triggerSavedSearchDigest = (params?: {
 }> =>
   apiJson('/saved-searches/send-digest', {
     method: 'POST',
-    body: params || { channels: ['in_app', 'email', 'telegram'], include_all_vacancies: true, min_score: 0, dry_run: false },
+    body: params || { channels: ['in_app', 'email', 'telegram'], include_all_vacancies: true, min_score: 55, language: 'en', dry_run: false },
     errorMessage: 'Failed to dispatch saved-search digest',
+  });
+
+export interface DigestSettingsPayload {
+  channels: string[];
+  min_score: number;
+  language: 'en' | 'ka';
+  telegram_chat_id?: string | null;
+  telegram_configured?: boolean;
+  schedule_time?: string;
+  timezone?: string;
+}
+
+export const fetchDigestSettings = (): Promise<DigestSettingsPayload> =>
+  apiJson('/saved-searches/digest-settings', {
+    errorMessage: 'Failed to load digest settings',
+  });
+
+export const updateDigestSettings = (payload: {
+  channels?: string[];
+  min_score?: number;
+  language?: 'en' | 'ka';
+  telegram_chat_id?: string | null;
+}): Promise<DigestSettingsPayload> =>
+  apiJson('/saved-searches/digest-settings', {
+    method: 'PUT',
+    body: payload,
+    errorMessage: 'Failed to save digest settings',
   });
 
 export const fetchDigestScheduleStatus = (): Promise<{
@@ -943,6 +990,26 @@ export const patchCvVersion = (
 
 export const deleteCvVersion = (versionId: number): Promise<void> =>
   apiVoid(`/cv-versions/${versionId}`, 'DELETE', 'Failed to delete CV version');
+
+export const aiOptimizeCvVersion = (
+  versionId: number,
+  payload: {
+    target_role?: string;
+    target_company?: string;
+    job_description?: string;
+    language?: 'en' | 'ka';
+    structured_json?: Record<string, any>;
+  }
+): Promise<{
+  version: CVVersionItem;
+  changes_summary: string[];
+  engine: string;
+}> =>
+  apiJson(`/cv-versions/${versionId}/ai-optimize`, {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to AI-optimize CV version',
+  });
 
 export const submitMockInterviewAnswer = (
   appId: string,

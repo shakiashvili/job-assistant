@@ -1107,9 +1107,47 @@ def score_cv_version_match(
         }
 
 
+def _extract_flat_candidate_skills(gt: Dict[str, Any]) -> List[str]:
+    """Safely extracts actual skill strings from ground_truth['skills'] (dict or list) and parsed_skills_taxonomy."""
+    out: List[str] = []
+    seen: set[str] = set()
+
+    def _add(val: Any) -> None:
+        if isinstance(val, str):
+            s = val.strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+        elif isinstance(val, list | tuple | set):
+            for item in val:
+                _add(item)
+        elif isinstance(val, dict):
+            for k, v in val.items():
+                if k in ("core", "secondary", "technical", "soft", "tools", "all_skills", "verified_skills"):
+                    _add(v)
+                elif isinstance(v, list | tuple | dict):
+                    _add(v)
+
+    _add(gt.get("skills"))
+    tax = gt.get("parsed_skills_taxonomy")
+    if isinstance(tax, dict):
+        _add(tax.get("all_skills"))
+        _add(tax.get("verified_skills"))
+        _add(tax.get("by_category"))
+    return out
+
+
 class LinkedInOptimizeRequest(BaseModel):
     target_role: Optional[str] = ""
     language: str = "en"
+
+
+class CVVersionAIOptimizeRequest(BaseModel):
+    target_role: Optional[str] = None
+    target_company: Optional[str] = None
+    job_description: Optional[str] = ""
+    language: Optional[str] = None
+    structured_json: Optional[Dict[str, Any]] = None
 
 
 @router.post("/profile/optimize-linkedin")
@@ -1125,7 +1163,7 @@ def optimize_linkedin_profile(
     gt = ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id)
     cand = gt.get("candidate") or {}
     full_name = str(cand.get("full_name") or current_user.full_name or "Candidate").strip()
-    skills = [str(s).strip() for s in (gt.get("skills") or []) if str(s).strip()]
+    skills = _extract_flat_candidate_skills(gt)
     work_history = gt.get("work_history") or []
     education = gt.get("education") or []
     projects = gt.get("projects") or []
@@ -1285,7 +1323,7 @@ def create_cv_version(
                 "skills": [],
                 "work_history": [],
                 "education": [],
-                "target_role": req.target_role or "Untitled Role",
+                "target_role": req.target_role or ("უსათაურო პოზიცია" if str(req.language or "").lower().startswith("ka") else "Untitled Role"),
                 "target_company": req.target_company or "",
                 "cv_language": req.language,
                 "cv_style": req.edition,
@@ -1402,6 +1440,239 @@ def update_cv_version(
         session.commit()
         session.refresh(ver)
         return _serialize_cv_version(ver)
+
+
+@router.post("/cv-versions/{version_id}/ai-optimize")
+def ai_optimize_cv_version(
+    version_id: int,
+    req: CVVersionAIOptimizeRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Truth-locked AI optimization for any CV Studio version (especially blank/manual CVs).
+    Polishes headline, summary, skills ordering, and experience bullets strictly from the
+    candidate's real input (zero fabricated employers, dates, or numbers), then re-renders HTML/PDF/DOCX.
+    """
+    from ..services.cv_generator_service import cv_generator_service
+    from ..services.gemini_service import gemini_service, wrap_untrusted_input
+
+    with Session(engine) as session:
+        ver = session.get(CVVersion, version_id)
+        if not ver or ver.user_id != current_user.id:
+            raise HTTPException(status_code=404, detail="CV version not found.")
+
+        sections = dict(
+            req.structured_json
+            if isinstance(req.structured_json, dict) and req.structured_json
+            else (ver.structured_content or {})
+        )
+        lang = "ka" if str(req.language or sections.get("cv_language") or ver.cv_language or "en").lower().startswith("ka") else "en"
+        target_role = (
+            (req.target_role or "").strip()
+            or str(sections.get("target_role") or "").strip()
+            or str(sections.get("headline") or "").strip()
+            or (ver.target_role or "").strip()
+            or ("სპეციალისტი" if lang == "ka" else "Specialist")
+        )
+        target_company = (req.target_company or "").strip() or str(sections.get("target_company") or ver.target_company or "").strip()
+        jd_text = (req.job_description or "").strip()
+
+        raw_skills = sections.get("skills") or []
+        clean_skills: List[str] = []
+        seen_sk: set[str] = set()
+        for sk in raw_skills:
+            s = str(sk or "").strip()
+            if s and s.lower() not in seen_sk:
+                seen_sk.add(s.lower())
+                clean_skills.append(s)
+
+        work_history = [dict(w) for w in (sections.get("work_history") or []) if isinstance(w, dict)]
+        education = [dict(e) for e in (sections.get("education") or []) if isinstance(e, dict)]
+        cand = dict(sections.get("candidate") or {})
+        raw_summary = str(sections.get("summary") or "").strip()
+        raw_headline = str(sections.get("headline") or target_role).strip()
+
+        changes_summary: List[str] = []
+        engine_used = "deterministic_cv_optimizer"
+        ai_applied = False
+
+        if gemini_service.is_available:
+            try:
+                _, cv_w = wrap_untrusted_input(
+                    "candidate_cv_draft",
+                    json.dumps(
+                        {
+                            "headline": raw_headline,
+                            "target_role": target_role,
+                            "target_company": target_company,
+                            "summary": raw_summary,
+                            "skills": clean_skills[:35],
+                            "work_history": work_history[:6],
+                            "education": education[:4],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    5500,
+                )
+                _, jd_w = wrap_untrusted_input("target_jd", jd_text[:2500] if jd_text else f"{target_role} {target_company}".strip(), 2500)
+                lang_label = "natural professional Georgian (ქართული)" if lang == "ka" else "crisp, ATS-friendly English"
+                prompt = (
+                    f"You are an ATS Resume Editor. Polish the candidate's existing CV draft in {lang_label}.\n"
+                    "STRICT GROUNDING RULES:\n"
+                    "1. NEVER invent employers, job titles, dates, degrees, certifications, tools, or numeric metrics not present in candidate_cv_draft.\n"
+                    "2. Keep the exact same number of work_history entries and preserve every company name and date verbatim.\n"
+                    "3. Improve wording clarity, active verbs, ATS keyword alignment (only for skills already in the draft), and concise structure.\n"
+                    "4. Return strictly valid JSON with keys:\n"
+                    '   {"headline": str, "summary": str, "skills": [str], "work_bullets": [[str]], "changes_summary": [str]}\n'
+                    f"{cv_w}\n{jd_w}\n"
+                )
+                parsed = gemini_service.generate_json(
+                    prompt,
+                    task_type="cv_ai_optimize",
+                    model_tier="quality",
+                    temperature=0.2,
+                    ttl_seconds=900,
+                )
+                if isinstance(parsed, dict) and (parsed.get("summary") or parsed.get("headline")):
+                    if str(parsed.get("headline") or "").strip():
+                        sections["headline"] = str(parsed["headline"]).strip()[:140]
+                    if str(parsed.get("summary") or "").strip():
+                        sections["summary"] = str(parsed["summary"]).strip()[:900]
+                    ai_skills = [str(s).strip() for s in (parsed.get("skills") or []) if str(s).strip()]
+                    if ai_skills and clean_skills:
+                        allowed_low = {s.lower() for s in clean_skills}
+                        verified_ai_skills = [s for s in ai_skills if s.lower() in allowed_low]
+                        for orig in clean_skills:
+                            if orig.lower() not in {x.lower() for x in verified_ai_skills}:
+                                verified_ai_skills.append(orig)
+                        sections["skills"] = verified_ai_skills
+                    elif clean_skills:
+                        sections["skills"] = clean_skills
+
+                    ai_bullets = parsed.get("work_bullets")
+                    if isinstance(ai_bullets, list) and len(ai_bullets) == len(work_history):
+                        for idx, blist in enumerate(ai_bullets):
+                            if isinstance(blist, list):
+                                cleaned_b = [str(b).strip().lstrip("•-* ").strip() for b in blist if str(b).strip()]
+                                if cleaned_b:
+                                    work_history[idx]["bullets"] = cleaned_b[:6]
+                        sections["work_history"] = work_history
+                    changes_summary = [str(c).strip() for c in (parsed.get("changes_summary") or []) if str(c).strip()][:5]
+                    engine_used = f"gemini:{gemini_service.model_name}"
+                    ai_applied = True
+            except Exception as exc:
+                logger.warning("CV AI optimize Gemini fallback triggered: %s", exc)
+
+        if not ai_applied:
+            # Deterministic, 100% truth-locked polish for blank/manual CVs
+            if jd_text and clean_skills:
+                jd_low = jd_text.lower()
+                clean_skills.sort(key=lambda s: (0 if s.lower() in jd_low else 1, clean_skills.index(s)))
+            sections["skills"] = clean_skills
+            sections["headline"] = raw_headline or target_role
+
+            top_sk = ", ".join(clean_skills[:6])
+            edu_txt = ""
+            if education:
+                e0 = education[0]
+                edu_txt = " — ".join(
+                    p for p in [str(e0.get("degree") or "").strip(), str(e0.get("institution") or e0.get("school") or "").strip()] if p
+                )
+            companies = [str(w.get("company") or "").strip() for w in work_history[:2] if str(w.get("company") or "").strip()]
+
+            if len(raw_summary) < 40:
+                if lang == "ka":
+                    parts = [f"{target_role} — პასუხისმგებლიანი და სტრუქტურირებული პროფესიონალი."]
+                    if top_sk:
+                        parts.append(f"ძირითადი კომპეტენციები: {top_sk}.")
+                    if companies:
+                        parts.append(f"პრაქტიკული გამოცდილება: {', '.join(companies)}.")
+                    if edu_txt:
+                        parts.append(f"განათლება: {edu_txt}.")
+                    sections["summary"] = " ".join(parts)
+                    changes_summary.append("შეიქმნა სტრუქტურირებული პროფესიული შეჯამება თქვენს მიერ შეყვანილ მონაცემებზე დაყრდნობით.")
+                else:
+                    parts = [f"{target_role} with a structured, dependable approach to day-to-day execution."]
+                    if top_sk:
+                        parts.append(f"Core competencies include {top_sk}.")
+                    if companies:
+                        parts.append(f"Hands-on experience with {', '.join(companies)}.")
+                    if edu_txt:
+                        parts.append(f"Education: {edu_txt}.")
+                    sections["summary"] = " ".join(parts)
+                    changes_summary.append("Crafted a crisp ATS-ready professional summary strictly from your entered profile data.")
+            else:
+                normalized_sum = re.sub(r"\s+", " ", raw_summary).strip()
+                if normalized_sum and normalized_sum[-1] not in ".!?":
+                    normalized_sum += "."
+                sections["summary"] = normalized_sum
+                changes_summary.append(
+                    "გასუფთავდა და დალაგდა პროფესიული შეჯამების ფორმატი." if lang == "ka" else "Cleaned formatting and punctuation of your professional summary."
+                )
+
+            cleaned_wh = []
+            for w in work_history:
+                bullets = []
+                for b in (w.get("bullets") or []):
+                    bt = re.sub(r"\s+", " ", str(b or "").strip().lstrip("•-* ")).strip()
+                    if not bt:
+                        continue
+                    bt = bt[0].upper() + bt[1:] if len(bt) > 1 and bt[0].isascii() else bt
+                    if bt[-1] not in ".!?":
+                        bt += "."
+                    bullets.append(bt)
+                w["bullets"] = bullets
+                cleaned_wh.append(w)
+            sections["work_history"] = cleaned_wh
+            if clean_skills:
+                changes_summary.append(
+                    f"დალაგდა და გასუფთავდა {len(clean_skills)} უნიკალური უნარი ATS სკანირებისთვის."
+                    if lang == "ka"
+                    else f"Deduplicated and prioritized {len(clean_skills)} verified skills for ATS parsing."
+                )
+
+        sections["candidate"] = cand
+        sections["cv_language"] = lang
+        sections["target_role"] = target_role
+        if target_company:
+            sections["target_company"] = target_company
+
+        rendered = cv_generator_service.render_cv_from_sections(
+            sections,
+            base_name_override=ver.pdf_filename,
+            user_id=current_user.id,
+        )
+        if rendered.get("ats_parse_report"):
+            sections["ats_parse_report"] = rendered["ats_parse_report"]
+        _record_generated_cv_files(
+            current_user.id,
+            [rendered.get("pdf_filename"), rendered.get("docx_filename")],
+            doc_type=f"cv_studio_{ver.edition}",
+            target_company=target_company or ver.target_company,
+            target_role=target_role or ver.target_role,
+        )
+
+        ver.cv_language = lang
+        ver.target_role = target_role
+        if target_company:
+            ver.target_company = target_company
+        ver.structured_content = sections
+        ver.rendered_html = rendered.get("rendered_html") or ""
+        ver.pdf_filename = rendered.get("pdf_filename") or ver.pdf_filename
+        ver.docx_filename = rendered.get("docx_filename") or ver.docx_filename
+        ver.version_number = (ver.version_number or 1) + 1
+        ver.updated_at = utc_now()
+        session.add(ver)
+        session.commit()
+        session.refresh(ver)
+
+        return {
+            "version": _serialize_cv_version(ver),
+            "changes_summary": changes_summary or (
+                ["CV წარმატებით გაუმჯობესდა და ხელახლა დარენდერდა."] if lang == "ka" else ["CV optimized and re-rendered cleanly."]
+            ),
+            "engine": engine_used,
+        }
 
 
 @router.post("/cv-versions/{version_id}/duplicate")

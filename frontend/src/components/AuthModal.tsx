@@ -3,6 +3,7 @@ import { useEscapeKey } from '../hooks/useEscapeKey';
 import { X, Lock, Mail, User, ShieldCheck, AlertCircle, ArrowRight, KeyRound, Sparkles, CheckCircle2, Settings2 } from 'lucide-react';
 import { loginUser, registerUser, sendOtp, verifyOtp, fetchSmtpStatus, configureSmtp } from '../services/api';
 import { UserProfile } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -12,6 +13,8 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuccess, isGate = false }) => {
+  const { lang } = useLanguage();
+  const isKa = lang === 'ka';
   const [mode, setMode] = useState<'otp' | 'login' | 'register'>('login');
   const [otpStep, setOtpStep] = useState<'request' | 'verify'>('request');
   const [email, setEmail] = useState('');
@@ -25,7 +28,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
   // OTP delivery & local SMTP status
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [otpEnabled, setOtpEnabled] = useState<boolean>(true);
   const [otpAvailable, setOtpAvailable] = useState<boolean | null>(null);
+  const [setupHint, setSetupHint] = useState<string>('');
   const [canConfigureLocalSmtp, setCanConfigureLocalSmtp] = useState<boolean>(true);
   const [showSmtpSetup, setShowSmtpSetup] = useState(false);
   const [smtpUser, setSmtpUser] = useState('');
@@ -41,7 +46,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
           const avail = res.otp_available ?? res.smtp_configured;
           const localAllowed = res.can_configure_local_smtp ?? true;
           setSmtpConfigured(res.smtp_configured);
+          setOtpEnabled(res.otp_enabled !== false);
           setOtpAvailable(avail);
+          setSetupHint(res.setup_hint || '');
           setCanConfigureLocalSmtp(localAllowed);
           if (!avail && localAllowed) setShowSmtpSetup(true);
         }
@@ -177,14 +184,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
           </div>
           <div>
             <h2 id="auth-modal-title" className="text-lg font-bold text-white">
-              {mode === 'otp' ? 'Passwordless Sign In' : mode === 'login' ? 'Sign In with Password' : 'Create Candidate Account'}
+              {mode === 'otp'
+                ? isKa ? 'უსაფრთხო შესვლა კოდით (OTP)' : 'Passwordless Sign In'
+                : mode === 'login'
+                ? isKa ? 'შესვლა პაროლით' : 'Sign In with Password'
+                : isKa ? 'ანგარიშის შექმნა' : 'Create Candidate Account'}
             </h2>
             <p className="text-xs text-slate-300">
               {mode === 'otp'
-                ? 'Sign in securely with a 6-digit one-time email code'
+                ? isKa ? 'შედით ელფოსტაზე გამოგზავნილი 6-ნიშნა ერთჯერადი კოდით' : 'Sign in securely with a 6-digit one-time email code'
                 : mode === 'login'
-                ? 'Access your applications, action plans & job matcher'
-                : 'Join TalentFlow to manage CVs, local & B2B remote applications'}
+                ? isKa ? 'მართეთ თქვენი განაცხადები, CV ვერსიები და ვაკანსიები' : 'Access your applications, action plans & job matcher'
+                : isKa ? 'შექმენით პროფილი CV სტუდიისა და ვაკანსიების ჭკვიანი ძიებისთვის' : 'Join TalentFlow to manage CVs, local & B2B remote applications'}
             </p>
           </div>
         </div>
@@ -192,9 +203,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
         {/* 3-Way Mode Switcher */}
         <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
           {([
-            { id: 'register' as const, label: 'Register', Icon: User },
-            { id: 'login' as const, label: 'Sign In', Icon: Lock },
-            { id: 'otp' as const, label: 'Email OTP', Icon: Sparkles },
+            { id: 'register' as const, label: isKa ? 'რეგისტრაცია' : 'Register', Icon: User },
+            { id: 'login' as const, label: isKa ? 'შესვლა' : 'Sign In', Icon: Lock },
+            { id: 'otp' as const, label: isKa ? 'ელფოსტის კოდი' : 'Email OTP', Icon: Sparkles },
           ]).map(({ id, label, Icon }) => (
             <button
               key={id}
@@ -270,12 +281,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
         {/* 1. Passwordless OTP Flow */}
         {mode === 'otp' && otpStep === 'request' && (
           <div className="space-y-4">
-            {otpAvailable === false && !canConfigureLocalSmtp ? (
+            {otpAvailable === false && (!otpEnabled || !canConfigureLocalSmtp) ? (
               <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-800/60 text-amber-200 text-xs space-y-2.5">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
                   <span>
-                    Passwordless Email OTP is not enabled on this deployment. Please sign in or create an account using your email and password.
+                    {isKa
+                      ? 'ელფოსტის ერთჯერადი კოდი (OTP) ამ გარემოზე არ არის ჩართული (backend/.env-ში დაამატეთ RESEND_API_KEY ან GMAIL_USER + GMAIL_APP_PASSWORD). გთხოვთ შეხვიდეთ ელფოსტით და პაროლით.'
+                      : `Passwordless Email OTP is not enabled on this deployment. ${
+                          setupHint ||
+                          'Please sign in or create an account using your email and password.'
+                        }`}
                   </span>
                 </div>
                 <div className="flex gap-2 pl-6">
@@ -287,7 +303,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     }}
                     className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-[11px]"
                   >
-                    Use Password Sign In
+                    {isKa ? 'შესვლა პაროლით' : 'Use Password Sign In'}
                   </button>
                   <button
                     type="button"
@@ -297,7 +313,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     }}
                     className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px]"
                   >
-                    Create Account
+                    {isKa ? 'ანგარიშის შექმნა' : 'Create Account'}
                   </button>
                 </div>
               </div>

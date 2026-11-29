@@ -84,12 +84,17 @@ def parse_portal_published_at(raw_val: Any) -> Tuple[Optional[datetime], Optiona
                 dt = datetime(year - 1, month, day, tzinfo=UTC)
             return dt, dt.date().isoformat()
         from ..link_validator import parse_vacancy_published_date
-        dt = parse_vacancy_published_date(s)
+        dt, disp = parse_vacancy_published_date(s, standalone=True)
         if dt is not None:
-            return dt, dt.date().isoformat()
+            return dt, disp or dt.date().isoformat()
     except Exception as exc:
         logger.debug("Could not parse vacancy published date %r: %s", raw_val, exc)
     return None, None
+
+
+def parse_vacancy_published_date(raw_val: Any) -> Tuple[Optional[datetime], Optional[str]]:
+    """Shared multilingual (Georgian, English, Slavic, ISO, relative) vacancy published-date parser."""
+    return parse_portal_published_at(raw_val)
 
 _COMPANY_LOCATION_BLACKLIST = {
     "საქართველოს მასშტაბით",

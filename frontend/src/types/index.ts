@@ -528,7 +528,9 @@ export interface ApplicationItem {
   rejection_reason?: string | null;
   offer_details?: Record<string, any> | null;
   company_reviews?: number;
+  jd_snapshot?: Record<string, any> | null;
   cv_pdf_url?: string;
+  cv_version_id?: number | null;
   variant_used?: string;
   applied_date?: string | null;
   updated_at?: string | null;

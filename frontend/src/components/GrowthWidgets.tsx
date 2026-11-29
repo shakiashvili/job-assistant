@@ -423,8 +423,10 @@ export const CVLiveMatchAndABPanel: React.FC<{
   jobTitle?: string;
   jobDescription?: string;
   liveText: string;
-}> = ({ versionId, jobTitle = '', jobDescription = '', liveText }) => {
-  const { t } = useLanguage();
+  onSelectVersion?: (versionId: number) => void;
+}> = ({ versionId, jobTitle = '', jobDescription = '', liveText, onSelectVersion }) => {
+  const { lang, t } = useLanguage();
+  const isKa = lang === 'ka';
   const [backendScore, setBackendScore] = useState<CVMatchScoreResponse | null>(null);
   const [abData, setAbData] = useState<CVABAnalyticsResponse | null>(null);
   const [checking, setChecking] = useState(false);
@@ -489,7 +491,7 @@ export const CVLiveMatchAndABPanel: React.FC<{
                 onClick={runServerScore}
                 className="px-2.5 py-1 rounded-lg bg-cyan-800 hover:bg-cyan-700 text-white text-[11px] font-semibold"
               >
-                {checking ? '...' : 'Deep ATS Score'}
+                {checking ? '...' : isKa ? 'დეტალური ATS შეფასება' : 'Deep ATS Score'}
               </button>
             )}
           </div>
@@ -512,37 +514,63 @@ export const CVLiveMatchAndABPanel: React.FC<{
           </div>
         ) : (
           <p className="text-slate-400 text-[11px]">
-            Select a vacancy or paste a Job Description above to see live keyword heatmap coverage as you edit.
+            {isKa
+              ? 'აირჩიეთ ვაკანსია ან ჩასვით აღწერა ზემოთ, რათა რედაქტირებისას საკვანძო სიტყვების დაფარვა ნახოთ.'
+              : 'Select a vacancy or paste a Job Description above to see live keyword heatmap coverage as you edit.'}
           </p>
         )}
       </div>
 
       {/* CV A/B Callback Analytics */}
       <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="font-bold text-indigo-300 flex items-center gap-1.5">
             <BarChart3 className="w-4 h-4" /> {t('cv.abAnalytics')}
           </span>
           {abData?.best_performing && (
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700 font-bold">
-              Top: {abData.best_performing.label} ({abData.best_performing.callback_rate_pct}%)
+              {isKa ? 'ლიდერი' : 'Top'}: {abData.best_performing.label} ({abData.best_performing.callback_rate_pct}%)
             </span>
           )}
         </div>
         {abData && abData.variants.length > 0 ? (
-          <div className="space-y-1.5 max-h-28 overflow-y-auto pr-1">
-            {abData.variants.slice(0, 4).map((v, idx) => (
-              <div key={idx} className="flex items-center justify-between text-[11px] bg-slate-900 px-2.5 py-1.5 rounded-lg">
-                <span className="text-slate-200 truncate max-w-[180px]">{v.label}</span>
-                <span className="text-slate-400 font-mono">
-                  {v.applications} apps · <strong className="text-emerald-300">{v.callback_rate_pct}%</strong> callbacks
-                </span>
-              </div>
-            ))}
+          <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+            {abData.variants.slice(0, 6).map((v, idx) => {
+              const clickable = Boolean(onSelectVersion && v.cv_version_id != null);
+              const isSelected = v.cv_version_id != null && versionId === v.cv_version_id;
+              return (
+                <button
+                  key={`${v.cv_version_id ?? v.label}-${idx}`}
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => clickable && v.cv_version_id != null && onSelectVersion?.(v.cv_version_id)}
+                  title={clickable ? t('cv.abClickHint') : v.label}
+                  className={`w-full flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                    isSelected
+                      ? 'bg-emerald-950/60 border-emerald-500/70 text-white'
+                      : clickable
+                      ? 'bg-slate-900 border-slate-800 hover:border-indigo-500/70 hover:bg-slate-800/80 cursor-pointer'
+                      : 'bg-slate-900 border-slate-800 cursor-default'
+                  }`}
+                >
+                  <span className="text-slate-200 truncate max-w-[190px] font-medium">
+                    {v.label}
+                    {clickable && <span className="ml-1 text-[10px] text-indigo-400">↗</span>}
+                  </span>
+                  <span className="text-slate-400 font-mono">
+                    {v.applications} {isKa ? 'განაცხ.' : 'apps'} ·{' '}
+                    <strong className="text-emerald-300">{v.callback_rate_pct}%</strong>{' '}
+                    {isKa ? 'გამოხმაურება' : 'callbacks'}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : (
           <p className="text-slate-400 text-[11px]">
-            Link CV versions to tracked applications to measure which CV headline &amp; edition earns the highest interview callback rate.
+            {isKa
+              ? 'დააკავშირეთ CV ვერსიები გაგზავნილ განაცხადებთან, რათა ნახოთ რომელი ვერსია იღებს ყველაზე მეტ გამოხმაურებას.'
+              : 'Link CV versions to tracked applications to measure which CV headline & edition earns the highest interview callback rate.'}
           </p>
         )}
       </div>

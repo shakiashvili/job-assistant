@@ -339,6 +339,7 @@ class GmailService:
         body_text: str,
         pdf_path: Optional[str] = None,
         mode: str = "draft",  # "draft" or "send"
+        html_body: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Creates a draft or sends an email via Gmail API or simulation.
@@ -393,6 +394,7 @@ class GmailService:
                 to_email=recipient_email,
                 subject=subject,
                 body_text=body_text,
+                html_body=html_body,
                 pdf_path=pdf_path,
                 user_id=user.id,
             )
