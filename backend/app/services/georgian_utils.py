@@ -1,7 +1,7 @@
 """Native Georgian (ka) grammar declension, professional skill/role/degree glossary, and offline localization helpers."""
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 _GEORGIAN_CHAR_RE = re.compile(r"[\u10A0-\u10FF]")
 _LATIN_VOWELS = frozenset("aeiouyAEIOUY")
@@ -630,3 +630,230 @@ def localize_bullet_ka(bullet: str, target_domain: str = "general_professional")
             return tpl.format(num=num_tag, tools=tools_clause)
 
     return f"სამუშაო პროცესების ანალიზი, მონაცემთა სიზუსტის შემოწმება და სტრუქტურირებული დოკუმენტაციის წარმოება{tools_clause}{num_tag}."
+
+
+_KNOWN_KA_NAME_TOKENS: Dict[str, str] = {
+    "giorgi": "გიორგი",
+    "george": "გიორგი",
+    "nino": "ნინო",
+    "davit": "დავით",
+    "david": "დავით",
+    "dato": "დათო",
+    "luka": "ლუკა",
+    "mariam": "მარიამ",
+    "mari": "მარი",
+    "ana": "ანა",
+    "anna": "ანა",
+    "irakli": "ირაკლი",
+    "levan": "ლევან",
+    "levani": "ლევანი",
+    "nika": "ნიკა",
+    "nikoloz": "ნიკოლოზ",
+    "tamar": "თამარ",
+    "tamari": "თამარი",
+    "tako": "თაკო",
+    "sopo": "სოფო",
+    "sopho": "სოფო",
+    "sandro": "სანდრო",
+    "aleksandre": "ალექსანდრე",
+    "alexander": "ალექსანდრე",
+    "zurab": "ზურაბ",
+    "zura": "ზურა",
+    "khatia": "ხატია",
+    "salome": "სალომე",
+    "elene": "ელენე",
+    "keti": "ქეთი",
+    "ketevan": "ქეთევან",
+    "tengo": "თენგო",
+    "tornike": "თორნიკე",
+    "beka": "ბექა",
+    "lasha": "ლაშა",
+    "giga": "გიგა",
+    "goga": "გოგა",
+    "saba": "საბა",
+    "vakhtang": "ვახტანგ",
+    "temur": "თემურ",
+    "mikheil": "მიხეილ",
+    "misha": "მიშა",
+    "shakiashvili": "შაკიაშვილი",
+}
+
+_LATIN_TO_KA_MULTI: Tuple[Tuple[str, str], ...] = (
+    ("shvili", "შვილი"),
+    ("tskh", "ცხ"),
+    ("tchk", "ჭკ"),
+    ("tch", "ჭ"),
+    ("sh", "შ"),
+    ("ch", "ჩ"),
+    ("ts", "ც"),
+    ("dz", "ძ"),
+    ("gh", "ღ"),
+    ("kh", "ხ"),
+    ("zh", "ჟ"),
+    ("ph", "ფ"),
+    ("th", "თ"),
+)
+
+_LATIN_TO_KA_SINGLE: Dict[str, str] = {
+    "a": "ა", "b": "ბ", "g": "გ", "d": "დ", "e": "ე", "v": "ვ", "z": "ზ",
+    "t": "ტ", "i": "ი", "k": "კ", "l": "ლ", "m": "მ", "n": "ნ", "o": "ო",
+    "p": "პ", "r": "რ", "s": "ს", "u": "უ", "f": "ფ", "q": "ყ", "y": "ყ",
+    "c": "ც", "j": "ჯ", "h": "ჰ", "w": "ვ", "x": "ხ",
+}
+
+
+def transliterate_name_to_ka(full_name: str) -> str:
+    """
+    Transliterates a Latin-script Georgian person's name into natural Georgian script
+    (e.g., 'GIORGI SHAKIASHVILI' -> 'გიორგი შაკიაშვილი'). Preserves existing Georgian script verbatim.
+    """
+    clean = (full_name or "").strip()
+    if not clean or has_georgian_script(clean):
+        return clean
+    if clean.lower() in ("candidate", "user", "unknown"):
+        return clean
+
+    out_words: List[str] = []
+    for raw_word in clean.split():
+        low = raw_word.lower()
+        if low in _KNOWN_KA_NAME_TOKENS:
+            out_words.append(_KNOWN_KA_NAME_TOKENS[low])
+            continue
+        buf: List[str] = []
+        i = 0
+        while i < len(low):
+            matched = False
+            for seq, ka_ch in _LATIN_TO_KA_MULTI:
+                if low.startswith(seq, i):
+                    buf.append(ka_ch)
+                    i += len(seq)
+                    matched = True
+                    break
+            if matched:
+                continue
+            ch = low[i]
+            buf.append(_LATIN_TO_KA_SINGLE.get(ch, ch))
+            i += 1
+        out_words.append("".join(buf))
+    return " ".join(out_words)
+
+
+def resolve_candidate_name_for_lang(
+    candidate: Dict[str, Any],
+    lang: str,
+    profile_ka: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Resolves the candidate's display/signature name in the target language.
+    For Georgian (`ka`): prefers candidate's saved `profile_ka.full_name`, else transliterates cleanly
+    (e.g., 'GIORGI SHAKIASHVILI' -> 'გიორგი შაკიაშვილი').
+    """
+    raw_en = str(candidate.get("full_name") or "").strip() or "Candidate"
+    if (lang or "en").strip().lower() != "ka":
+        return raw_en
+    if isinstance(profile_ka, dict):
+        ka_name = str(profile_ka.get("full_name") or "").strip()
+        if ka_name:
+            return ka_name
+    cand_ka = str(candidate.get("full_name_ka") or "").strip()
+    if cand_ka:
+        return cand_ka
+    return transliterate_name_to_ka(raw_en) or raw_en
+
+
+def build_georgian_profile_draft(
+    gt: Dict[str, Any],
+    *,
+    use_llm: bool = True,
+    user_id: Optional[int] = None,
+) -> Tuple[Dict[str, Any], str]:
+    """
+    Auto-translates the candidate's English/primary ground truth profile into a fully editable
+    Georgian profile (`profile_ka`) using live LLM when available or complete deterministic localization offline.
+    Returns `(profile_ka_dict, generation_mode)`.
+    """
+    raw_cand = gt.get("candidate")
+    cand: Dict[str, Any] = dict(raw_cand) if isinstance(raw_cand, dict) else {}
+    raw_sk_obj = gt.get("skills")
+    skills_obj: Dict[str, Any] = dict(raw_sk_obj) if isinstance(raw_sk_obj, dict) else {}
+    raw_skills = [str(s).strip() for s in (skills_obj.get("core") or []) if str(s).strip()]
+    raw_wh = [dict(w) for w in (gt.get("work_history") or []) if isinstance(w, dict)]
+    raw_edu = [dict(e) for e in (gt.get("education") or []) if isinstance(e, dict)]
+    raw_proj = [dict(p) for p in (gt.get("projects") or []) if isinstance(p, dict)]
+    raw_langs_val = cand.get("languages")
+    raw_langs: List[Any] = list(raw_langs_val) if isinstance(raw_langs_val, list) else []
+    raw_ps = gt.get("parsed_skills_taxonomy")
+    ps: Dict[str, Any] = dict(raw_ps) if isinstance(raw_ps, dict) else {}
+    industry = str(ps.get("target_industry") or "general_professional")
+
+    raw_loc = cand.get("location")
+    if isinstance(raw_loc, dict):
+        loc_en = ", ".join(p for p in (str(raw_loc.get("city") or "").strip(), str(raw_loc.get("country") or "").strip()) if p)
+    else:
+        loc_en = str(raw_loc or "").strip()
+
+    full_name_ka = transliterate_name_to_ka(str(cand.get("full_name") or "").strip())
+    location_ka = localize_location_ka(loc_en)
+    headline_en = str(cand.get("headline") or ps.get("primary_role") or "").strip()
+    summary_en = str(cand.get("summary") or "").strip()
+
+    from .gemini_service import gemini_service
+
+    generation_mode = "llm" if (use_llm and gemini_service.is_available) else "deterministic_fallback"
+    loc_pack: Dict[str, Any] = gemini_service.localize_cv_to_georgian(
+        headline=headline_en,
+        skills=raw_skills,
+        work_history=raw_wh,
+        education=raw_edu,
+        projects=raw_proj,
+        industry=industry,
+        user_id=user_id,
+    )
+
+    ka_name_map = {
+        "georgian": "ქართული",
+        "english": "ინგლისური",
+        "russian": "რუსული",
+        "german": "გერმანული",
+        "french": "ფრანგული",
+        "spanish": "ესპანური",
+        "ukrainian": "უკრაინული",
+    }
+    langs_ka: List[Dict[str, str]] = []
+    for item in raw_langs:
+        if isinstance(item, dict):
+            lname = str(item.get("language") or item.get("name") or "").strip()
+            lprof = str(item.get("proficiency") or item.get("level") or "").strip()
+            if lname:
+                langs_ka.append({
+                    "language": ka_name_map.get(lname.lower(), lname),
+                    "proficiency": localize_proficiency_ka(lprof),
+                })
+
+    summary_ka = ""
+    if summary_en:
+        summary_ka = summary_en if has_georgian_script(summary_en) else localize_bullet_ka(summary_en, target_domain=industry)
+    else:
+        raw_edu_ka = loc_pack.get("education")
+        edu_list_ka: List[Any] = list(raw_edu_ka) if isinstance(raw_edu_ka, list) else []
+        deg0 = str(edu_list_ka[0].get("degree") or "") if edu_list_ka and isinstance(edu_list_ka[0], dict) else ""
+        inst0 = str(edu_list_ka[0].get("institution") or "") if edu_list_ka and isinstance(edu_list_ka[0], dict) else ""
+        raw_sk_ka = loc_pack.get("skills")
+        sk_list_ka: List[Any] = list(raw_sk_ka) if isinstance(raw_sk_ka, list) else []
+        top_sk_ka = ", ".join(str(x) for x in sk_list_ka[:6])
+        edu_part = f" აკადემიური განათლება: {deg0} ({inst0})." if deg0 and inst0 else (f" აკადემიური განათლება: {deg0}." if deg0 else "")
+        hl_ka = str(loc_pack.get("headline") or localize_role_title_ka(headline_en) or "სპეციალისტი")
+        summary_ka = f"{hl_ka}, პრაქტიკული კომპეტენციებით: {top_sk_ka}.{edu_part}" if top_sk_ka else f"{hl_ka}.{edu_part}"
+
+    profile_ka: Dict[str, Any] = {
+        "full_name": full_name_ka,
+        "headline": str(loc_pack.get("headline") or localize_role_title_ka(headline_en)),
+        "summary": summary_ka.strip(),
+        "location": location_ka,
+        "skills": list(loc_pack.get("skills") or []),
+        "work_history": list(loc_pack.get("work_history") or []),
+        "education": list(loc_pack.get("education") or []),
+        "projects": list(loc_pack.get("projects") or []),
+        "languages": langs_ka,
+    }
+    return profile_ka, generation_mode

@@ -403,4 +403,125 @@ def test_universal_language_detector_purity_validator_and_single_source_of_truth
     assert "Professional Working Proficiency" not in pkg["rendered_html"]
     assert "მშობლიური" in pkg["rendered_html"]
     assert "პროფესიული სამუშაო დონე" in pkg["rendered_html"]
+    # Candidate signature in Georgian Cover Letter & CV uses Georgian script ('გიორგი შაკიაშვილი'), NOT Latin ALL CAPS!
+    assert "გიორგი შაკიაშვილი" in letter
+    assert "GIORGI SHAKIASHVILI" not in letter
+    assert "გიორგი შაკიაშვილი" in pkg["rendered_html"]
+
+
+def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfill():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.georgian_utils import build_georgian_profile_draft, transliterate_name_to_ka
+
+    test_client = TestClient(app)
+
+    assert transliterate_name_to_ka("GIORGI SHAKIASHVILI") == "გიორგი შაკიაშვილი"
+
+    draft, _mode = build_georgian_profile_draft(
+        {
+            "candidate": {
+                "full_name": "GIORGI SHAKIASHVILI",
+                "headline": "QA Engineer",
+                "location": {"city": "Tbilisi", "country": "Georgia"},
+                "languages": [
+                    {"language": "Georgian", "proficiency": "Native"},
+                    {"language": "English", "proficiency": "Professional Working Proficiency"},
+                ],
+            },
+            "skills": {"core": ["SQL", "PostgreSQL", "Python", "Requirements Analysis"]},
+            "work_history": [
+                {
+                    "role": "Full-Stack QA Trainee",
+                    "company": "Vention Teams",
+                    "start_date": "May 2026",
+                    "end_date": "Sep 2026",
+                    "highlights": ["Ran PostgreSQL queries to verify backend records and data consistency."],
+                }
+            ],
+            "education": [
+                {
+                    "degree": "M.Sc. in Economics",
+                    "institution": "Tbilisi State University (TSU)",
+                    "dates": "2026 – Present",
+                    "field_of_study": "Statistics, Econometrics",
+                }
+            ],
+            "parsed_skills_taxonomy": {"target_industry": "data_analytics"},
+        },
+        use_llm=False,
+    )
+    assert draft["full_name"] == "გიორგი შაკიაშვილი"
+    assert draft["location"] == "თბილისი, საქართველო"
+    assert draft["languages"] == [
+        {"language": "ქართული", "proficiency": "მშობლიური"},
+        {"language": "ინგლისური", "proficiency": "პროფესიული სამუშაო დონე"},
+    ]
+    assert "თბილისის სახელმწიფო უნივერსიტეტი" in draft["education"][0]["institution"]
+
+    # Saved `profile_ka` flows directly into Georgian CV generation
+    cv = cv_generator_service.generate_vacancy_cv(
+        job_title="ანალიტიკური სამსახურის სტაჟიორი",
+        company="გარემოსდაცვითი ზედამხედველობის დეპარტამენტი",
+        portal="hr.gov.ge",
+        matched_skills=["SQL", "Python"],
+        missing_skills=[],
+        human_summary="",
+        motivation_statement="",
+        dou_motivational_letter="",
+        cv_language="ka",
+        cv_style="tailored",
+        vault_override={
+            "candidate": {"full_name": "GIORGI SHAKIASHVILI", "email": "g@example.com"},
+            "skills": {"core": ["SQL", "Python"]},
+            "work_history": [],
+            "education": [],
+            "profile_ka": {
+                "full_name": "გიორგი შაკიაშვილი",
+                "headline": "ეკონომიკის მაგისტრანტი | ანალიტიკა",
+                "location": "თბილისი, საქართველო",
+                "summary": "თსუ ეკონომიკის მაგისტრანტი მონაცემთა ანალიზის გამოცდილებით.",
+                "skills": ["SQL", "PostgreSQL", "Python", "სტატისტიკა"],
+                "work_history": [
+                    {
+                        "role": "მონაცემთა ვალიდაციის სტაჟიორი",
+                        "company": "Vention Teams",
+                        "start_date": "მაისი 2026",
+                        "end_date": "სექტემბერი 2026",
+                        "highlights": ["მონაცემთა ბაზის ჩანაწერების შემოწმება PostgreSQL-ში."],
+                    }
+                ],
+                "education": [
+                    {
+                        "degree": "ეკონომიკის მაგისტრი",
+                        "institution": "თბილისის სახელმწიფო უნივერსიტეტი (თსუ)",
+                        "dates": "2026 – დღემდე",
+                        "field_of_study": "სტატისტიკა, ეკონომეტრიკა",
+                    }
+                ],
+                "languages": [{"language": "ქართული", "proficiency": "მშობლიური"}],
+            },
+        },
+        job_description="ანალიტიკური სამსახურის სტაჟიორი. მონაცემთა დამუშავება და სტატისტიკური ანალიზი.",
+    )
+    assert "გიორგი შაკიაშვილი" in cv["rendered_html"]
+    assert "მონაცემთა ვალიდაციის სტაჟიორი" in cv["rendered_html"]
+    assert "მონაცემთა ბაზის ჩანაწერების შემოწმება PostgreSQL-ში." in cv["rendered_html"]
+
+    # Audit endpoint respects job_title/company hints and never prints 'Unknown Company' / 'Unknown Title'
+    audit_res = test_client.post(
+        "/api/audit-job",
+        json={
+            "raw_text": "ფუნქციები: მონაცემთა დამუშავება, ანალიტიკური ანგარიშების მომზადება, სტატისტიკური ანალიზი.",
+            "job_title": "ანალიტიკური სამსახურის სტაჟიორი",
+            "company": "გარემოსდაცვითი ზედამხედველობის დეპარტამენტი",
+            "cv_language": "ka",
+        },
+    )
+    assert audit_res.status_code == 200
+    body = audit_res.json()
+    assert body["job_details"]["title"] == "ანალიტიკური სამსახურის სტაჟიორი"
+    assert body["job_details"]["company"] == "გარემოსდაცვითი ზედამხედველობის დეპარტამენტი"
+    assert "Unknown Company" not in body["tailored_cv"]["dou_motivational_letter"]
+    assert "Unknown Title" not in body["tailored_cv"]["dou_motivational_letter"]
 

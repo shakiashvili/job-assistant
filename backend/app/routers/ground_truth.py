@@ -214,6 +214,30 @@ def apply_profile_import(
     }
 
 
+@router.post("/profile/translate-ka")
+async def translate_profile_to_georgian(
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Auto-translates the candidate's English/primary profile into a structured, editable
+    Georgian profile (`profile_ka`) so the candidate can review, edit, and save it for Georgian CVs.
+    """
+    from ..services.georgian_utils import build_georgian_profile_draft
+
+    def _build() -> Dict[str, Any]:
+        owner = current_user.email if not _is_guest(current_user) else None
+        uid = current_user.id if not _is_guest(current_user) else None
+        gt = ground_truth_store.get_data(owner_email=owner, user_id=uid)
+        profile_ka, gen_mode = build_georgian_profile_draft(gt, use_llm=True, user_id=uid)
+        return {
+            "status": "success",
+            "profile_ka": profile_ka,
+            "generation_mode": gen_mode,
+        }
+
+    return await run_in_threadpool(_build)
+
+
 @router.get("/ground-truth")
 def get_ground_truth(current_user: User = Depends(get_current_user)):
     """Returns candidate profile, skills, work history, FAQ bank, and skills_md_raw for the current user."""
@@ -740,7 +764,7 @@ async def generate_cv_edition(
     """Generates an ATS-Optimized, Recruiter-Ready, or Job-Tailored CV (Word .docx + PDF) + Cover & Motivational Letters."""
     from ..services.cv_generator_service import cv_generator_service
     from ..services.audit_service import audit_service, validate_safe_external_url
-    from ..services.portal_detector import detect_portal_from_html
+    from ..services.portal_detector import detect_portal_from_html, detect_portal_from_url
 
     def _load_profile_ctx() -> tuple[Dict[str, Any], Dict[str, Any]]:
         return (
@@ -781,11 +805,14 @@ async def generate_cv_edition(
             logger.debug("Optional URL description fetch skipped for %s: %s", clean_url, fetch_err)
             url_fetch_warning = "Could not fetch job URL automatically; paste the job description for full tailoring."
 
+    detected_portal = detect_portal_from_url(req.job_url or "") if req.job_url else "jobs.ge"
+
     def _build_and_persist_edition() -> tuple[Dict[str, Any], Optional[int], str, Optional[str]]:
         pkg_inner = cv_generator_service.prepare_email_application_package(
             job_title=role,
             company=company,
             description=desc,
+            portal=detected_portal,
             skills_md_override=live.get("skills_markdown") or None,
             owner_email=current_user.email,
             user_id=current_user.id,

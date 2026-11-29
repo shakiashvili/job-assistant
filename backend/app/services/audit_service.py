@@ -153,6 +153,8 @@ class AuditService:
         self,
         raw_text: Optional[str] = None,
         job_url: Optional[str] = None,
+        job_title_hint: Optional[str] = None,
+        company_hint: Optional[str] = None,
         variant: str = "qa_automation",
         cv_language: str = "en",
         skills_md_override: Optional[str] = None,
@@ -206,6 +208,38 @@ class AuditService:
 
         raw_details = gemini_service.extract_job_details(extracted_text, portal=inferred_portal)
         details = JobDetails(**raw_details)
+
+        # Backfill missing/unknown title, company, or portal from request hints or stored JobPosting DB row
+        db_title = ""
+        db_company = ""
+        db_portal = ""
+        if job_url and job_url.strip():
+            try:
+                from sqlmodel import Session, select
+                from ..db.database import engine
+                from ..db.models import JobPosting
+
+                with Session(engine) as session:
+                    matched_job = session.exec(
+                        select(JobPosting).where(JobPosting.url == job_url.strip())
+                    ).first()
+                    if matched_job:
+                        db_title = (matched_job.title or "").strip()
+                        db_company = (matched_job.company or "").strip()
+                        db_portal = (matched_job.portal or "").strip()
+            except Exception as db_lookup_err:
+                logger.debug("Optional JobPosting lookup skipped for %s: %s", job_url, db_lookup_err)
+
+        bad_titles = {"", "unknown", "unknown title", "specialist", "job posting"}
+        bad_companies = {"", "unknown", "unknown company", "hiring company", "your organization"}
+        resolved_title_hint = (job_title_hint or "").strip() or db_title
+        resolved_company_hint = (company_hint or "").strip() or db_company
+        if resolved_title_hint and (details.title or "").strip().lower() in bad_titles:
+            details.title = resolved_title_hint
+        if resolved_company_hint and (details.company or "").strip().lower() in bad_companies:
+            details.company = resolved_company_hint
+        if db_portal and (details.portal or "").strip().lower() in ("", "generic"):
+            details.portal = db_portal
 
         # Market & Strict Explicit Salary Extraction (never fabricates unstated salary amounts)
         market = "GE" if details.portal in ("jobs.ge", "hr.ge", "headhunter.ge") else (
@@ -413,6 +447,14 @@ class AuditService:
         audit_job_dict["work_history"] = ssot_work_history
         audit_job_dict["education"] = ssot_education
 
+        from .georgian_utils import resolve_candidate_name_for_lang
+
+        resolved_cand_name = resolve_candidate_name_for_lang(
+            candidate,
+            resolved_ltr_lang,
+            ground_truth.get("profile_ka") if isinstance(ground_truth.get("profile_ka"), dict) else None,
+        )
+
         narratives = gemini_service.craft_human_tone_narratives(
             job_details=audit_job_dict,
             skills_md=skills_md,
@@ -420,7 +462,7 @@ class AuditService:
             missing_skills=missing,
             cv_language=resolved_cv_lang,
             letter_language=resolved_ltr_lang,
-            candidate_name=candidate.get("full_name", "Candidate"),
+            candidate_name=resolved_cand_name,
             user_id=resolved_uid,
             adapted_cv_json=ssot_cv_payload,
         )

@@ -117,6 +117,18 @@ export interface ProfileImportPreviewResponse {
   raw_text_preview: string;
 }
 
+export interface GeorgianProfile {
+  full_name?: string;
+  headline?: string;
+  summary?: string;
+  location?: string;
+  skills?: string[];
+  work_history?: WorkHistoryItem[];
+  education?: EducationItem[];
+  projects?: ProjectItem[];
+  languages?: CandidateLanguage[];
+}
+
 export interface GroundTruth {
   candidate: {
     first_name: string;
@@ -142,6 +154,7 @@ export interface GroundTruth {
   projects?: ProjectItem[];
   certifications?: string[];
   preferences?: CandidatePreferences;
+  profile_ka?: GeorgianProfile;
   profile_status?: 'draft' | 'reviewed' | 'ready' | string;
   import_provenance?: Record<string, any>;
   cv_variants: Record<string, CVVariant>;

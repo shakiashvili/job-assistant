@@ -649,6 +649,8 @@ class ProfileRepository:
         data["faq_bank"] = faq
 
         data.setdefault("cv_variants", {})
+        if not isinstance(data.get("profile_ka"), dict):
+            data["profile_ka"] = {}
         data["skills_md_raw"] = raw_md
         data["parsed_skills_taxonomy"] = {k: v for k, v in ps.items() if k != "ground_truth_vault"}
         return data

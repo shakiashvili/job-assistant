@@ -13,6 +13,8 @@ import {
   UploadCloud,
   GraduationCap,
   RefreshCw,
+  Languages,
+  Sparkles,
 } from 'lucide-react';
 import {
   fetchGroundTruth,
@@ -21,8 +23,9 @@ import {
   fetchProfileIntelligence,
   previewProfileImport,
   applyProfileImport,
+  translateProfileToGeorgian,
 } from '../services/api';
-import { GroundTruth, ProfileImportPreviewResponse, ProfileIntelligenceResponse } from '../types';
+import { GroundTruth, GeorgianProfile, ProfileImportPreviewResponse, ProfileIntelligenceResponse } from '../types';
 
 const DEFAULT_GROUND_TRUTH: GroundTruth = {
   candidate: {
@@ -61,8 +64,9 @@ const DEFAULT_GROUND_TRUTH: GroundTruth = {
 export const ProfileVault: React.FC = () => {
   const [data, setData] = useState<GroundTruth>(DEFAULT_GROUND_TRUTH);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<'personal' | 'auth' | 'skills' | 'history' | 'education' | 'faq'>('personal');
+  const [activeTab, setActiveTab] = useState<'personal' | 'georgian' | 'auth' | 'skills' | 'history' | 'education' | 'faq'>('personal');
   const [isSaving, setIsSaving] = useState(false);
+  const [isTranslatingKa, setIsTranslatingKa] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -209,6 +213,34 @@ export const ProfileVault: React.FC = () => {
       setErrorMsg(err.message || 'Failed to save');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const updateProfileKa = (patch: Partial<GeorgianProfile>) => {
+    setData((prev) => ({
+      ...prev,
+      profile_ka: {
+        ...(prev.profile_ka || {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleAutoTranslateKa = async () => {
+    setIsTranslatingKa(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await translateProfileToGeorgian();
+      updateProfileKa(res.profile_ka || {});
+      setSuccessMsg(
+        'პროფილი ავტომატურად გადაითარგმნა ქართულად! გადაამოწმეთ ყველა ველი და დააჭირეთ „ქართული პროფილის შენახვა“ ღილაკს.'
+      );
+      setTimeout(() => setSuccessMsg(null), 6000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'ვერ მოხერხდა პროფილის ავტომატური გადაყვანა ქართულზე.');
+    } finally {
+      setIsTranslatingKa(false);
     }
   };
 
@@ -655,6 +687,7 @@ export const ProfileVault: React.FC = () => {
       <div className="flex overflow-x-auto gap-2 border-b border-slate-800 pb-3">
         {[
           { id: 'personal', label: 'Personal & Contact', icon: User },
+          { id: 'georgian', label: 'ქართული პროფილი (KA)', icon: Languages },
           { id: 'auth', label: 'Visas & Work Auth', icon: Shield },
           { id: 'skills', label: `Verified Skills (${skillsCore.length})`, icon: Code },
           { id: 'history', label: `Work History (${work_history.length})`, icon: Briefcase },
@@ -678,6 +711,266 @@ export const ProfileVault: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Tab: Georgian Profile (KA) — Auto-translated & Candidate-Editable for Georgian CVs */}
+      {activeTab === 'georgian' && (() => {
+        const ka: GeorgianProfile = data.profile_ka || {};
+        const kaWork = Array.isArray(ka.work_history) ? ka.work_history : [];
+        const kaEdu = Array.isArray(ka.education) ? ka.education : [];
+        const kaSkills = Array.isArray(ka.skills) ? ka.skills : [];
+        const kaLangs = Array.isArray(ka.languages) ? ka.languages : [];
+        return (
+          <div className="bg-slate-900 border border-emerald-700/50 rounded-2xl p-6 space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-800">
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Languages className="w-4 h-4 text-emerald-400" />
+                  <span>ქართული პროფილი (KA) — ქართული CV-ის და სამოტივაციო წერილის წყარო</span>
+                </h3>
+                <p className="text-xs text-slate-300">
+                  დააჭირეთ <strong>ავტომატურ გადაყვანას</strong>, გადაამოწმეთ და ჩაასწორეთ თქვენი მონაცემები ქართულად (სახელი, გამოცდილება, განათლება, ენები), შემდეგ შეინახეთ — ყველა ქართული CV და სამოტივაციო წერილი პირდაპირ ამ მონაცემებს გამოიყენებს.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleAutoTranslateKa}
+                  disabled={isTranslatingKa}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <Sparkles className={`w-3.5 h-3.5 ${isTranslatingKa ? 'animate-spin' : ''}`} />
+                  <span>{isTranslatingKa ? 'იტვირთება...' : 'ავტომატური გადაყვანა ქართულზე'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isSaving}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSaving ? 'ინახება...' : 'ქართული პროფილის შენახვა'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  სახელი და გვარი (ქართულად — გამოჩნდება CV-სა და წერილის ბოლოს)
+                </label>
+                <input
+                  type="text"
+                  value={ka.full_name || ''}
+                  onChange={(e) => updateProfileKa({ full_name: e.target.value })}
+                  placeholder="მაგ: გიორგი შაკიაშვილი"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  მდებარეობა (ქართულად)
+                </label>
+                <input
+                  type="text"
+                  value={ka.location || ''}
+                  onChange={(e) => updateProfileKa({ location: e.target.value })}
+                  placeholder="მაგ: თბილისი, საქართველო"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  პროფესიული სათაური (Headline)
+                </label>
+                <input
+                  type="text"
+                  value={ka.headline || ''}
+                  onChange={(e) => updateProfileKa({ headline: e.target.value })}
+                  placeholder="მაგ: ეკონომიკის მაგისტრანტი | მონაცემთა ანალიტიკა და QA (SQL, Python)"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  პროფესიული მიმოხილვა (Summary)
+                </label>
+                <textarea
+                  rows={3}
+                  value={ka.summary || ''}
+                  onChange={(e) => updateProfileKa({ summary: e.target.value })}
+                  placeholder="მოკლე პროფესიული მიმოხილვა ქართულად..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  უნარები და კომპეტენციები (მძიმით გამოყოფილი)
+                </label>
+                <textarea
+                  rows={2}
+                  value={kaSkills.join(', ')}
+                  onChange={(e) =>
+                    updateProfileKa({
+                      skills: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  placeholder="SQL, PostgreSQL, Python, სტატისტიკა, ეკონომეტრიკა, ბიზნეს-პროცესების ანალიზი..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            {/* Georgian Education */}
+            <div className="space-y-3 pt-2 border-t border-slate-800">
+              <h4 className="text-xs font-bold uppercase text-emerald-300">განათლება (ქართულად)</h4>
+              {kaEdu.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  განათლების ჩანაწერები ჯერ არ არის — დააჭირეთ „ავტომატური გადაყვანა ქართულზე“ ზემოთ.
+                </p>
+              ) : (
+                kaEdu.map((ed, idx) => (
+                  <div key={`ka-edu-${idx}`} className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      value={ed.degree || ''}
+                      onChange={(e) => {
+                        const next = kaEdu.map((item, i) => (i === idx ? { ...item, degree: e.target.value } : item));
+                        updateProfileKa({ education: next });
+                      }}
+                      placeholder="ხარისხი (მაგ: ეკონომიკის მაგისტრი)"
+                      className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={ed.institution || ''}
+                      onChange={(e) => {
+                        const next = kaEdu.map((item, i) => (i === idx ? { ...item, institution: e.target.value } : item));
+                        updateProfileKa({ education: next });
+                      }}
+                      placeholder="უნივერსიტეტი (მაგ: თბილისის სახელმწიფო უნივერსიტეტი)"
+                      className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={ed.dates || ''}
+                      onChange={(e) => {
+                        const next = kaEdu.map((item, i) => (i === idx ? { ...item, dates: e.target.value } : item));
+                        updateProfileKa({ education: next });
+                      }}
+                      placeholder="წლები (მაგ: 2026 – დღემდე)"
+                      className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={ed.field_of_study || (Array.isArray(ed.modules) ? ed.modules.join(', ') : '')}
+                      onChange={(e) => {
+                        const next = kaEdu.map((item, i) =>
+                          i === idx ? { ...item, field_of_study: e.target.value, modules: [] } : item
+                        );
+                        updateProfileKa({ education: next });
+                      }}
+                      placeholder="ძირითადი საგნები / მიმართულება (ქართულად)"
+                      className="md:col-span-3 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-200"
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Georgian Work History */}
+            <div className="space-y-3 pt-2 border-t border-slate-800">
+              <h4 className="text-xs font-bold uppercase text-emerald-300">სამუშაო გამოცდილება (ქართულად)</h4>
+              {kaWork.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  სამუშაო გამოცდილება ჯერ არ არის გადაყვანილი — დააჭირეთ „ავტომატური გადაყვანა ქართულზე“ ზემოთ.
+                </p>
+              ) : (
+                kaWork.map((job, idx) => (
+                  <div key={`ka-work-${idx}`} className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={job.role || ''}
+                        onChange={(e) => {
+                          const next = kaWork.map((item, i) => (i === idx ? { ...item, role: e.target.value } : item));
+                          updateProfileKa({ work_history: next });
+                        }}
+                        placeholder="პოზიცია (ქართულად)"
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={job.company || ''}
+                        onChange={(e) => {
+                          const next = kaWork.map((item, i) => (i === idx ? { ...item, company: e.target.value } : item));
+                          updateProfileKa({ work_history: next });
+                        }}
+                        placeholder="კომპანია"
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={[job.start_date, job.end_date].filter(Boolean).join(' – ')}
+                        onChange={(e) => {
+                          const parts = e.target.value.split(/[–-]/).map((p) => p.trim());
+                          const next = kaWork.map((item, i) =>
+                            i === idx
+                              ? { ...item, start_date: parts[0] || '', end_date: parts[1] || '' }
+                              : item
+                          );
+                          updateProfileKa({ work_history: next });
+                        }}
+                        placeholder="პერიოდი (მაგ: მაისი 2026 – სექტემბერი 2026)"
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100"
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={(job.highlights || []).join('\n')}
+                      onChange={(e) => {
+                        const bullets = e.target.value
+                          .split('\n')
+                          .map((b) => b.replace(/^[-•*]\s*/, '').trim())
+                          .filter(Boolean);
+                        const next = kaWork.map((item, i) => (i === idx ? { ...item, highlights: bullets } : item));
+                        updateProfileKa({ work_history: next });
+                      }}
+                      placeholder="თითოეული მიღწევა/პასუხისმგებლობა ახალ ხაზზე (ქართულად)..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 leading-relaxed"
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Georgian Spoken Languages */}
+            <div className="space-y-2.5 pt-2 border-t border-slate-800">
+              <h4 className="text-xs font-bold uppercase text-emerald-300">ენები (ქართულად)</h4>
+              <input
+                type="text"
+                value={kaLangs.map((l) => (l.proficiency ? `${l.language}: ${l.proficiency}` : l.language)).join(' | ')}
+                onChange={(e) => {
+                  const parsed = e.target.value
+                    .split('|')
+                    .map((seg) => seg.trim())
+                    .filter(Boolean)
+                    .map((seg) => {
+                      const [lName, ...rest] = seg.split(':');
+                      return { language: (lName || '').trim(), proficiency: rest.join(':').trim() };
+                    })
+                    .filter((x) => x.language);
+                  updateProfileKa({ languages: parsed });
+                }}
+                placeholder="ქართული: მშობლიური | ინგლისური: პროფესიული სამუშაო დონე"
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-100"
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Tab 1: Personal & Contact */}
       {activeTab === 'personal' && (

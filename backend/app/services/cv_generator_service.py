@@ -602,6 +602,31 @@ class CVGeneratorService:
         core_skills = dedupe_skills_case_insensitive([str(s) for s in core_skills])
         education = [e for e in (education or []) if not is_corrupted_education_entry(e)]
         candidate["full_name"] = sanitize_person_name(candidate.get("full_name") or "") or sanitize_person_name(parsed_md.get("full_name") or "") or "Candidate"
+        slug_source_name = str(candidate["full_name"])
+
+        # Apply candidate's reviewed Georgian profile (`profile_ka`) and Georgian name transliteration when cv_language == 'ka'
+        profile_ka = gt.get("profile_ka") if (not has_explicit_md_override and isinstance(gt.get("profile_ka"), dict)) else {}
+        if cv_language == "ka":
+            from .georgian_utils import resolve_candidate_name_for_lang
+
+            candidate["full_name"] = resolve_candidate_name_for_lang(candidate, "ka", profile_ka)
+            if isinstance(profile_ka, dict) and profile_ka:
+                if str(profile_ka.get("headline") or "").strip():
+                    candidate["headline"] = str(profile_ka["headline"]).strip()
+                if str(profile_ka.get("location") or "").strip():
+                    loc_ka = str(profile_ka["location"]).strip()
+                    loc_parts_ka = [p.strip() for p in loc_ka.split(",", 1)]
+                    candidate["location"] = {"city": loc_parts_ka[0], "country": loc_parts_ka[1] if len(loc_parts_ka) > 1 else ""}
+                if isinstance(profile_ka.get("languages"), list) and profile_ka["languages"]:
+                    candidate["languages"] = list(profile_ka["languages"])
+                if isinstance(profile_ka.get("skills"), list) and profile_ka["skills"]:
+                    core_skills = dedupe_skills_case_insensitive([str(s) for s in profile_ka["skills"] if str(s).strip()])
+                if isinstance(profile_ka.get("work_history"), list) and profile_ka["work_history"]:
+                    raw_work_history = [dict(w) for w in profile_ka["work_history"] if isinstance(w, dict)]
+                if isinstance(profile_ka.get("education"), list) and profile_ka["education"]:
+                    education = [dict(e) for e in profile_ka["education"] if isinstance(e, dict) and not is_corrupted_education_entry(e)]
+                if not human_summary and str(profile_ka.get("summary") or "").strip():
+                    human_summary = str(profile_ka["summary"]).strip()
 
         # Sanitize target role, company & summary strictly into the target CV language
         clean_job_title = _clean_foreign_script_text(job_title, cv_language) or "Specialist"
@@ -743,7 +768,7 @@ class CVGeneratorService:
         safe_company = _clean_foreign_script_text(sanitize_company_name(company, fallback=""), cv_language)
         human_summary = clean_summary
         job_title = clean_job_title
-        clean_full_for_slug = re.sub(r"\([^)]*\)", "", str(candidate.get("full_name", "Candidate"))).strip()
+        clean_full_for_slug = re.sub(r"\([^)]*\)", "", slug_source_name or str(candidate.get("full_name", "Candidate"))).strip()
         cand_slug = ascii_filename_slug(clean_full_for_slug or str(candidate.get("full_name", "Candidate")), default="Candidate", max_len=24)
 
         lang_suffix = "_KA" if cv_language == "ka" else ""
@@ -1766,6 +1791,7 @@ class CVGeneratorService:
         cand_linkedin = str(links.get("linkedin") or "").strip(" -\t\r\n")
 
         from .cv_pivot_adapter import adapt_cv_for_vacancy, detect_vacancy_target_domain, resolve_auto_cv_language
+        from .georgian_utils import resolve_candidate_name_for_lang
         from .groundedness_guard import check_language_purity
         from .narrative_fallback import build_deterministic_narrative_pack
 
@@ -1779,6 +1805,9 @@ class CVGeneratorService:
             company=company,
             candidate_industry=target_industry,
         )
+        profile_ka = gt.get("profile_ka") if (not has_explicit_override and isinstance(gt.get("profile_ka"), dict)) else {}
+        cand_name_for_letter = resolve_candidate_name_for_lang(candidate, cover_lang, profile_ka)
+        cand_name_for_subject = resolve_candidate_name_for_lang(candidate, cover_lang, profile_ka)
         vacancy_domain = detect_vacancy_target_domain(
             job_title=job_title,
             description=description,
@@ -1855,7 +1884,7 @@ class CVGeneratorService:
             matched_skills=matched if not pre_pivot["is_domain_pivot"] else ssot_skills[:6],
             missing_skills=missing,
             cv_language=cv_lang,
-            candidate_name=cand_name,
+            candidate_name=cand_name_for_letter,
             letter_language=cover_lang,
             user_id=resolved_uid,
             adapted_cv_json=ssot_cv_payload,
@@ -1900,9 +1929,9 @@ class CVGeneratorService:
             ):
                 clean_subject = f"{job_title} — {cand_name}"
         if not clean_subject:
-            clean_subject = f"{job_title} — {cand_name}" if cover_lang == "ka" else f"Application for {job_title} — {cand_name}"
+            clean_subject = f"{job_title} — {cand_name_for_subject}" if cover_lang == "ka" else f"Application for {job_title} — {cand_name_for_subject}"
 
-        contact_footer = "\n".join(x for x in [cand_name, cand_phone, cand_linkedin] if x and x != "-")
+        contact_footer = "\n".join(x for x in [cand_name_for_letter, cand_phone, cand_linkedin] if x and x != "-")
         is_non_tech_domain = effective_domain not in ("qa_tech", "technical_support", "software_engineering", "data_analytics")
 
         # Single Source of Truth: derive letter skills, companies, proof bullets, and education STRICTLY from the generated CV sections!

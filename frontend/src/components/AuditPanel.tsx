@@ -123,6 +123,8 @@ export const AuditPanel: React.FC = () => {
   } | null>(null);
 
   const [isAuditing, setIsAuditing] = useState(false);
+  const [selectedJobTitle, setSelectedJobTitle] = useState('');
+  const [selectedJobCompany, setSelectedJobCompany] = useState('');
   const [auditResult, setAuditResult] = useState<JobAuditResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -423,6 +425,8 @@ export const AuditPanel: React.FC = () => {
   const handleSelectScrapedDbJob = (job: DbJobPosting) => {
     setJobUrl(job.url);
     setJobText(job.description_raw);
+    setSelectedJobTitle(job.title || '');
+    setSelectedJobCompany(job.company || '');
     const combined = `${job.title || ''}\n${job.description_raw || ''}`;
     const kaChars = (combined.match(/[\u10A0-\u10FF]/g) || []).length;
     const alphaChars = (combined.match(/[\u10A0-\u10FFA-Za-z]/g) || []).length;
@@ -509,6 +513,8 @@ export const AuditPanel: React.FC = () => {
       const res = await auditJob({
         raw_text: jobText || undefined,
         job_url: jobUrl || undefined,
+        job_title: selectedJobTitle || undefined,
+        company: selectedJobCompany || undefined,
         variant: selectedVariant,
         skills_md_override: skillsMdContent || undefined,
         cv_language: langToUse,

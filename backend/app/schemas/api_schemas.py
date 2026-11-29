@@ -86,6 +86,8 @@ class Blocker(BaseModel):
 class JobAuditRequest(BaseModel):
     raw_text: Optional[str] = Field(None, description="Pasted job description text")
     job_url: Optional[str] = Field(None, description="Direct URL to job posting")
+    job_title: Optional[str] = Field(None, description="Optional known vacancy title from Discovery Feed")
+    company: Optional[str] = Field(None, description="Optional known company/organization name from Discovery Feed")
     variant: Optional[str] = Field(None, description="Selected CV variant")
     cv_language: Optional[str] = Field("en", description="'en' (English) or 'ka' (Georgian / ქართული)")
     skills_md_override: Optional[str] = Field(None, description="Optional live markdown skills override")
