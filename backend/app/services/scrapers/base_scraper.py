@@ -87,8 +87,8 @@ def parse_portal_published_at(raw_val: Any) -> Tuple[Optional[datetime], Optiona
         dt = parse_vacancy_published_date(s)
         if dt is not None:
             return dt, dt.date().isoformat()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Could not parse vacancy published date %r: %s", raw_val, exc)
     return None, None
 
 _COMPANY_LOCATION_BLACKLIST = {

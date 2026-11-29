@@ -12,16 +12,37 @@ from ..config import FONTS_DIR
 logger = logging.getLogger(__name__)
 
 
+_ALLOWED_CONTACT_SCHEMES = {"http", "https", "mailto"}
+_SCHEME_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
+
+
 def normalize_contact_href(raw: str, is_email: bool = False) -> str:
-    """Normalizes LinkedIn, GitHub, Portfolio, or Email into an actionable href/mailto URL."""
-    val = (raw or "").strip()
+    """
+    Normalizes LinkedIn, GitHub, Portfolio, or Email into an actionable href/mailto URL
+    while strictly allowing only http://, https://, and mailto: schemes (blocking javascript:, data:, vbscript:, file:, etc.).
+    """
+    val = re.sub(r"[\x00-\x1f\x7f]+", "", str(raw or "")).strip()
     if not val:
         return ""
-    if is_email or ("@" in val and not val.startswith("http")):
-        return val if val.startswith("mailto:") else f"mailto:{val}"
-    if val.startswith(("http://", "https://")):
-        return val
-    return f"https://{val.lstrip('/')}"
+    scheme_match = _SCHEME_PREFIX_RE.match(val)
+    if scheme_match:
+        scheme = scheme_match.group(1).lower()
+        if scheme not in _ALLOWED_CONTACT_SCHEMES:
+            return ""
+        if scheme == "mailto":
+            addr = val[7:].strip()
+            return f"mailto:{addr}" if ("@" in addr and not any(ch in addr for ch in "<>\"' \t")) else ""
+        if val.lower().startswith(("http://", "https://")) and not any(ch in val for ch in "<>\"'"):
+            return val
+        return ""
+    if is_email or ("@" in val and "/" not in val.split("@", 1)[0]):
+        if any(ch in val for ch in "<>\"' \t"):
+            return ""
+        return f"mailto:{val}"
+    cleaned_host = val.lstrip("/")
+    if not cleaned_host or any(ch in cleaned_host for ch in "<>\"' \t"):
+        return ""
+    return f"https://{cleaned_host}"
 
 
 def clean_foreign_script_text(raw: Any, cv_language: str = "en") -> str:

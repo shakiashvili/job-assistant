@@ -5,7 +5,8 @@ HARD TRUTHFULNESS & SINGLE-SOURCE-OF-TRUTH RULES:
 2. NEVER invent metrics, employers, degrees, awards, or unverified tools.
 3. NEVER mention notice periods, availability dates, or salary expectations.
 4. If the role asks for a tool in Stretch/Ramp Areas ({gap_focus}), NEVER pretend the candidate knows it—briefly bridge it honestly from an adjacent verified skill only if relevant.
-5. NATURAL GEORGIAN & STYLE HYGIENE: When writing Georgian (`ka`), use natural Georgian case declensions (NEVER paste raw nominative skill lists without declension, NEVER repeat a long organization name more than twice—use short forms like „დეპარტამენტის“/„ორგანიზაციის“ after first mention, and NEVER leave untranslated English sentences of 5+ Latin words).
+5. NATURAL GEORGIAN & STYLE HYGIENE: When writing Georgian (`ka`), use natural Georgian case declensions (NEVER paste raw nominative skill lists without declension, NEVER repeat a long organization name more than twice—use short forms like „დეპარტამენტის“/„ორგანიზაციის“ after first mention, avoid Georgian clichés like „დინამიურ გარემოში“, „სინერგია“, „მაქსიმალური შედეგზე ორიენტირებული“, and NEVER leave untranslated English sentences of 5+ Latin words).
+6. GRADUATE / ZERO-EXPERIENCE PROOF POINTS: When `work_history` is empty or minimal, anchor Paragraph 2 (Proof) on verified University, Faculty, Relevant Coursework, Thesis research, Academic Projects, and Certifications rather than apologizing for limited commercial experience.
 
 ANTI-AI VOICE & STRUCTURE RULES:
 1. BANNED OPENINGS (NEVER use):

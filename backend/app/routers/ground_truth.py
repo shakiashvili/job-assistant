@@ -144,6 +144,15 @@ class GenerateEditionRequest(BaseModel):
     job_description: Optional[str] = ""
     job_url: Optional[str] = None
     cv_language: str = "en"
+    include_letters: Optional[bool] = None
+
+
+class ExportLetterRequest(BaseModel):
+    letter_text: str
+    title: str = "Cover Letter"
+    company: str = ""
+    format: str = "docx"  # "docx" or "pdf"
+    cv_language: str = "en"
 
 
 @router.get("/profile/intelligence")
@@ -533,7 +542,7 @@ async def upload_personal_cv(
     current_user: User = Depends(get_current_user),
 ):
     """Uploads a personal resume (.pdf, .docx, .md, .txt) into isolated per-user storage and optionally parses it."""
-    from ..services.cv_parser_service import cv_parser_service
+    from ..services.cv_parser_service import cv_parser_service, validate_docx_archive_bytes
     from ..services.upload_utils import read_upload_bounded
 
     safe_name = _sanitize_uploaded_cv_name(file.filename)
@@ -544,8 +553,11 @@ async def upload_personal_cv(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if ext == ".pdf" and not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=400, detail="Invalid PDF file header.")
-    if ext == ".docx" and not content.startswith(b"PK"):
-        raise HTTPException(status_code=400, detail="Invalid DOCX file header.")
+    if ext == ".docx":
+        try:
+            validate_docx_archive_bytes(content)
+        except ValueError as docx_err:
+            raise HTTPException(status_code=400, detail=str(docx_err))
 
     def _sync_save_personal_cv() -> Dict[str, Any]:
         parsed_summary: Optional[Dict[str, Any]] = None
@@ -806,6 +818,11 @@ async def generate_cv_edition(
             url_fetch_warning = "Could not fetch job URL automatically; paste the job description for full tailoring."
 
     detected_portal = detect_portal_from_url(req.job_url or "") if req.job_url else "jobs.ge"
+    should_include_letters = (
+        bool(req.include_letters)
+        if req.include_letters is not None
+        else ((req.edition or "ats").strip().lower() == "tailored")
+    )
 
     def _build_and_persist_edition() -> tuple[Dict[str, Any], Optional[int], str, Optional[str]]:
         pkg_inner = cv_generator_service.prepare_email_application_package(
@@ -818,6 +835,7 @@ async def generate_cv_edition(
             user_id=current_user.id,
             cv_language=req.cv_language or "en",
             cv_style=req.edition or "ats",
+            include_letters=should_include_letters,
         )
         _record_generated_cv_files(
             current_user.id,
@@ -876,6 +894,31 @@ async def generate_cv_edition(
         "cv_version_id": cv_version_id,
         **pkg,
     }
+
+
+@router.post("/resumes/export-letter")
+async def export_cover_letter_file(
+    req: ExportLetterRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Exports a Cover or Motivational Letter from CV Studio into a downloadable .docx or .pdf document."""
+    from ..services.cv_generator_service import cv_generator_service
+
+    if not (req.letter_text or "").strip():
+        raise HTTPException(status_code=400, detail="Letter text cannot be empty.")
+
+    def _export() -> Dict[str, Any]:
+        return cv_generator_service.export_letter_document(
+            letter_text=req.letter_text,
+            title=req.title or "Cover Letter",
+            company=req.company or "",
+            fmt=req.format or "docx",
+            cv_language=req.cv_language or "en",
+            user_id=current_user.id,
+            owner_email=current_user.email,
+        )
+
+    return await run_in_threadpool(_export)
 
 
 class CVVersionCreateRequest(BaseModel):

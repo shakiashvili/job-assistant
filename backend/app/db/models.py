@@ -509,6 +509,23 @@ class DigestDeliveryLog(SQLModel, table=True):
     sent_at: datetime = Field(default_factory=utc_now, index=True)
 
 
+class RefreshTokenSession(SQLModel, table=True):
+    """Persistent refresh-token rotation ledger enabling immediate logout revocation and reuse detection."""
+    __tablename__ = "refresh_token_sessions"
+    __table_args__ = (
+        Index("ix_refresh_sessions_user_family", "user_id", "family_id"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    token_jti: str = Field(unique=True, index=True, max_length=64)
+    family_id: str = Field(index=True, max_length=64)
+    expires_at: datetime = Field(index=True)
+    revoked_at: Optional[datetime] = Field(default=None, index=True)
+    replaced_by_jti: Optional[str] = Field(default=None, max_length=64)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 # Canonical and backwards-compatible aliases
 Application = ApplicationTracker
 JobVacancy = JobPosting

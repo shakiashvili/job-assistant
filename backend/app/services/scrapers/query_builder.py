@@ -98,11 +98,23 @@ def build_search_queries(
     )
     for e in edu_entries:
         if isinstance(e, dict):
-            fos = str(e.get("field_of_study") or "").strip()
-            for tok in fos.lower().split():
-                if len(tok) >= 4 and tok not in ("bachelor", "master", "degree", "university"):
+            raw_mods = list(e.get("modules") or e.get("coursework") or e.get("relevant_subjects") or [])[:8]
+            edu_text = " ".join(
+                str(x or "").strip()
+                for x in (
+                    e.get("degree"),
+                    e.get("faculty"),
+                    e.get("field_of_study"),
+                    e.get("thesis_topic"),
+                    " ".join(str(m) for m in raw_mods),
+                )
+            )
+            for tok in edu_text.lower().replace(",", " ").replace("/", " ").split():
+                if len(tok) >= 4 and tok not in ("bachelor", "master", "degree", "university", "faculty", "science", "arts", "ფაკულტეტი", "უნივერსიტეტი"):
                     if tok not in domain_kw:
                         domain_kw.append(tok)
+                    if tok not in adjacent_kw and len(adjacent_kw) < 24:
+                        adjacent_kw.append(tok)
 
     internship_queries = ["სტაჟიორი", "დამწყები", "Junior", "Trainee"]
     if primary_ge:

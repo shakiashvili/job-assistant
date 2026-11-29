@@ -127,6 +127,23 @@ def toggle_milestone_completion(
     return plan_to_out(updated_plan)
 
 
+@router.post("/action-plans/{plan_id}/complete-and-verify", response_model=ActionPlanOut)
+def complete_and_verify_action_plan(
+    plan_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Marks all milestones complete and promotes the skill into Profile Vault Verified Skills."""
+    plan = session.get(SkillActionPlan, plan_id)
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Action plan {plan_id} not found.")
+    if plan.user_id is not None and plan.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: action plan belongs to another user.")
+
+    completed_plan = plan_service.complete_and_verify_plan(plan=plan, session=session)
+    return plan_to_out(completed_plan)
+
+
 @router.delete("/action-plans/{plan_id}")
 def delete_action_plan(
     plan_id: int,

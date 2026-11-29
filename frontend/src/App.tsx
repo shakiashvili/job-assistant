@@ -2,7 +2,7 @@ import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Bot } from 'lucide-react';
 import { Navbar, NavTab } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
-import { BACKEND_ORIGIN, fetchHealth, fetchCurrentUser, logoutUser } from './services/api';
+import { BACKEND_ORIGIN, fetchHealth, fetchCurrentUser, getAccessToken, logoutUser, refreshAccessToken } from './services/api';
 import { UserProfile } from './types';
 
 const DashboardHome = lazy(() => import('./components/DashboardHome').then((m) => ({ default: m.DashboardHome })));
@@ -73,9 +73,7 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [backendHealth, setBackendHealth] = useState<{ connected: boolean; model: string; mode: string; provider?: string } | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() =>
-    Boolean(localStorage.getItem('talentflow_token') || localStorage.getItem('talentflow_refresh_token'))
-  );
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -146,14 +144,12 @@ export const App: React.FC = () => {
   const syncAuthToExtension = (user: UserProfile | null) => {
     try {
       if (user) {
-        const token = localStorage.getItem('talentflow_token') || '';
-        const refreshToken = localStorage.getItem('talentflow_refresh_token') || '';
-        if (!token && !refreshToken) return;
+        const token = getAccessToken() || '';
+        if (!token) return;
         window.postMessage(
           {
             type: 'TALENTFLOW_AUTH_SYNC',
             token,
-            refreshToken,
             apiBaseUrl: BACKEND_ORIGIN || window.location.origin,
             userEmail: user.email,
             userName: user.full_name,
@@ -169,20 +165,21 @@ export const App: React.FC = () => {
   };
 
   const checkCurrentUser = async () => {
-    const token = localStorage.getItem('talentflow_token');
-    const refreshToken = localStorage.getItem('talentflow_refresh_token');
-    if (!token && !refreshToken) {
-      setIsAuthChecking(false);
-      return;
-    }
     setIsAuthChecking(true);
     try {
+      if (!getAccessToken()) {
+        const refreshed = await refreshAccessToken();
+        if (!refreshed) {
+          setCurrentUser(null);
+          return;
+        }
+      }
       const user = await fetchCurrentUser();
       setCurrentUser(user);
       syncAuthToExtension(user);
     } catch (err: any) {
       const status = err?.status;
-      // Preserve tokens on transient 5xx / cold-start network errors; only clear on confirmed 401/403
+      // Preserve session on transient 5xx / cold-start network errors; only clear on confirmed 401/403
       if (status === 401 || status === 403) {
         logoutUser();
         syncAuthToExtension(null);

@@ -2,7 +2,7 @@ import logging
 import re
 from datetime import datetime
 from typing import Dict, Any, Iterable, List, Optional, Tuple
-from .domain_taxonomy import DEFAULT_DOMAIN_SIGNALS
+from .domain_taxonomy import DEFAULT_DOMAIN_SIGNALS, normalize_domain_key
 from .gemini_service import MULTI_INDUSTRY_SKILLS, gemini_service
 
 logger = logging.getLogger(__name__)
@@ -817,7 +817,7 @@ Markdown:
         """
         title_lower = (job_title or "").lower()
         combined = f"{job_title}\n{job_description}".lower()
-        target_industry = str(parsed_skills.get("target_industry") or "general_professional").lower()
+        target_industry = normalize_domain_key(str(parsed_skills.get("target_industry") or "general_professional"))
         search_q = parsed_skills.get("search_queries") or {}
         primary_role = str(parsed_skills.get("primary_role") or parsed_skills.get("headline") or "").lower()
         adjacent_roles = [str(r) for r in (parsed_skills.get("adjacent_roles") or []) if r]
@@ -844,17 +844,17 @@ Markdown:
             (
                 "manual_retail",
                 ("cashier", "waiter", "bartender", "housekeeper", "driver", "courier", "cleaner", "security guard", "მოლარე", "მიმტანი", "მძღოლი", "კურიერი", "დამლაგებელ", "დაცვის თანამშრომელ"),
-                {"receptionist_hospitality", "logistics_supply_chain", "general_professional"},
+                {"receptionist_hospitality", "aviation_tourism", "logistics_supply_chain", "general_professional"},
             ),
             (
                 "customer_reception",
                 ("customer service", "customer advisor", "customer care", "call center", "call-center", "sales consultant", "sales representative", "receptionist", "front desk", "მომხმარებელთა მრჩეველი", "მომხმარებელთა მომსახურებ", "ქოლ-ცენტრ", "ქოლ ცენტრ", "გაყიდვების კონსულტანტ", "კონსულტანტი", "მიმღები", "რეცეფციონისტ"),
-                {"customer_service", "receptionist_hospitality", "sales_bd", "healthcare_hospital", "general_professional"},
+                {"customer_service", "receptionist_hospitality", "aviation_tourism", "sales_bd", "healthcare_hospital", "pharmacy_biotech", "general_professional"},
             ),
             (
                 "clinical_medical",
                 ("nurse", "doctor", "physician", "dentist", "pharmacist", "ექთანი", "ექიმი", "ფარმაცევტ"),
-                {"healthcare_hospital", "general_professional"},
+                {"healthcare_hospital", "pharmacy_biotech", "general_professional"},
             ),
             (
                 "software_qa_engineering",
@@ -864,12 +864,12 @@ Markdown:
             (
                 "accounting_audit",
                 ("chief accountant", "accountant", "bookkeeper", "tax auditor", "ბუღალტერი", "ბუღალტერ", "აუდიტორი"),
-                {"finance_accounting", "public_admin_legal", "general_professional"},
+                {"finance_accounting", "banking_insurance", "public_admin_legal", "general_professional"},
             ),
             (
                 "legal_practice",
                 ("lawyer", "attorney", "legal counsel", "იურისტი", "ადვოკატი"),
-                {"public_admin_legal", "finance_accounting", "general_professional"},
+                {"public_admin_legal", "legal_compliance", "finance_accounting", "banking_insurance", "general_professional"},
             ),
         )
         default_domain_signals = DEFAULT_DOMAIN_SIGNALS
@@ -924,51 +924,89 @@ Markdown:
             or float(raw_exp_val) <= 2.5
         )
         edu_tokens: List[str] = []
-        _edu_bilingual_map = {
+        _edu_bilingual_map: Dict[str, List[str]] = {
             "computer": ["it", "software", "ინფორმაციულ", "კომპიუტერულ", "ტექნოლოგ", "პროგრამ"],
+            "კომპიუტერ": ["computer", "it", "software", "developer", "ინფორმაციულ"],
             "informatics": ["it", "software", "ინფორმაციულ", "ტექნოლოგ", "მონაცემ"],
+            "ინფორმატიკ": ["informatics", "it", "software", "data", "ინფორმაციულ"],
             "information": ["it", "ინფორმაციულ", "სისტემ", "ტექნოლოგ"],
+            "ინფორმაციულ": ["information", "it", "systems", "software"],
             "software": ["developer", "qa", "ტესტ", "პროგრამ", "დეველოპერ"],
-            "engineering": ["engineer", "technical", "ტექნიკურ", "ინჟინერ"],
+            "engineering": ["engineer", "technical", "construction", "ტექნიკურ", "ინჟინერ", "მშენებლ"],
+            "ინჟინერ": ["engineering", "engineer", "technical", "civil", "construction"],
+            "architecture": ["architect", "autocad", "revit", "bim", "არქიტექტ", "მშენებლ"],
+            "არქიტექტ": ["architecture", "architect", "autocad", "revit", "design"],
             "business": ["business", "analyst", "operations", "ბიზნეს", "ანალიტ", "ოპერაცი"],
-            "economics": ["economic", "finance", "analyst", "ეკონომიკ", "ფინანს", "ანალიტ"],
-            "finance": ["finance", "accounting", "audit", "ფინანს", "ბუღალტ", "აუდიტ"],
+            "ბიზნეს": ["business", "analyst", "operations", "management", "sales"],
+            "economics": ["economic", "finance", "analyst", "banking", "ეკონომიკ", "ფინანს", "ანალიტ", "საბანკ"],
+            "ეკონომიკ": ["economics", "economic", "finance", "analyst", "banking", "data"],
+            "finance": ["finance", "accounting", "audit", "banking", "ფინანს", "ბუღალტ", "აუდიტ", "საბანკ"],
+            "ფინანს": ["finance", "financial", "accounting", "audit", "banking", "credit"],
             "accounting": ["accounting", "finance", "audit", "ბუღალტ", "ფინანს", "აუდიტ"],
+            "ბუღალტ": ["accounting", "accountant", "finance", "audit", "ifrs"],
             "management": ["project", "coordinator", "operations", "მენეჯმენტ", "პროექტ"],
+            "მენეჯმენტ": ["management", "project", "operations", "coordinator"],
             "marketing": ["marketing", "brand", "digital", "content", "მარკეტინგ", "კონტენტ"],
+            "მარკეტინგ": ["marketing", "digital", "brand", "seo", "smm", "content"],
             "communications": ["communications", "pr", "marketing", "კომუნიკაცი", "მარკეტინგ"],
-            "journalism": ["content", "copywriter", "pr", "media", "კონტენტ", "მედია"],
-            "psychology": ["hr", "recruiter", "talent", "people", "ადამიანური რესურს", "რეკრუტ"],
+            "journalism": ["content", "copywriter", "pr", "media", "კონტენტ", "მედია", "ჟურნალისტ"],
+            "ჟურნალისტ": ["journalism", "media", "pr", "content", "copywriter"],
+            "design": ["designer", "figma", "ui/ux", "graphic", "დიზაინ", "მედია"],
+            "დიზაინ": ["design", "graphic", "ui/ux", "figma", "media"],
+            "psychology": ["hr", "recruiter", "talent", "people", "ადამიანური რესურს", "რეკრუტ", "ფსიქოლოგ"],
+            "ფსიქოლოგ": ["psychology", "hr", "recruiter", "talent", "people"],
+            "pedagogy": ["teacher", "lecturer", "tutor", "education", "მასწავლებ", "პედაგოგ", "განათლებ"],
+            "პედაგოგ": ["pedagogy", "teacher", "educator", "tutor", "curriculum"],
+            "განათლებ": ["education", "teacher", "academic", "coordinator", "training"],
             "logistics": ["logistics", "supply", "procurement", "ლოჯისტიკ", "შესყიდვ"],
+            "ლოჯისტიკ": ["logistics", "supply", "procurement", "warehouse", "freight"],
             "transport": ["logistics", "freight", "dispatch", "ლოჯისტიკ", "ტრანსპორტ"],
-            "tourism": ["hospitality", "hotel", "guest", "ტურიზმ", "სასტუმრ"],
+            "tourism": ["hospitality", "hotel", "guest", "aviation", "ტურიზმ", "სასტუმრ", "ავიაცი"],
+            "ტურიზმ": ["tourism", "travel", "hospitality", "hotel", "aviation"],
             "hospitality": ["hospitality", "hotel", "front desk", "სასტუმრ", "მიმღებ"],
             "medicine": ["medical", "clinical", "healthcare", "სამედიცინო", "კლინიკ"],
-            "pharmacy": ["pharmacy", "clinical", "medical", "ფარმაც", "სამედიცინო"],
+            "მედიცინ": ["medicine", "medical", "clinical", "healthcare", "hospital"],
+            "სამედიცინო": ["medical", "medicine", "clinical", "healthcare", "patient"],
+            "pharmacy": ["pharmacy", "clinical", "medical", "biotech", "ფარმაც", "სამედიცინო", "ლაბორატორი"],
+            "ფარმაც": ["pharmacy", "pharmacist", "pharma", "clinical", "biotech", "laboratory"],
+            "agriculture": ["agronomist", "food safety", "haccp", "აგრონომ", "სოფლის მეურნ", "სურსათ"],
+            "აგრონომ": ["agriculture", "agronomist", "food safety", "haccp", "viticulture"],
             "law": ["legal", "compliance", "იურისტ", "სამართალ"],
+            "სამართალ": ["law", "legal", "lawyer", "compliance", "contract"],
+            "იურიდ": ["law", "legal", "lawyer", "compliance"],
             "public": ["public", "policy", "administration", "საჯარო", "ადმინისტრ"],
+            "საჯარო": ["public", "policy", "administration", "government", "compliance"],
             "international": ["international", "relations", "policy", "საერთაშორისო", "პოლიტიკ"],
-            "mathematics": ["data", "analyst", "analytics", "მონაცემ", "ანალიტ"],
+            "საერთაშორისო": ["international", "relations", "policy", "diplomacy"],
+            "mathematics": ["data", "analyst", "analytics", "მონაცემ", "ანალიტ", "მათემატიკ"],
+            "მათემატიკ": ["mathematics", "data", "analyst", "analytics", "statistics"],
             "statistics": ["data", "analyst", "analytics", "სტატისტიკ", "ანალიტ"],
+            "სტატისტიკ": ["statistics", "data", "analyst", "analytics", "econometrics"],
         }
         for e in edu_entries:
             if not isinstance(e, dict):
                 continue
+            raw_mods = list(e.get("modules") or e.get("coursework") or e.get("relevant_subjects") or [])[:10]
             edu_blob = " ".join(
                 [
                     str(e.get("degree") or ""),
+                    str(e.get("faculty") or ""),
                     str(e.get("field_of_study") or ""),
                     str(e.get("focus") or ""),
-                    " ".join(str(m) for m in (e.get("modules") or [])[:8]),
+                    str(e.get("thesis_topic") or ""),
+                    " ".join(str(m) for m in raw_mods),
                 ]
             ).lower()
             for tok in re.split(r"[\s/,&()-]+", edu_blob):
-                if len(tok) >= 4 and tok not in ("bachelor", "master", "degree", "university", "science", "arts", "present", "student"):
+                if len(tok) >= 4 and tok not in ("bachelor", "master", "degree", "university", "science", "arts", "present", "student", "ფაკულტეტ", "უნივერსიტეტ"):
                     if tok not in edu_tokens:
                         edu_tokens.append(tok)
-                    for mapped in _edu_bilingual_map.get(tok, []):
-                        if mapped not in edu_tokens:
-                            edu_tokens.append(mapped)
+                    # Exact key lookup + prefix stem match for inflected Georgian stems (e.g. 'ეკონომიკის' -> 'ეკონომიკ')
+                    for map_key, mapped_vals in _edu_bilingual_map.items():
+                        if tok == map_key or (len(map_key) >= 5 and tok.startswith(map_key)):
+                            for mapped in mapped_vals:
+                                if mapped not in edu_tokens:
+                                    edu_tokens.append(mapped)
 
         is_intern_role = any(w in title_lower for w in ("intern", "trainee", "graduate", "apprentice", "სტაჟიორ", "სტაჟირებ", "დამწყებ", "სასწავლო"))
         is_pub_sector = is_public_sector_vacancy(portal, company=company, title=job_title, description=job_description)

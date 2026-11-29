@@ -17,6 +17,7 @@ SKILL_ALIAS_GROUPS: Dict[str, str] = {
     "ms excel": "excel",
     "microsoft excel": "excel",
     "excel": "excel",
+    "ექსელი": "excel",
     "rest": "rest api",
     "rest api": "rest api",
     "restful api": "rest api",
@@ -34,7 +35,219 @@ SKILL_ALIAS_GROUPS: Dict[str, str] = {
     "react.js": "react",
     "reactjs": "react",
     "react": "react",
+    # Multi-sector EN <-> KA canonical skill aliases
+    "ბუღალტერია": "accounting",
+    "ბუღალტრული აღრიცხვა": "accounting",
+    "accounting": "accounting",
+    "ფინანსური ანალიზი": "financial analysis",
+    "financial analysis": "financial analysis",
+    "ფინანსური ანგარიშგება": "financial reporting",
+    "financial reporting": "financial reporting",
+    "ფასს": "ifrs",
+    "ifrs": "ifrs",
+    "ორისი": "oris",
+    "oris": "oris",
+    "საგადასახადო": "taxation",
+    "საგადასახადო კოდექსი": "taxation",
+    "taxation": "taxation",
+    "აუდიტი": "audit",
+    "audit": "audit",
+    "საბანკო საქმე": "banking",
+    "banking": "banking",
+    "რისკების მართვა": "risk management",
+    "risk management": "risk management",
+    "სტატისტიკა": "statistics",
+    "statistics": "statistics",
+    "ეკონომეტრიკა": "econometrics",
+    "econometrics": "econometrics",
+    "ეკონომიკა": "economics",
+    "economics": "economics",
+    "სამართალი": "law",
+    "იურისპრუდენცია": "law",
+    "law": "law",
+    "სამართლებრივი ანალიზი": "legal research",
+    "legal research": "legal research",
+    "ლოჯისტიკა": "logistics",
+    "logistics": "logistics",
+    "მიწოდების ჯაჭვი": "supply chain",
+    "supply chain": "supply chain",
+    "მარკეტინგი": "marketing",
+    "marketing": "marketing",
+    "ციფრული მარკეტინგი": "digital marketing",
+    "digital marketing": "digital marketing",
+    "გაყიდვები": "sales",
+    "sales": "sales",
+    "მომხმარებელთა მხარდაჭერა": "customer support",
+    "customer support": "customer support",
+    "customer service": "customer support",
+    "ფარმაცია": "pharmacy",
+    "pharmacy": "pharmacy",
+    "მედიცინა": "medicine",
+    "medicine": "medicine",
+    "პროექტის მართვა": "project management",
+    "project management": "project management",
+    "ადამიანური რესურსები": "hr",
+    "hr": "hr",
+    "human resources": "hr",
+    "ინჟინერია": "engineering",
+    "engineering": "engineering",
+    "არქიტექტურა": "architecture",
+    "architecture": "architecture",
+    "ტურიზმი": "tourism",
+    "tourism": "tourism",
+    "სასტუმროს მართვა": "hospitality",
+    "hospitality": "hospitality",
+    "პედაგოგიკა": "teaching",
+    "teaching": "teaching",
+    "აგრონომია": "agronomy",
+    "agronomy": "agronomy",
+    "სურსათის უვნებლობა": "food safety",
+    "food safety": "food safety",
+    "haccp": "food safety",
+    "დიზაინი": "design",
+    "graphic design": "design",
+    "ჟურნალისტიკა": "journalism",
+    "journalism": "journalism",
 }
+
+VALID_VERIFICATION_TIERS = {
+    "verified_work",
+    "verified_academic",
+    "verified_certified",
+    "self_declared",
+}
+
+
+def _canonical_skill_key(skill: str) -> str:
+    low = str(skill or "").strip().lower()
+    return SKILL_ALIAS_GROUPS.get(low, re.sub(r"[\s._-]+", " ", low).strip())
+
+
+def _skill_mentioned_in_text(skill: str, text_low: str) -> bool:
+    low = str(skill or "").strip().lower()
+    if not low or not text_low:
+        return False
+    canon = _canonical_skill_key(low)
+    candidates = {low, canon}
+    for alias, target in SKILL_ALIAS_GROUPS.items():
+        if target == canon:
+            candidates.add(alias)
+    for tok in candidates:
+        if not tok:
+            continue
+        if len(tok) <= 3:
+            if re.search(rf"(?<![a-z0-9\u10d0-\u10ff]){re.escape(tok)}(?![a-z0-9\u10d0-\u10ff])", text_low):
+                return True
+        elif tok in text_low:
+            return True
+    return False
+
+
+def compute_skill_verifications(gt_data: Dict[str, Any]) -> Tuple[List[Dict[str, str]], Dict[str, int]]:
+    """
+    Computes evidence-backed Skill Verification Tiers for every core skill:
+    - verified_work: referenced in work_history role or highlights
+    - verified_academic: referenced in education degree/faculty/thesis/coursework/modules or projects
+    - verified_certified: referenced in certifications or explicit action-plan mastery
+    - self_declared: declared in skills list without linked work/academic/certification artifact yet
+    """
+    skills_obj = gt_data.get("skills") if isinstance(gt_data.get("skills"), dict) else {}
+    core_skills = [str(s).strip() for s in (skills_obj.get("core") or []) if str(s).strip()]
+
+    explicit_map: Dict[str, Dict[str, Any]] = {}
+    raw_explicit = skills_obj.get("verifications") or gt_data.get("skill_verifications") or []
+    if isinstance(raw_explicit, list):
+        for item in raw_explicit:
+            if isinstance(item, dict) and str(item.get("name") or "").strip():
+                explicit_map[_canonical_skill_key(str(item["name"]))] = item
+
+    work_entries: List[Tuple[str, str]] = []
+    for job in gt_data.get("work_history") or []:
+        if not isinstance(job, dict):
+            continue
+        label = f"{job.get('role') or 'Role'} @ {job.get('company') or 'Organization'}"
+        blob = " ".join([
+            str(job.get("role") or ""),
+            str(job.get("company") or ""),
+            " ".join(str(h) for h in (job.get("highlights") or []) if h),
+        ]).lower()
+        work_entries.append((label, blob))
+
+    edu_entries: List[Tuple[str, str]] = []
+    for edu in gt_data.get("education") or []:
+        if not isinstance(edu, dict):
+            continue
+        label = str(edu.get("degree") or edu.get("institution") or "Education").strip()
+        mods = edu.get("modules") or edu.get("coursework") or edu.get("relevant_subjects") or []
+        mods_str = " ".join(str(m) for m in mods) if isinstance(mods, list) else str(mods)
+        blob = " ".join([
+            str(edu.get("degree") or ""),
+            str(edu.get("institution") or ""),
+            str(edu.get("faculty") or ""),
+            str(edu.get("field_of_study") or ""),
+            str(edu.get("focus") or ""),
+            str(edu.get("thesis_topic") or ""),
+            mods_str,
+        ]).lower()
+        edu_entries.append((label, blob))
+    for proj in gt_data.get("projects") or []:
+        if not isinstance(proj, dict):
+            continue
+        label = f"Project: {proj.get('title') or 'Academic/Portfolio Project'}"
+        blob = " ".join([
+            str(proj.get("title") or ""),
+            str(proj.get("organization") or ""),
+            " ".join(str(h) for h in (proj.get("highlights") or []) if h),
+        ]).lower()
+        edu_entries.append((label, blob))
+
+    certs = [str(c).strip() for c in (gt_data.get("certifications") or []) if str(c).strip()]
+
+    verifications: List[Dict[str, str]] = []
+    tier_summary: Dict[str, int] = {
+        "verified_work": 0,
+        "verified_academic": 0,
+        "verified_certified": 0,
+        "self_declared": 0,
+    }
+    for skill in core_skills:
+        canon = _canonical_skill_key(skill)
+        explicit = explicit_map.get(canon)
+        tier = "self_declared"
+        evidence = "Declared in Profile Vault"
+        proficiency = "proficient"
+
+        if explicit and str(explicit.get("tier") or "") in VALID_VERIFICATION_TIERS:
+            tier = str(explicit["tier"])
+            evidence = str(explicit.get("evidence") or evidence).strip()
+            proficiency = str(explicit.get("proficiency") or proficiency).strip()
+        else:
+            work_hit = next((lbl for lbl, blob in work_entries if _skill_mentioned_in_text(skill, blob)), None)
+            if work_hit:
+                tier = "verified_work"
+                evidence = f"Work: {work_hit}"
+                proficiency = "advanced"
+            else:
+                cert_hit = next((c for c in certs if _skill_mentioned_in_text(skill, c.lower())), None)
+                if cert_hit:
+                    tier = "verified_certified"
+                    evidence = f"Certification: {cert_hit}"
+                    proficiency = "proficient"
+                else:
+                    edu_hit = next((lbl for lbl, blob in edu_entries if _skill_mentioned_in_text(skill, blob)), None)
+                    if edu_hit:
+                        tier = "verified_academic"
+                        evidence = f"Academic: {edu_hit}"
+                        proficiency = "foundational"
+
+        tier_summary[tier] = tier_summary.get(tier, 0) + 1
+        verifications.append({
+            "name": skill,
+            "tier": tier,
+            "evidence": evidence,
+            "proficiency": proficiency,
+        })
+    return verifications, tier_summary
 
 _YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
 
@@ -419,6 +632,8 @@ def compute_profile_intelligence(
         "ready" if completeness_score >= 60 and (core_skills or (gt_data.get("work_history") or [])) else "draft"
     ))
 
+    skill_verifications, tier_summary = compute_skill_verifications(gt_data)
+
     return {
         "completeness_score": completeness_score,
         "missing_fields": missing_fields,
@@ -427,6 +642,8 @@ def compute_profile_intelligence(
         "timeline_warnings": timeline_warnings,
         "profile_status": profile_status,
         "provenance": provenance,
+        "skill_verifications": skill_verifications,
+        "tier_summary": tier_summary,
         "counts": {
             "skills": len(core_skills),
             "work_history": len(gt_data.get("work_history") or []),

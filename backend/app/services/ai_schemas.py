@@ -72,12 +72,15 @@ class CVLocalizedWorkItemSchema(BaseModel):
 class CVLocalizedEduItemSchema(BaseModel):
     degree: str = Field(default="", max_length=240)
     institution: str = Field(default="", max_length=240)
+    faculty: str = Field(default="", max_length=240)
     details: str = Field(default="", max_length=400)
+    modules: List[str] = Field(default_factory=list)
 
 
 class CVLocalizedProjectItemSchema(BaseModel):
     name: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=600)
+    highlights: List[str] = Field(default_factory=list)
 
 
 class CVLocalizationKaSchema(BaseModel):
@@ -86,6 +89,7 @@ class CVLocalizationKaSchema(BaseModel):
     work_history: List[CVLocalizedWorkItemSchema] = Field(default_factory=list)
     education: List[CVLocalizedEduItemSchema] = Field(default_factory=list)
     projects: List[CVLocalizedProjectItemSchema] = Field(default_factory=list)
+    certifications: List[str] = Field(default_factory=list)
 
 
 class ScreeningAnswerItemSchema(BaseModel):

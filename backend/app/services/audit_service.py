@@ -30,25 +30,27 @@ def _resolve_host_ips(host: str) -> List[str]:
     return [item[4][0].split("%")[0] for item in addr_info]
 
 
-def validate_safe_external_url(
+def resolve_and_validate_external_url(
     url: str,
     require_dns: bool = False,
     resolver: Optional[Any] = None,
-) -> str:
+) -> tuple[str, Optional[str], Optional[str]]:
     """
     Validates that a user-supplied URL does not target loopback, RFC1918 private networks,
     link-local cloud metadata endpoints (169.254.169.254), or arbitrary local files (SSRF protection).
+    Returns `(clean_url, pinned_public_ip, original_hostname)` so outbound HTTP callers can pin to the
+    exact validated IP and prevent DNS rebinding TOCTOU attacks.
     """
     clean = (url or "").strip()
     if not clean:
-        return clean
+        return clean, None, None
     if clean.startswith("file://"):
         if os.getenv("PYTEST_CURRENT_TEST"):
             try:
                 parsed_file = urllib.parse.urlparse(clean)
                 local_path = Path(urllib.request.url2pathname(parsed_file.path)).resolve()
                 if local_path.is_relative_to(TEST_FORMS_DIR.resolve()):
-                    return clean
+                    return clean, None, None
             except (OSError, ValueError) as file_err:
                 logger.debug("Blocked invalid test file:// URL '%s': %s", clean, file_err)
         raise ValueError("SSRF Protection: arbitrary file:// URLs are forbidden.")
@@ -75,7 +77,7 @@ def validate_safe_external_url(
     if host in blocked_hosts or host.endswith((".local", ".internal", ".localhost")):
         raise ValueError(f"SSRF Protection: internal or loopback host '{host}' is forbidden.")
 
-    def _check_ip_public(ip_str: str) -> None:
+    def _check_ip_public(ip_str: str) -> str:
         ip_obj = ipaddress.ip_address(ip_str)
         # Unmap IPv4-mapped IPv6 addresses (e.g., ::ffff:127.0.0.1)
         if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
@@ -89,17 +91,25 @@ def validate_safe_external_url(
             or ip_obj.is_unspecified
         ):
             raise ValueError(f"SSRF Protection: non-public IP address '{ip_str}' is forbidden.")
+        return str(ip_obj)
 
+    pinned_ip: Optional[str] = None
     try:
-        _check_ip_public(host)
+        pinned_ip = _check_ip_public(host)
     except ValueError as ve:
         if "SSRF Protection" in str(ve):
             raise
-        # Hostname rather than literal IP: resolve via DNS and inspect every returned IP
+        # Hostname rather than literal IP: resolve via DNS once and inspect every returned IP
         resolve_fn = resolver or _resolve_host_ips
         try:
-            for resolved_ip in resolve_fn(host):
-                _check_ip_public(resolved_ip)
+            resolved_ips = list(resolve_fn(host))
+            validated_ips: List[str] = []
+            for resolved_ip in resolved_ips:
+                validated_ips.append(_check_ip_public(resolved_ip))
+            if validated_ips:
+                pinned_ip = validated_ips[0]
+            elif require_dns:
+                raise ValueError("SSRF Protection: Target hostname resolved to no public IP addresses.")
         except ValueError as dns_ve:
             if "SSRF Protection" in str(dns_ve):
                 raise
@@ -107,7 +117,42 @@ def validate_safe_external_url(
             if require_dns:
                 raise ValueError("SSRF Protection: Target hostname could not be resolved safely.")
 
+    return clean, pinned_ip, host
+
+
+def validate_safe_external_url(
+    url: str,
+    require_dns: bool = False,
+    resolver: Optional[Any] = None,
+) -> str:
+    """Validates an external URL against SSRF and returns the cleaned URL."""
+    clean, _, _ = resolve_and_validate_external_url(url, require_dns=require_dns, resolver=resolver)
     return clean
+
+
+def _build_pinned_request_target(url: str, pinned_ip: Optional[str], original_host: Optional[str]) -> tuple[str, Dict[str, str], Dict[str, Any]]:
+    """Rewrites the outbound request URL to connect directly to the DNS-validated IP with Host + TLS SNI preserved."""
+    if not pinned_ip or not original_host:
+        return url, {}, {}
+    parsed = urllib.parse.urlparse(url)
+    ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    port = parsed.port
+    default_port = 443 if parsed.scheme == "https" else 80
+    netloc = f"{ip_host}:{port}" if port and port != default_port else ip_host
+    pinned_url = urllib.parse.urlunparse((
+        parsed.scheme,
+        netloc,
+        parsed.path or "/",
+        parsed.params,
+        parsed.query,
+        "",
+    ))
+    host_header = f"{original_host}:{port}" if port and port != default_port else original_host
+    req_headers = {"Host": host_header}
+    extensions: Dict[str, Any] = {}
+    if parsed.scheme == "https":
+        extensions["sni_hostname"] = original_host.encode("ascii", errors="ignore")
+    return pinned_url, req_headers, extensions
 
 
 class AuditService:
@@ -115,9 +160,9 @@ class AuditService:
         """
         SSRF-hardened job page fetcher:
         1. Validates URL against SSRF blocklist (loopback, RFC1918 private IPs, cloud metadata, file://).
-        2. Fast HTTP fetch via httpx with realistic browser headers and per-hop redirect SSRF validation.
+        2. Resolves DNS once per hop and pins outbound httpx connections to the validated public IP (with Host & TLS SNI) to prevent DNS rebinding.
         """
-        validate_safe_external_url(url, require_dns=True)
+        resolve_and_validate_external_url(url, require_dns=True)
         html_text = ""
         headers = {
             "User-Agent": (
@@ -131,13 +176,15 @@ class AuditService:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, headers=headers) as client:
                 resp = None
                 for _ in range(5):
-                    validate_safe_external_url(current_url, require_dns=True)
-                    resp = await client.get(current_url)
+                    clean_hop, pinned_ip, orig_host = resolve_and_validate_external_url(current_url, require_dns=True)
+                    target_url, hop_headers, hop_ext = _build_pinned_request_target(clean_hop, pinned_ip, orig_host)
+                    req = client.build_request("GET", target_url, headers=hop_headers, extensions=hop_ext)
+                    resp = await client.send(req)
                     if resp.status_code in (301, 302, 303, 307, 308):
                         redirect_target = resp.headers.get("location", "")
                         if not redirect_target:
                             break
-                        current_url = urllib.parse.urljoin(current_url, redirect_target)
+                        current_url = urllib.parse.urljoin(clean_hop, redirect_target)
                         continue
                     break
                 if resp is not None and resp.status_code == 200:
@@ -484,6 +531,9 @@ class AuditService:
             owner_email=owner_email,
             user_id=resolved_uid,
             job_description=extracted_text,
+            headline_suggestion=str(narratives.get("headline_suggestion") or ""),
+            precomputed_pivot=pre_pivot,
+            summary_from_llm=(narratives.get("cv_generation_mode") == "llm" or narratives.get("generation_mode") == "llm"),
         )
         work_comps_allowed = [
             str(w.get("company") or "")

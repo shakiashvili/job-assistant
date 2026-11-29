@@ -50,15 +50,33 @@ export interface WorkHistoryItem {
 export interface EducationItem {
   degree: string;
   institution: string;
+  faculty?: string;
   location?: string;
   dates?: string;
   graduation_year?: number;
   gpa?: string;
   modules?: string[];
+  coursework?: string[];
+  relevant_subjects?: string[];
+  thesis_topic?: string;
+  is_recent_graduate?: boolean;
   focus?: string;
   field_of_study?: string;
   start_year?: string;
   end_year?: string;
+}
+
+export type SkillVerificationTier =
+  | 'verified_work'
+  | 'verified_academic'
+  | 'verified_certified'
+  | 'self_declared';
+
+export interface SkillVerificationItem {
+  name: string;
+  tier: SkillVerificationTier;
+  evidence?: string;
+  proficiency?: string;
 }
 
 export interface ProjectItem {
@@ -99,6 +117,8 @@ export interface ProfileIntelligenceResponse {
   timeline_warnings: Array<{ section: string; severity: string; message: string }>;
   profile_status: 'draft' | 'reviewed' | 'ready' | string;
   provenance: Record<string, any>;
+  skill_verifications?: SkillVerificationItem[];
+  tier_summary?: Record<string, number>;
   counts: {
     skills: number;
     work_history: number;
@@ -148,6 +168,7 @@ export interface GroundTruth {
     core: string[];
     secondary: string[];
     by_category?: Record<string, string[]>;
+    verifications?: SkillVerificationItem[];
   };
   work_history: WorkHistoryItem[];
   education: EducationItem[];

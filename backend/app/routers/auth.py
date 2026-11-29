@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import update
 from sqlmodel import Session, select
 
-from ..config import BASE_DIR, reload_env_files, get_email_delivery_config, IS_PRODUCTION
+from ..config import BASE_DIR, reload_env_files, get_email_delivery_config, IS_PRODUCTION, REFRESH_TOKEN_EXPIRE_DAYS
 from ..db.database import get_session
 from ..db.models import User, UserOTP, CandidateProfile, utc_now
 from ..services.crypto_service import blind_index, blind_index_candidates, mask_email
@@ -24,6 +24,9 @@ from ..services.auth_service import (
     create_access_token,
     create_refresh_token,
     decode_refresh_token,
+    register_refresh_session,
+    rotate_refresh_session,
+    revoke_refresh_token_family,
     create_oauth_state_token,
     decode_oauth_state_token,
     get_current_user,
@@ -124,14 +127,28 @@ def _build_auth_response(
     user: User,
     response: Optional[Response] = None,
     request: Optional[Request] = None,
+    session: Optional[Session] = None,
+    *,
+    rotated_jti: Optional[str] = None,
+    family_id: Optional[str] = None,
 ) -> AuthResponse:
     """
-    Issues a fresh Access Token (60m) and HttpOnly Refresh Cookie (14d).
+    Issues a fresh Access Token (60m) and HttpOnly Refresh Cookie (14d) backed by RefreshTokenSession.
     Web JSON responses NEVER include refresh_token (preventing XSS token theft);
     only the Chrome Extension client (explicit X-Client-Type: chrome-extension) receives it in JSON.
     """
     claims = {"sub": user.email, "is_admin": user.is_admin, "user_id": user.id}
-    refresh_tok = create_refresh_token(claims)
+    tok_jti = rotated_jti or secrets.token_urlsafe(24)
+    tok_fam = family_id or secrets.token_urlsafe(16)
+    if rotated_jti is None and session is not None and user.id is not None:
+        register_refresh_session(
+            session=session,
+            user_id=user.id,
+            jti=tok_jti,
+            family_id=tok_fam,
+            expires_at=utc_now() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
+        )
+    refresh_tok = create_refresh_token(claims, jti=tok_jti, family_id=tok_fam)
     if response is not None:
         _set_refresh_cookie(response, refresh_tok)
     is_extension_client = bool(
@@ -230,7 +247,7 @@ def register_user(req: RegisterRequest, request: Request, response: Response, se
     session.refresh(user)
 
     _sync_profile_owner_on_auth(session, clean_email, force_reset=True)
-    return _build_auth_response(user, response=response, request=request)
+    return _build_auth_response(user, response=response, request=request, session=session)
 
 
 @router.post("/login", response_model=AuthResponse, response_model_exclude_none=True)
@@ -275,7 +292,7 @@ def login_user(
 
     reset_login_attempts(clean_email)
     _sync_profile_owner_on_auth(session, clean_email, force_reset=False)
-    return _build_auth_response(user, response=response, request=request)
+    return _build_auth_response(user, response=response, request=request, session=session)
 
 
 @router.get("/smtp-status")
@@ -573,7 +590,7 @@ def verify_otp_code(
 
     reset_login_attempts(clean_email)
     _sync_profile_owner_on_auth(session, clean_email, force_reset=False)
-    return _build_auth_response(user, response=response, request=request)
+    return _build_auth_response(user, response=response, request=request, session=session)
 
 
 @router.post("/refresh", response_model=AuthResponse, response_model_exclude_none=True)
@@ -626,12 +643,38 @@ def refresh_session(
             detail="Account is inactive or disabled by admin.",
         )
 
-    return _build_auth_response(user, response=response, request=request)
+    jti = str(payload.get("jti") or "").strip()
+    fam = str(payload.get("fam") or "").strip() or None
+    if not jti or user.id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token session identifier. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    new_jti, new_fam, _ = rotate_refresh_session(session=session, jti=jti, family_id=fam, user_id=user.id)
+    return _build_auth_response(
+        user,
+        response=response,
+        request=request,
+        session=session,
+        rotated_jti=new_jti,
+        family_id=new_fam,
+    )
 
 
 @router.post("/logout")
-def logout_session(response: Response):
-    """Clears the HttpOnly refresh cookie."""
+def logout_session(
+    request: Request,
+    response: Response,
+    req: Optional[RefreshTokenRequest] = Body(default=None),
+    session: Session = Depends(get_session),
+):
+    """Revokes the active refresh token session family in DB and clears the HttpOnly refresh cookie."""
+    raw_refresh = (req.refresh_token.strip() if req and req.refresh_token else "") or (
+        request.cookies.get(_REFRESH_COOKIE_NAME) or ""
+    ).strip()
+    if raw_refresh:
+        revoke_refresh_token_family(session, raw_refresh)
     _clear_refresh_cookie(response)
     return {"status": "ok"}
 

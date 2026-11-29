@@ -14,7 +14,7 @@ from evals.eval_runner import check_groundedness, run_golden_eval
 
 def test_golden_eval_harness_accuracy_and_zero_fabrication():
     metrics = run_golden_eval()
-    assert metrics.total_cases == 30
+    assert metrics.total_cases >= 42
     assert metrics.seniority_precision >= 0.85, metrics
     assert metrics.seniority_recall >= 0.85, metrics
     assert metrics.domain_accuracy >= 0.85, metrics

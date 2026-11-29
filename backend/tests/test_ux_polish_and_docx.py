@@ -171,10 +171,16 @@ def test_prepare_gmail_package_with_word_docx_cover_letter_and_my_cvs():
         assert ed["docx_filename"].endswith(".docx")
         assert client.get(ed["docx_url"]).content[:2] == b"PK"
 
-        # Test My CVs upload, list, download, delete
+        # Test My CVs upload, list, download, delete (using a genuine valid minimal OOXML zip)
+        import zipfile
+        valid_docx_buf = io.BytesIO()
+        with zipfile.ZipFile(valid_docx_buf, "w") as zf:
+            zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+            zf.writestr("word/document.xml", '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>QA Engineer Resume</w:t></w:r></w:p></w:body></w:document>')
+        valid_docx_buf.seek(0)
         up_res = client.post(
             "/api/resumes/my-cvs/upload",
-            files={"file": ("My_Test_Resume.docx", io.BytesIO(b"PK\x03\x04dummy-docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            files={"file": ("My_Test_Resume.docx", valid_docx_buf, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
         assert up_res.status_code == 200
         my_list = client.get("/api/resumes/my-cvs").json()

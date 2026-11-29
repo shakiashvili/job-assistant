@@ -34,17 +34,33 @@ import {
 
 export const BACKEND_ORIGIN = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 const API_BASE = `${BACKEND_ORIGIN}/api`;
-const ACCESS_TOKEN_KEY = 'talentflow_token';
-const REFRESH_TOKEN_KEY = 'talentflow_refresh_token';
+const LEGACY_ACCESS_TOKEN_KEY = 'talentflow_token';
+const LEGACY_REFRESH_TOKEN_KEY = 'talentflow_refresh_token';
+
+// Access JWT is kept strictly in module memory (never persisted to localStorage) to eliminate XSS token exfiltration.
+// Long-lived sessions survive reloads via the server-managed HttpOnly refresh cookie (/api/auth/refresh).
+let memoryAccessToken: string | null = null;
+
+export function getAccessToken(): string | null {
+  return memoryAccessToken;
+}
+
+export function setAccessToken(token: string | null): void {
+  memoryAccessToken = token ? token.trim() : null;
+  try {
+    localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+}
 
 function saveAuthTokens(data: AuthResponse): void {
-  if (data.access_token) localStorage.setItem(ACCESS_TOKEN_KEY, data.access_token);
-  // Web refresh tokens live in HttpOnly cookies set by /api/auth/*; never persist in localStorage
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  setAccessToken(data.access_token || null);
 }
 
 export function getAuthHeaders(): HeadersInit {
-  const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+  const token = memoryAccessToken;
   return token
     ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
     : { 'Content-Type': 'application/json' };
@@ -54,7 +70,12 @@ let inFlightRefresh: Promise<boolean> | null = null;
 
 export async function refreshAccessToken(): Promise<boolean> {
   if (inFlightRefresh) return inFlightRefresh;
-  const legacyRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  let legacyRefreshToken: string | null = null;
+  try {
+    legacyRefreshToken = localStorage.getItem(LEGACY_REFRESH_TOKEN_KEY);
+  } catch {
+    legacyRefreshToken = null;
+  }
   inFlightRefresh = (async () => {
     try {
       const res = await fetch(`${API_BASE}/auth/refresh`, {
@@ -82,10 +103,10 @@ export async function apiFetch(url: string, init: RequestInit = {}): Promise<Res
     if (token) h.set('Authorization', `Bearer ${token}`);
     return h;
   };
-  let res = await fetch(url, { ...init, headers: withAuth(localStorage.getItem(ACCESS_TOKEN_KEY)) });
+  let res = await fetch(url, { ...init, headers: withAuth(memoryAccessToken) });
   if (res.status === 401 && !url.includes('/auth/refresh') && !url.includes('/auth/login')) {
     if (await refreshAccessToken()) {
-      res = await fetch(url, { ...init, headers: withAuth(localStorage.getItem(ACCESS_TOKEN_KEY)) });
+      res = await fetch(url, { ...init, headers: withAuth(memoryAccessToken) });
     } else {
       logoutUser();
       window.dispatchEvent(new Event('talentflow:auth-expired'));
@@ -393,12 +414,14 @@ export const generateCvEdition = (params: {
   job_description?: string;
   job_url?: string;
   cv_language?: 'en' | 'ka';
+  include_letters?: boolean;
 }): Promise<{
   status: string;
   edition: string;
   company: string;
   title: string;
   subject: string;
+  include_letters?: boolean;
   cover_letter: string;
   motivational_letter?: string;
   cv_language: string;
@@ -414,12 +437,27 @@ export const generateCvEdition = (params: {
   ats_parse_report?: ATSParseReport;
   matched_skills?: string[];
   missing_skills?: string[];
+  generation_mode?: string;
+  fallback_reason?: string | null;
   url_fetched?: boolean;
   url_fetch_warning?: string | null;
   extracted_description_preview?: string;
   persistence_status?: string;
   persistence_error?: string | null;
 }> => apiJson('/resumes/generate-edition', { method: 'POST', body: params, errorMessage: 'Failed to generate CV edition' });
+
+export const exportCoverLetterFile = (params: {
+  letter_text: string;
+  title?: string;
+  company?: string;
+  format: 'docx' | 'pdf';
+  cv_language?: 'en' | 'ka';
+}): Promise<{ filename: string; url: string; format: string }> =>
+  apiJson('/resumes/export-letter', {
+    method: 'POST',
+    body: params,
+    errorMessage: 'Failed to export cover letter',
+  });
 
 export const prepareJobEmailPackage = (
   jobId: number,
@@ -630,8 +668,7 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
 }
 
 export function logoutUser(): void {
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  setAccessToken(null);
   fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
 }
 
@@ -686,6 +723,12 @@ export const addSkillToActionPlan = (
     method: 'POST',
     body: { skill_name: skillName, target_role: targetRole },
     errorMessage: 'Failed to add skill to Action Plan',
+  });
+
+export const completeAndVerifyActionPlan = (planId: number): Promise<SkillActionPlan> =>
+  apiJson(`/action-plans/${planId}/complete-and-verify`, {
+    method: 'POST',
+    errorMessage: 'Failed to mark action plan completed and verify skill',
   });
 
 export const triggerSavedSearchDigest = (params?: {
