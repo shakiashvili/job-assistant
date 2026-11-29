@@ -390,7 +390,13 @@ class ScraperOrchestrator:
                 if resolved_uid is not None
                 else {}
             )
-            learning_signals = load_user_learning_signals(session, resolved_uid)
+            rows_by_id = {j.id: j for j in rows if j.id is not None}
+            learning_signals = load_user_learning_signals(
+                session,
+                resolved_uid,
+                preloaded_matches=existing_matches,
+                preloaded_jobs_by_id=rows_by_id,
+            )
             for j in rows:
                 if is_vacancy_deadline_expired(j.deadline_text, j.description_raw):
                     j.is_expired = True
@@ -548,7 +554,13 @@ class ScraperOrchestrator:
                 if resolved_uid is not None
                 else {}
             )
-            learning_signals = load_user_learning_signals(session, resolved_uid)
+            all_existing_by_id = {j.id: j for j in all_existing if j.id is not None}
+            learning_signals = load_user_learning_signals(
+                session,
+                resolved_uid,
+                preloaded_matches=existing_matches,
+                preloaded_jobs_by_id=all_existing_by_id,
+            )
             by_raw_url: Dict[str, JobPosting] = {}
             by_url: Dict[str, JobPosting] = {}
             by_portal_ext: Dict[Tuple[str, str], JobPosting] = {}

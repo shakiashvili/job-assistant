@@ -18,8 +18,8 @@ from app.services.scrapers.base_scraper import parse_contact_method_and_email
 
 
 def test_default_gemini_models_are_valid_and_retry_fails_fast_on_404():
-    assert GEMINI_MODEL in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro") or GEMINI_MODEL.startswith("gemini-2.5")
-    assert GEMINI_FAST_MODEL.startswith("gemini-2.5")
+    assert GEMINI_MODEL in ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro") or GEMINI_MODEL.startswith(("gemini-3.5", "gemini-2.5"))
+    assert GEMINI_FAST_MODEL.startswith(("gemini-3.5", "gemini-2.5"))
 
     class _HttpErr(Exception):
         def __init__(self, msg: str, status_code: int):

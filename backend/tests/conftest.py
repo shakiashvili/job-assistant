@@ -13,8 +13,10 @@ _tmp_db_dir = Path(tempfile.gettempdir()) / "talentflow_pytest_db"
 _tmp_db_dir.mkdir(parents=True, exist_ok=True)
 _tmp_db_file = _tmp_db_dir / f"test_suite_{os.getpid()}.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db_file.as_posix()}"
-# Keep OTP delivery tests deterministic regardless of local developer backend/.env preferences
+# Keep OTP delivery and AI tests deterministic regardless of local developer backend/.env preferences
 os.environ["OTP_EMAIL_ENABLED"] = "true"
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["OPENROUTER_API_KEY"] = ""
 
 
 @pytest.fixture(scope="session", autouse=True)

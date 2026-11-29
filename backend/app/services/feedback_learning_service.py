@@ -30,24 +30,44 @@ class UserLearningSignals:
         return not (self.positive_companies or self.negative_companies or self.positive_tokens or self.negative_tokens)
 
 
-def load_user_learning_signals(session: Session, user_id: Optional[int]) -> UserLearningSignals:
+def load_user_learning_signals(
+    session: Session,
+    user_id: Optional[int],
+    *,
+    preloaded_matches: Optional[Dict[int, UserJobMatch]] = None,
+    preloaded_jobs_by_id: Optional[Dict[int, JobPosting]] = None,
+) -> UserLearningSignals:
     """
     Loads compact learning signals for `user_id` from real application outcomes (Interview/Offer/Rejected)
-    and explicit job dismissals (`UserJobMatch.is_ignored`) in two lightweight SQL queries.
+    and explicit job dismissals (`UserJobMatch.is_ignored`). Reuses pre-fetched matches/jobs when provided
+    so batch ingest stays strictly within its SQL query budget.
     """
     signals = UserLearningSignals()
     if user_id is None:
         return signals
 
-    # 1. Explicit job dismissals / irrelevant feedback
-    dismissed_rows = session.exec(
-        select(JobPosting.title, JobPosting.company, UserJobMatch.match_breakdown)
-        .join(JobPosting, JobPosting.id == UserJobMatch.job_posting_id)  # type: ignore[arg-type]
-        .where(
-            UserJobMatch.user_id == user_id,
-            UserJobMatch.is_ignored == True,  # noqa: E712
+    # 1. Explicit job dismissals / irrelevant feedback (0 extra queries when preloaded in batch ingest!)
+    if preloaded_matches is not None and preloaded_jobs_by_id is not None:
+        dismissed_rows = [
+            (
+                preloaded_jobs_by_id[jid].title,
+                preloaded_jobs_by_id[jid].company,
+                m.match_breakdown,
+            )
+            for jid, m in preloaded_matches.items()
+            if m.is_ignored and jid in preloaded_jobs_by_id
+        ]
+    else:
+        dismissed_rows = list(
+            session.exec(
+                select(JobPosting.title, JobPosting.company, UserJobMatch.match_breakdown)
+                .join(JobPosting, JobPosting.id == UserJobMatch.job_posting_id)  # type: ignore[arg-type]
+                .where(
+                    UserJobMatch.user_id == user_id,
+                    UserJobMatch.is_ignored == True,  # noqa: E712
+                )
+            ).all()
         )
-    ).all()
     for title, company, breakdown in dismissed_rows:
         reason = str((breakdown or {}).get("dismiss_reason") or "").lower()
         if reason == "already_applied":

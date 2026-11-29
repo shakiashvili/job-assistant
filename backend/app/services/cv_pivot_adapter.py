@@ -121,11 +121,11 @@ def detect_vacancy_target_domain(
     title_low = (job_title or "").lower()
     text_low = f"{job_title} {(description or '')[:800]}".lower()
 
-    # Check title-first high-precision analytics/economics/public signals before broad body keywords
+    # Check finance/accounting FIRST so "Financial Analyst" routes to finance_accounting rather than data_analytics
+    if any(w in title_low for w in ("ფინანს", "ბუღალტ", "აუდიტ", "financial", "finance", "accountant", "accounting", "audit")):
+        return "finance_accounting"
     if any(w in title_low for w in ("ანალიტიკ", "analyst", "analytics", "data", "სტატისტიკ", "ეკონომიკ", "კვლევ", "bi ")):
         return "data_analytics"
-    if any(w in title_low for w in ("ფინანს", "ბუღალტ", "აუდიტ", "finance", "accountant", "audit")):
-        return "finance_accounting"
 
     detected = detect_domain_from_text(text_low, fallback_industry="")
     if detected and detected != "general_professional":
