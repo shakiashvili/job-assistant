@@ -1,5 +1,6 @@
 import os
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -20,7 +21,7 @@ from .config import (
 )
 from .db.database import engine, init_db
 from .db.models import User
-from .services.auth_service import decode_access_token, get_current_admin
+from .services.auth_service import decode_access_token, enforce_ai_rate_limit, extract_client_ip, get_current_admin
 from .services.digest_scheduler import daily_digest_scheduler
 from .services.gemini_service import gemini_service
 from .services.observability import log_structured_request, runtime_metrics
@@ -105,11 +106,69 @@ app = FastAPI(
 )
 
 
+_AI_RATE_LIMITED_PATHS = (
+    "/api/resumes/generate-edition",
+    "/api/cv-editions/generate",
+    "/api/profile/optimize-linkedin",
+    "/api/profile/generate-action-plan",
+)
+_AI_RATE_LIMITED_REGEX = re.compile(
+    r"^/api/(?:applications/[^/]+/prepare-interview|cv-versions/\d+/ai-optimize)$"
+)
+
+
+def _cors_headers_for_request(request: Request) -> dict[str, str]:
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if not origin:
+        return {}
+    allowed = origin in CORS_ALLOWED_ORIGINS or (
+        bool(CORS_ORIGIN_REGEX) and bool(re.match(CORS_ORIGIN_REGEX, origin))
+    )
+    if not allowed:
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Vary": "Origin",
+    }
+
+
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     req_id = (request.headers.get("X-Request-ID") or "").strip()[:64] or uuid.uuid4().hex[:16]
     started = time.perf_counter()
-    response = await call_next(request)
+
+    # Protect expensive AI endpoints from burst/stress abuse with clean 429 + Retry-After
+    if request.method == "POST":
+        path = request.url.path
+        if path in _AI_RATE_LIMITED_PATHS or _AI_RATE_LIMITED_REGEX.match(path):
+            auth_hdr = (request.headers.get("authorization") or "").strip()
+            ident = ""
+            if auth_hdr.lower().startswith("bearer "):
+                claims = decode_access_token(auth_hdr[7:].strip())
+                if claims and (claims.get("user_id") or claims.get("sub")):
+                    ident = f"user:{claims.get('user_id') or claims.get('sub')}"
+            if not ident:
+                ident = f"ip:{extract_client_ip(request)}"
+            try:
+                enforce_ai_rate_limit(ident, scope=path)
+            except Exception as rl_exc:
+                status_code = getattr(rl_exc, "status_code", 429)
+                detail = getattr(rl_exc, "detail", "Too many AI requests. Please retry shortly.")
+                hdrs = dict(getattr(rl_exc, "headers", None) or {})
+                hdrs.update(_cors_headers_for_request(request))
+                hdrs["X-Request-ID"] = req_id
+                return JSONResponse(status_code=status_code, content={"detail": detail}, headers=hdrs)
+
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.error("Unhandled exception in middleware on %s %s: %s", request.method, request.url.path, exc, exc_info=True)
+        response = JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error. Please try again."},
+            headers=_cors_headers_for_request(request),
+        )
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     runtime_metrics.record(status_code=response.status_code, latency_ms=elapsed_ms)
     log_structured_request(
@@ -147,6 +206,7 @@ async def global_exception_handler(request: Request, exc: Exception):
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error. Please try again."},
+        headers=_cors_headers_for_request(request),
     )
 
 

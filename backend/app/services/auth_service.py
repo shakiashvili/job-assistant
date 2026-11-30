@@ -229,6 +229,33 @@ def check_rate_limit(
             _ensure_rate_limit_table()
 
 
+def enforce_ai_rate_limit(
+    identifier: str,
+    scope: str = "ai",
+    limit_per_minute: Optional[int] = None,
+) -> None:
+    """
+    Per-user/IP rate limiter for expensive AI generation endpoints.
+    Controlled by AI_RATE_LIMIT_PER_MIN (default 30 requests / 60s). Raises HTTP 429 with Retry-After.
+    """
+    if limit_per_minute is not None:
+        limit = int(limit_per_minute)
+    else:
+        raw_limit = os.getenv("AI_RATE_LIMIT_PER_MIN", "30").strip()
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            limit = 30
+    if limit <= 0:
+        return
+    consume_rate_limit(
+        identifier=f"ai_rl:{scope}:{identifier}",
+        max_attempts=limit,
+        window_seconds=60,
+        error_detail="AI rate limit reached for this action. Please wait {remaining} seconds before retrying.",
+    )
+
+
 def consume_rate_limit(
     identifier: str,
     max_attempts: int = MAX_OTP_REQUESTS,

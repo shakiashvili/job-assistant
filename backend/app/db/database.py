@@ -57,6 +57,76 @@ if is_sqlite:
 
 _MIGRATION_RUN_DONE = False
 
+# Idempotent safety backfill for existing local SQLite DBs that may have skipped an Alembic step.
+_SQLITE_REQUIRED_COLUMNS: dict[str, list[tuple[str, str]]] = {
+    "users": [
+        ("telegram_chat_id", "VARCHAR(64)"),
+        ("telegram_min_score", "FLOAT DEFAULT 80.0"),
+        ("preferred_language", "VARCHAR(8) DEFAULT 'en'"),
+        ("digest_channels", "VARCHAR(64) DEFAULT 'in_app,email,telegram'"),
+        ("digest_min_score", "FLOAT DEFAULT 55.0"),
+        ("digest_language", "VARCHAR(8) DEFAULT 'en'"),
+        ("weekly_goals", "JSON"),
+    ],
+    "applicationtracker": [
+        ("cv_version_id", "INTEGER"),
+        ("calendar_event_id", "VARCHAR(255)"),
+        ("prep_calendar_event_id", "VARCHAR(255)"),
+        ("rejection_stage", "VARCHAR(64)"),
+        ("rejection_reason", "TEXT"),
+        ("offer_details", "JSON"),
+    ],
+    "applicationrecord": [
+        ("cv_version_id", "INTEGER"),
+    ],
+    "job_postings": [
+        ("published_at", "DATETIME"),
+        ("deadline_text", "VARCHAR(64)"),
+        ("is_expired", "BOOLEAN DEFAULT 0"),
+        ("remote_type", "VARCHAR(32)"),
+        ("city", "VARCHAR(128)"),
+        ("country", "VARCHAR(128)"),
+        ("salary_is_estimated", "BOOLEAN DEFAULT 0"),
+        ("salary_estimated_by_ai", "BOOLEAN DEFAULT 0"),
+    ],
+    "user_job_matches": [
+        ("is_ignored", "BOOLEAN DEFAULT 0"),
+        ("match_tier", "VARCHAR(32) DEFAULT 'DIRECT'"),
+        ("adjacent_role_tag", "VARCHAR(128)"),
+        ("skill_overlap_pct", "FLOAT"),
+        ("matched_skills", "JSON"),
+        ("missing_skills", "JSON"),
+        ("match_breakdown", "JSON"),
+    ],
+}
+
+
+def ensure_sqlite_schema_columns(target_engine=None) -> list[str]:
+    """
+    Idempotently checks PRAGMA table_info on SQLite databases and backfills any missing
+    additive columns so existing local DB files never fail with OperationalError: no such column.
+    Returns the list of 'table.column' names added.
+    """
+    eng = target_engine or engine
+    if not str(eng.url).startswith("sqlite"):
+        return []
+    from sqlalchemy import text as sa_text
+
+    added: list[str] = []
+    with eng.begin() as conn:
+        existing_tables = set(sa_inspect(conn).get_table_names())
+        for table_name, cols in _SQLITE_REQUIRED_COLUMNS.items():
+            if table_name not in existing_tables:
+                continue
+            rows = conn.execute(sa_text(f'PRAGMA table_info("{table_name}")')).fetchall()
+            present = {str(r[1]).lower() for r in rows}
+            for col_name, col_ddl in cols:
+                if col_name.lower() not in present:
+                    conn.execute(sa_text(f'ALTER TABLE "{table_name}" ADD COLUMN "{col_name}" {col_ddl}'))
+                    added.append(f"{table_name}.{col_name}")
+                    logger.info("Auto-healed missing SQLite column %s.%s", table_name, col_name)
+    return added
+
 
 def init_db(force: bool = False) -> None:
     """
@@ -112,6 +182,12 @@ def init_db(force: bool = False) -> None:
         except Exception as e:
             logger.error(f"Database schema initialization failed: {e}")
             raise
+
+    if is_sqlite and not is_in_memory:
+        try:
+            ensure_sqlite_schema_columns()
+        except Exception as e:
+            logger.warning("SQLite schema column auto-heal check reported a warning: %s", e)
 
     try:
         from .document_repository import migrate_legacy_generated_resumes

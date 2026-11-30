@@ -194,7 +194,7 @@ async def generate_b2b_invoice_preview(
     fx_rate = float(nbg["rates"].get(cur, DEFAULT_FX_TO_GEL.get(cur, 1.0)))
     gel_equiv = round(req.amount * fx_rate, 2)
     tax_1pct_gel = round(gel_equiv * 0.01, 2)
-    acct_line = req.iban_or_account.strip() or "[Your TBC / Bank of Georgia IBAN or Wise Account]"
+    acct_line = (req.iban_or_account or "").strip() or "[Your TBC / Bank of Georgia IBAN or Wise Account]"
 
     if req.language == "ka":
         text = (

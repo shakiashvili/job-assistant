@@ -1,7 +1,7 @@
 import logging
 from typing import List
 from fastapi import APIRouter, HTTPException, Depends
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from ..db.database import engine, init_db
 from ..db.models import (
     JobPosting,
@@ -38,13 +38,13 @@ def list_portal_vacancies(current_user: User = Depends(get_current_user)):
         industry = str((profile.parsed_skills or {}).get("target_industry") or "general_professional")
         matched_pairs = session.exec(
             select(JobPosting, UserJobMatch)
-            .join(UserJobMatch, UserJobMatch.job_posting_id == JobPosting.id)
+            .join(UserJobMatch, col(UserJobMatch.job_posting_id) == col(JobPosting.id))
             .where(
                 (UserJobMatch.user_id == current_user.id)
                 & (UserJobMatch.status != "FILTERED_OUT")
                 & (UserJobMatch.suitability_score >= 60.0)
             )
-            .order_by(UserJobMatch.suitability_score.desc(), JobPosting.scraped_at.desc())
+            .order_by(col(UserJobMatch.suitability_score).desc(), col(JobPosting.scraped_at).desc())
         ).all()
         rows: List[JobPosting] = [jp for jp, _ in matched_pairs]
 

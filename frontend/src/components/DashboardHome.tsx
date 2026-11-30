@@ -154,9 +154,18 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-800 text-xs text-rose-300 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-          <span>{error}</span>
+        <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-800 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadAnalytics}
+            className="px-3 py-1 rounded-lg bg-rose-800 hover:bg-rose-700 text-white font-semibold"
+          >
+            {isKa ? 'თავიდან ცდა' : 'Retry'}
+          </button>
         </div>
       )}
 
@@ -237,7 +246,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
             {missingFields.length === 0 && analytics?.profile_uploaded && (
               <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Profile Complete</span>
+                <span>{isKa ? 'პროფილი შევსებულია' : 'Profile Complete'}</span>
               </span>
             )}
           </div>
@@ -245,8 +254,16 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
           {!analytics?.profile_uploaded ? (
             <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-800/60 space-y-3">
               <p className="text-xs text-amber-200 leading-relaxed">
-                Upload your CV (<code>.pdf</code>, <code>.docx</code>, <code>.md</code>, or <code>.txt</code>) in the
-                Profile Vault so matching, salary alignment, and tailored resume generation reflect your actual history.
+                {isKa ? (
+                  <>
+                    ატვირთეთ თქვენი CV (<code>.pdf</code>, <code>.docx</code>, <code>.md</code> ან <code>.txt</code>) პროფილის საცავში, რათა ვაკანსიების შერჩევა და მორგებული CV-ები ზუსტად თქვენს გამოცდილებას ეყრდნობოდეს.
+                  </>
+                ) : (
+                  <>
+                    Upload your CV (<code>.pdf</code>, <code>.docx</code>, <code>.md</code>, or <code>.txt</code>) in the
+                    Profile Vault so matching, salary alignment, and tailored resume generation reflect your actual history.
+                  </>
+                )}
               </p>
               <button
                 type="button"
@@ -254,14 +271,16 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-semibold"
               >
                 <User className="w-3.5 h-3.5" />
-                <span>Upload CV in Profile Vault</span>
+                <span>{isKa ? 'CV-ის ატვირთვა პროფილის საცავში' : 'Upload CV in Profile Vault'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           ) : missingFields.length > 0 ? (
             <div className="space-y-2.5">
               <p className="text-xs text-slate-400">
-                Complete these missing Ground Truth fields to eliminate application form gaps and improve match precision:
+                {isKa
+                  ? 'შეავსეთ დარჩენილი პროფილის ველები ვაკანსიებთან უფრო ზუსტი თანხვედრისთვის:'
+                  : 'Complete these missing Ground Truth fields to eliminate application form gaps and improve match precision:'}
               </p>
               <div className="flex flex-wrap gap-2">
                 {missingFields.map((field) => (
@@ -271,7 +290,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
                     onClick={() => onNavigate('vault')}
                     className="px-2.5 py-1 rounded-lg bg-amber-950/50 border border-amber-800/70 text-amber-200 text-xs hover:bg-amber-900/50"
                   >
-                    + Add {field}
+                    + {isKa ? 'დაამატეთ' : 'Add'} {field}
                   </button>
                 ))}
               </div>
@@ -285,9 +304,11 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
               >
                 <div className="text-xs font-bold text-white flex items-center gap-1.5">
                   <Compass className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                  <span>Scan Live Portals</span>
+                  <span>{isKa ? 'პორტალების სკანირება' : 'Scan Live Portals'}</span>
                 </div>
-                <p className="text-[11px] text-slate-300">Fetch &amp; score local Georgian &amp; remote B2B roles.</p>
+                <p className="text-[11px] text-slate-300">
+                  {isKa ? 'მოძებნეთ და შეაფასეთ ქართული და დისტანციური ვაკანსიები.' : 'Fetch & score local Georgian & remote B2B roles.'}
+                </p>
               </button>
 
               <button
@@ -297,9 +318,11 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
               >
                 <div className="text-xs font-bold text-white flex items-center gap-1.5">
                   <TrendingUp className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-                  <span>1% B2B &amp; Timezones</span>
+                  <span>{isKa ? '1% B2B და საათობრივი სარტყელი' : '1% B2B & Timezones'}</span>
                 </div>
-                <p className="text-[11px] text-slate-300">Calculate net GEL/USD &amp; UTC+4 remote overlap.</p>
+                <p className="text-[11px] text-slate-300">
+                  {isKa ? 'დაითვალეთ წმინდა GEL/USD და UTC+4 გადაფარვა.' : 'Calculate net GEL/USD & UTC+4 remote overlap.'}
+                </p>
               </button>
 
               <button
@@ -309,9 +332,11 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
               >
                 <div className="text-xs font-bold text-white flex items-center gap-1.5">
                   <FileText className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                  <span>Open CV Studio</span>
+                  <span>{isKa ? 'CV სტუდიის გახსნა' : 'Open CV Studio'}</span>
                 </div>
-                <p className="text-[11px] text-slate-300">Edit sections live and export ATS Word (.docx) + PDF.</p>
+                <p className="text-[11px] text-slate-300">
+                  {isKa ? 'დაარედაქტირეთ და ჩამოტვირთეთ ATS Word (.docx) + PDF.' : 'Edit sections live and export ATS Word (.docx) + PDF.'}
+                </p>
               </button>
             </div>
           )}
@@ -335,9 +360,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({ user, onNavigate }
 
           {upcomingInterviews.length === 0 ? (
             <div className="p-6 rounded-xl bg-slate-950/80 border border-slate-800/80 text-center space-y-1.5">
-              <p className="text-xs font-semibold text-slate-300">No upcoming interview rounds scheduled</p>
+              <p className="text-xs font-semibold text-slate-300">
+                {isKa ? 'დაგეგმილი ინტერვიუები ჯერ არ არის' : 'No upcoming interview rounds scheduled'}
+              </p>
               <p className="text-[11px] text-slate-500">
-                Schedule an interview round from any card in the Kanban Tracker to unlock AI Interview Copilot prep.
+                {isKa
+                  ? 'დაგეგმეთ ინტერვიუ კანბან ტრეკერიდან და ჩართეთ AI ინტერვიუს კოპილოტი.'
+                  : 'Schedule an interview round from any card in the Kanban Tracker to unlock AI Interview Copilot prep.'}
               </p>
             </div>
           ) : (

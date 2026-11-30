@@ -32,6 +32,27 @@ import {
 } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 
+const FUNNEL_STAGE_FALLBACK_KEYS: Record<string, string> = {
+  Applied: 'APPLIED',
+  'HR Screening': 'HR_SCREEN',
+  'Assessment / Case': 'ASSESSMENT',
+  'Technical / Role': 'TECH_INTERVIEW',
+  'Technical / Role Interview': 'TECH_INTERVIEW',
+  'Final Round': 'FINAL_INTERVIEW',
+  'Cultural Fit / Final Round': 'FINAL_INTERVIEW',
+  Offer: 'OFFER',
+};
+
+const BOTTLENECK_STAGE_FALLBACK_KEYS: Record<string, string> = {
+  'Discovery & Tailoring': 'discovery_tailoring',
+  'Applied → HR Screening': 'applied_to_hr',
+  'Interview → Offer': 'interview_to_offer',
+  'Healthy Pipeline': 'healthy_pipeline',
+};
+
+const IT_TECH_ROLE_RE =
+  /\b(qa|sdet|quality assurance|software|developer|engineer|devops|sre|frontend|backend|fullstack|full[- ]stack|data scientist|data engineer|ml|machine learning|ai engineer|cybersecurity|cloud|sysadmin|system administrator|it support|product manager|scrum|python|typescript|react|java|golang|kubernetes)\b/i;
+
 export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> = ({ onGoTracker }) => {
   const { t } = useLanguage();
   const [data, setData] = useState<WeeklyOSResponse | null>(null);
@@ -92,7 +113,7 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
             onClick={() => setEditing((v) => !v)}
             className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300"
           >
-            {editing ? 'Cancel' : 'Edit Targets'}
+            {editing ? t('weekly.cancel') : t('weekly.editTargets')}
           </button>
         </div>
 
@@ -114,14 +135,16 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
               <span className="text-lg font-extrabold text-white">{pct}%</span>
-              <span className="text-[9px] uppercase text-slate-400">Weekly</span>
+              <span className="text-[9px] uppercase text-slate-400">{t('weekly.weeklyLabel')}</span>
             </div>
           </div>
 
           <div className="flex-1 grid grid-cols-2 gap-2 text-xs">
             {(data.weekly_goals || []).map((g) => (
               <div key={g.key} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400 text-[10px] uppercase truncate">{g.label}</div>
+                <div className="text-slate-400 text-[10px] uppercase truncate">
+                  {t(`weekly.${g.key}`, g.label)}
+                </div>
                 <div className="text-white font-bold">
                   {g.current} / {g.target}
                 </div>
@@ -134,10 +157,10 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800 text-xs">
             {(
               [
-                ['tailored_applications', 'Apps'],
-                ['recruiter_outreaches', 'Outreach'],
-                ['mock_answers', 'Mocks'],
-                ['skill_milestones', 'Skills'],
+                ['tailored_applications', t('weekly.tailored_applications')],
+                ['recruiter_outreaches', t('weekly.recruiter_outreaches')],
+                ['mock_answers', t('weekly.mock_answers')],
+                ['skill_milestones', t('weekly.skill_milestones')],
               ] as const
             ).map(([k, lbl]) => (
               <label key={k} className="space-y-1">
@@ -159,7 +182,7 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
                 onClick={handleSaveGoals}
                 className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
               >
-                <Save className="w-3.5 h-3.5" /> Save Targets
+                <Save className="w-3.5 h-3.5" /> {t('weekly.saveTargets')}
               </button>
             </div>
           </div>
@@ -174,17 +197,19 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
           </div>
           {onGoTracker && (
             <button type="button" onClick={onGoTracker} className="text-[11px] font-semibold text-emerald-400 hover:underline">
-              Open Tracker →
+              {t('dashboard.openTracker')} →
             </button>
           )}
         </div>
         <div className="space-y-2 text-xs">
           {(data.funnel || []).map((step) => {
             const barPct = Math.round((step.count / maxFunnel) * 100);
+            const stageKey = step.stage_key || FUNNEL_STAGE_FALLBACK_KEYS[step.stage] || '';
+            const stageLabel = stageKey ? t(`funnel.${stageKey}`, step.stage) : step.stage;
             return (
               <div key={step.stage} className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-300">{step.stage}</span>
+                  <span className="text-slate-300">{stageLabel}</span>
                   <span className="font-mono text-slate-400">
                     {step.count} ({barPct}%)
                   </span>
@@ -199,14 +224,19 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
             );
           })}
         </div>
-        {data.bottleneck && (
-          <div className="pt-2 border-t border-slate-800 text-[11px] text-amber-200 flex items-start gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-            <span>
-              <strong>{data.bottleneck.stage}:</strong> {data.bottleneck.message}
-            </span>
-          </div>
-        )}
+        {data.bottleneck && (() => {
+          const bKey = data.bottleneck.key || BOTTLENECK_STAGE_FALLBACK_KEYS[data.bottleneck.stage] || '';
+          const bStage = bKey ? t(`funnel.bottleneck.${bKey}.stage`, data.bottleneck.stage) : data.bottleneck.stage;
+          const bMsg = bKey ? t(`funnel.bottleneck.${bKey}.msg`, data.bottleneck.message) : data.bottleneck.message;
+          return (
+            <div className="pt-2 border-t border-slate-800 text-[11px] text-amber-200 flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
+              <span>
+                <strong>{bStage}:</strong> {bMsg}
+              </span>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
@@ -214,10 +244,14 @@ export const WeeklyMomentumFunnelWidget: React.FC<{ onGoTracker?: () => void }> 
 
 export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ defaultRole = '' }) => {
   const { lang, t } = useLanguage();
+  const isKa = lang === 'ka';
   const [targetRole, setTargetRole] = useState(defaultRole);
-  const [optLang, setOptLang] = useState<'en' | 'ka'>(lang);
+  const detectedItProfile = IT_TECH_ROLE_RE.test(targetRole || defaultRole);
+  const [userPinnedLang, setUserPinnedLang] = useState(false);
+  const [optLang, setOptLang] = useState<'en' | 'ka'>(detectedItProfile ? 'en' : lang);
   const [optRes, setOptRes] = useState<LinkedInOptimizeResponse | null>(null);
   const [optBusy, setOptBusy] = useState(false);
+  const [optError, setOptError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [tgStatus, setTgStatus] = useState<TelegramStatusResponse | null>(null);
@@ -226,9 +260,13 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
   const [tgNotice, setTgNotice] = useState('');
   const [tgBusy, setTgBusy] = useState(false);
 
+  const isItProfile = Boolean(optRes?.is_it_profile ?? detectedItProfile);
+
   useEffect(() => {
-    setOptLang(lang);
-  }, [lang]);
+    if (!userPinnedLang) {
+      setOptLang(detectedItProfile ? 'en' : lang);
+    }
+  }, [lang, detectedItProfile, userPinnedLang]);
 
   useEffect(() => {
     if (defaultRole && !targetRole) setTargetRole(defaultRole);
@@ -252,8 +290,11 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
 
   const handleOptimize = async () => {
     setOptBusy(true);
+    setOptError(null);
     try {
       setOptRes(await optimizeLinkedInProfile(targetRole, optLang));
+    } catch (e: any) {
+      setOptError(e?.message || (isKa ? 'LinkedIn ოპტიმიზაცია ვერ შესრულდა.' : 'Failed to optimize LinkedIn profile'));
     } finally {
       setOptBusy(false);
     }
@@ -301,26 +342,58 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
             <span>{t('profile.linkedinTitle')}</span>
           </div>
           <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[11px] font-bold">
-            <button type="button" onClick={() => setOptLang('en')} className={`px-2 py-0.5 rounded ${optLang === 'en' ? 'bg-emerald-700 text-white' : 'text-slate-400'}`}>EN</button>
-            <button type="button" onClick={() => setOptLang('ka')} className={`px-2 py-0.5 rounded ${optLang === 'ka' ? 'bg-emerald-700 text-white' : 'text-slate-400'}`}>ქარ</button>
+            <button
+              type="button"
+              onClick={() => {
+                setUserPinnedLang(true);
+                setOptLang('en');
+              }}
+              className={`px-2 py-0.5 rounded ${optLang === 'en' ? 'bg-emerald-700 text-white' : 'text-slate-400'}`}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setUserPinnedLang(true);
+                setOptLang('ka');
+              }}
+              className={`px-2 py-0.5 rounded ${optLang === 'ka' ? 'bg-emerald-700 text-white' : 'text-slate-400'}`}
+            >
+              ქარ
+            </button>
           </div>
         </div>
-        <div className="flex gap-2">
+        {isItProfile && (
+          <div className="px-3 py-1.5 rounded-lg bg-cyan-950/40 border border-cyan-800/60 text-[11px] text-cyan-200">
+            {t('profile.linkedinItHint')}
+          </div>
+        )}
+        <div className="flex flex-col sm:flex-row gap-2">
           <input
             value={targetRole}
             onChange={(e) => setTargetRole(e.target.value)}
-            placeholder="Target LinkedIn role (e.g. Junior Business Analyst, QA Engineer)"
+            placeholder={
+              isKa
+                ? 'სამიზნე LinkedIn პოზიცია (მაგ: გაყიდვების მენეჯერი, QA Engineer)'
+                : 'Target LinkedIn role (e.g. Sales Manager, Junior Analyst, QA Engineer)'
+            }
             className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
           />
           <button
             type="button"
             disabled={optBusy}
             onClick={handleOptimize}
-            className="px-3.5 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-semibold disabled:opacity-50"
+            className="px-3.5 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-semibold disabled:opacity-50 whitespace-nowrap"
           >
-            {optBusy ? 'Generating...' : t('profile.linkedinBtn')}
+            {optBusy ? (isKa ? 'გენერირდება...' : 'Generating...') : t('profile.linkedinBtn')}
           </button>
         </div>
+        {optError && (
+          <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/60 text-[11px] text-rose-300">
+            {optError}
+          </div>
+        )}
 
         {optRes && (
           <div className="space-y-3 pt-2">

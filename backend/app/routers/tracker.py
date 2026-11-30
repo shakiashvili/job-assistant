@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, status, Query, Response
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ..db.document_repository import (
     record_candidate_document,
@@ -298,7 +298,7 @@ def list_application_events(
     events = session.exec(
         select(ApplicationEvent)
         .where(ApplicationEvent.application_id == num_id)
-        .order_by(ApplicationEvent.created_at.desc())
+        .order_by(col(ApplicationEvent.created_at).desc())
     ).all()
     return events
 
@@ -439,7 +439,7 @@ def list_application_interviews(
     rounds = session.exec(
         select(InterviewRound)
         .where(InterviewRound.application_id == app_tracker.id)
-        .order_by(InterviewRound.id.desc())
+        .order_by(col(InterviewRound.id).desc())
     ).all()
     return rounds
 
@@ -562,7 +562,7 @@ def list_interview_reflection_notes(
         InterviewNote.interview_round_id == round_id,
         InterviewNote.user_id == current_user.id,
     )
-    return session.exec(stmt.order_by(InterviewNote.created_at.desc())).all()
+    return session.exec(stmt.order_by(col(InterviewNote.created_at).desc())).all()
 
 
 @router.get("/calendar/status")
@@ -603,12 +603,12 @@ def get_integrations_status(current_user: User = Depends(get_current_user)):
     fk_errors = 0
     try:
         with Session(engine) as session:
-            rev_row = session.exec(sa_text("SELECT version_num FROM alembic_version LIMIT 1")).first()
+            rev_row = session.execute(sa_text("SELECT version_num FROM alembic_version LIMIT 1")).first()
             if rev_row:
                 alembic_rev = str(rev_row[0])
-            integ_row = session.exec(sa_text("PRAGMA integrity_check")).first()
+            integ_row = session.execute(sa_text("PRAGMA integrity_check")).first()
             integrity_ok = bool(integ_row and str(integ_row[0]).lower() == "ok")
-            fk_rows = session.exec(sa_text("PRAGMA foreign_key_check")).all()
+            fk_rows = session.execute(sa_text("PRAGMA foreign_key_check")).all()
             fk_errors = len(fk_rows)
     except Exception:
         integrity_ok = True
@@ -673,6 +673,7 @@ def download_application_calendar_ics(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Application {app_id} not found")
 
     is_followup = kind.strip().lower() == "followup"
+    start_iso: Optional[str]
     if is_followup:
         fu_dt = (datetime.now() + timedelta(days=5)).replace(hour=10, minute=0, second=0, microsecond=0)
         start_iso = fu_dt.strftime("%Y-%m-%dT%H:%M")

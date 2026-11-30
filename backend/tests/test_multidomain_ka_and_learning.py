@@ -525,3 +525,267 @@ def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfi
     assert "Unknown Company" not in body["tailored_cv"]["dou_motivational_letter"]
     assert "Unknown Title" not in body["tailored_cv"]["dou_motivational_letter"]
 
+
+def test_real_georgian_non_it_candidate_zero_cv_gate_dual_track_and_english_teacher_fix():
+    """
+    Regression test for real Georgian non-IT candidate:
+    - Real Estate Agent (EXPRESS HOME) + Sales Manager (ბიომარკეტი / ტერავიტა +)
+    - CRM & Microsoft Office
+    - Tbilisi State Medical University (TSMU) — Physical Medicine & Rehabilitation student
+    - Spoken languages: Georgian (Native), English (Very Good)
+    """
+    import uuid
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.profile_service import profile_service
+    from app.services.matcher_service import matcher_service
+
+    client = TestClient(app)
+    email = f"nonit_{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "StrongPassword123!", "full_name": "Nino Beridze"},
+    )
+    assert reg.status_code in (200, 201), reg.text
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    # 1. Zero-CV Gate: before uploading CV, GET /api/jobs MUST return 0 items + requires_profile=True
+    jobs_res = client.get("/api/jobs", headers=headers)
+    assert jobs_res.status_code == 200
+    jobs_payload = jobs_res.json()
+    assert jobs_payload["items"] == []
+    assert jobs_payload["total"] == 0
+    assert jobs_payload["requires_profile"] is True
+
+    # Live network scrape MUST be blocked until profile is uploaded
+    scrape_res = client.post("/api/jobs/scrape/async", json={"allow_network": True}, headers=headers)
+    assert scrape_res.status_code == 400
+
+    # 2. Parse real Georgian non-IT CV markdown
+    real_non_it_cv = (
+        "# ნინო ბერიძე\n"
+        "გაყიდვების მენეჯერი | უძრავი ქონების აგენტი\n"
+        "თბილისი, საქართველო\n\n"
+        "## სამუშაო გამოცდილება\n"
+        "### უძრავი ქონების აგენტი | EXPRESS HOME\n"
+        "*2024 – 2025*\n"
+        "- კლიენტებთან კომუნიკაცია, მოლაპარაკებები და უძრავი ქონების გაყიდვა/გაქირავება.\n"
+        "- CRM სისტემაში ლიდების მართვა და კლიენტთა ბაზის განვითარება.\n\n"
+        "### გაყიდვების მენეჯერი | ბიომარკეტი / ტერავიტა +\n"
+        "*2023 – 2024*\n"
+        "- მომხმარებელთა კონსულტაცია, ტელეგაყიდვები და ყოველთვიური გეგმების შესრულება.\n\n"
+        "## უნარები\n"
+        "- CRM, Microsoft Office, Excel, კლიენტებთან კომუნიკაცია, მოლაპარაკებები, გაყიდვები\n\n"
+        "## განათლება\n"
+        "### ფიზიკური მედიცინა და რეაბილიტაცია | თბილისის სახელმწიფო სამედიცინო უნივერსიტეტი (თსსუ)\n"
+        "*2022 – დღემდე*\n\n"
+        "## ენები\n"
+        "- ქართული: მშობლიური\n"
+        "- ინგლისური (English): ძალიან კარგი (Very Good)\n"
+    )
+    extracted = profile_service.extract_structured_profile(real_non_it_cv)
+    parsed = extracted.parsed_skills.model_dump()
+    parsed.update({
+        "target_industry": extracted.target_industry,
+        "academic_industry": extracted.academic_industry,
+        "primary_role": extracted.primary_role,
+        "headline": extracted.headline,
+        "adjacent_roles": extracted.adjacent_roles,
+        "verified_skills": extracted.verified_skills,
+        "eligible_internships": extracted.eligible_internships,
+        "years_of_experience": extracted.experience_years,
+        "seniority_level": extracted.seniority_level,
+    })
+    assert parsed["target_industry"] == "sales_bd", f"Expected sales_bd, got {parsed['target_industry']}"
+    assert parsed["target_industry"] not in ("qa_tech", "education_teaching")
+    assert parsed.get("academic_industry") == "healthcare_hospital"
+
+    # Spoken languages MUST NOT leak into all_skills / verified_skills
+    skills_lower = {s.lower() for s in parsed.get("all_skills", [])}
+    assert "english" not in skills_lower
+    assert "ინგლისური" not in skills_lower
+    spoken_lower = {s.lower() for s in parsed.get("spoken_languages", [])}
+    assert any("english" in s for s in spoken_lower)
+
+    # 3. Positive matches (Sales, Real Estate, Medical Rep crossover, Rehab Intern)
+    for title, desc in [
+        ("გაყიდვების მენეჯერი", "კომპანია ეძებს გაყიდვების მენეჯერს. CRM, კლიენტებთან კომუნიკაცია, მოლაპარაკებები, Microsoft Office."),
+        ("უძრავი ქონების აგენტი / ბროკერი", "უძრავი ქონების სააგენტო ეძებს ბროკერს/აგენტს თბილისში. გაყიდვები, CRM, კლიენტთა მომსახურება."),
+        ("სამედიცინო წარმომადგენელი (Medical Representative)", "ფარმაცევტული კომპანია ეძებს სამედიცინო წარმომადგენელს. გაყიდვების გამოცდილება და სამედიცინო განათლება (თსსუ) ჩაითვლება უპირატესობად."),
+        ("ფიზიკური მედიცინისა და რეაბილიტაციის სტაჟიორი", "კლინიკა იწვევს თსსუ-ს ფიზიკური მედიცინის და რეაბილიტაციის სტუდენტებს სტაჟირებაზე."),
+    ]:
+        res = matcher_service.evaluate_job_tiered(
+            title=title,
+            description=desc,
+            parsed_skills=parsed,
+            portal="jobs.ge",
+        )
+        assert res["status"] != "FILTERED_OUT", f"Expected {title} to match, got {res}"
+        assert res["suitability_score"] >= 60.0, f"Low score for {title}: {res}"
+
+    # 4. Hard Negative Profession Gate: English Teacher, Senior QA, Chief Accountant MUST be rejected!
+    for bad_title, bad_desc in [
+        ("ინგლისური ენის მასწავლებელი (English Teacher)", "სასწავლო ცენტრი ეძებს ინგლისური ენის პედაგოგს / მასწავლებელს სკოლის მოსწავლეებისთვის."),
+        ("Senior QA Automation Engineer", "5+ years Playwright, Selenium, Java, CI/CD, Kubernetes test automation architecture."),
+        ("მთავარი ბუღალტერი (Chief Accountant)", "ვეძებთ მთავარ ბუღალტერს 1C, ORIS, IFRS, RS.ge საგადასახადო დეკლარაციების მართვისთვის."),
+    ]:
+        bad_res = matcher_service.evaluate_job_tiered(
+            title=bad_title,
+            description=bad_desc,
+            parsed_skills=parsed,
+            portal="jobs.ge",
+        )
+        assert bad_res["status"] == "FILTERED_OUT", f"Expected {bad_title} to be FILTERED_OUT, got {bad_res}"
+        assert bad_res["suitability_score"] < 50.0
+
+
+def test_sqlite_auto_heal_cors_on_500_ai_rate_limit_linkedin_geo_gate_and_bilingual_action_plan(monkeypatch):
+    import uuid
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine as sa_create_engine
+    from app.db.database import ensure_sqlite_schema_columns
+    from app.main import app, _cors_headers_for_request
+    from app.services.auth_service import enforce_ai_rate_limit
+    from app.services.scrapers.base_scraper import evaluate_remote_and_language_gate, classify_georgia_b2b_suitability
+    from app.services.gemini_service import gemini_service
+
+    # 1. SQLite Auto-Heal adds missing columns cleanly & idempotently
+    mem_engine = sa_create_engine("sqlite:///:memory:")
+    with mem_engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR(255))")
+    added = ensure_sqlite_schema_columns(mem_engine)
+    assert any(col_name.startswith("users.") for col_name in added)
+    # Second run is a clean no-op
+    assert ensure_sqlite_schema_columns(mem_engine) == []
+
+    # 2. CORS headers helper attaches Access-Control-Allow-Origin for configured local origins
+    class _FakeReq:
+        headers = {"origin": "http://localhost:5173"}
+
+    cors_h = _cors_headers_for_request(_FakeReq())
+    assert cors_h.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+    assert cors_h.get("Access-Control-Allow-Credentials") == "true"
+
+    # 3. AI Rate Limiter raises 429 + Retry-After when exceeded
+    bucket_id = f"test-rate-{uuid.uuid4().hex[:8]}"
+    enforce_ai_rate_limit(bucket_id, scope="unit_test", limit_per_minute=2)
+    enforce_ai_rate_limit(bucket_id, scope="unit_test", limit_per_minute=2)
+    try:
+        enforce_ai_rate_limit(bucket_id, scope="unit_test", limit_per_minute=2)
+        assert False, "Expected HTTPException 429"
+    except HTTPException as exc:
+        assert exc.status_code == 429
+        assert "Retry-After" in (exc.headers or {})
+
+    # 4. Strict Foreign Geo-Gate (djinni.co, dou.ua, justjoin.it)
+    _, st_pl, _, _ = evaluate_remote_and_language_gate(
+        title="Backend Developer",
+        description="100% Remote, Poland only. Must be a Polish tax resident.",
+        location_text="Warsaw, Poland",
+        portal="justjoin.it",
+    )
+    assert st_pl == "FILTERED_OUT"
+
+    _, st_ua, _, _ = evaluate_remote_and_language_gate(
+        title="QA Engineer",
+        description="Remote possible from Kyiv office. Ukraine only.",
+        location_text="Kyiv, Ukraine",
+        portal="djinni.co",
+    )
+    assert st_ua == "FILTERED_OUT"
+
+    _, st_eu, _, _ = evaluate_remote_and_language_gate(
+        title="Python Developer",
+        description="Fully remote, EU citizens only, EU work permit required.",
+        location_text="Remote",
+        portal="dou.ua",
+    )
+    assert st_eu == "FILTERED_OUT"
+
+    is_rem_ok, st_ok, _, _ = evaluate_remote_and_language_gate(
+        title="Python Engineer",
+        description="100% Remote Worldwide B2B contractor. Open to Georgia & Europe.",
+        location_text="Remote Worldwide",
+        portal="djinni.co",
+    )
+    assert is_rem_ok is True
+    assert st_ok == "DISCOVERED"
+
+    geo_ge = classify_georgia_b2b_suitability(title="Sales Manager", location_text="Tbilisi", portal="jobs.ge", market="GE")
+    assert geo_ge["geo_eligibility"] == "Georgia Local"
+    geo_gl = classify_georgia_b2b_suitability(title="Remote Engineer", description="Worldwide B2B", portal="remotive.com", market="GLOBAL_REMOTE")
+    assert geo_gl["geo_eligibility"] == "Global Remote"
+
+    # 5. LinkedIn Optimizer calls gemini_service.generate_json + detects IT profile -> recommended_language == "en"
+    called_args = {}
+
+    def _fake_generate_json(prompt, **kwargs):
+        called_args["prompt"] = prompt
+        called_args["kwargs"] = kwargs
+        return {
+            "headlines": [
+                "QA Automation Engineer | Playwright & Python",
+                "SDET | REST API & SQL Test Engineering",
+                "Software Quality Engineer | CI/CD & E2E Reliability",
+            ],
+            "about_section": "Grounded QA engineer focused on Playwright and SQL validation.",
+            "featured_projects": [{"title": "API Test Suite", "description": "Automated REST checks.", "skills_used": ["Python", "SQL"]}],
+            "top_15_skills": ["Playwright", "Python", "SQL"],
+            "bilingual_keywords": ["QA Engineer", "ტესტერი"],
+        }
+
+    monkeypatch.setattr(type(gemini_service), "is_available", property(lambda self: True))
+    monkeypatch.setattr(gemini_service, "generate_json", _fake_generate_json)
+    client = TestClient(app)
+    email = f"li_{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "StrongPassword123!", "full_name": "Giorgi Tech"},
+    )
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    li_res = client.post(
+        "/api/profile/optimize-linkedin",
+        json={"target_role": "QA Automation Engineer", "language": "en"},
+        headers=headers,
+    )
+    assert li_res.status_code == 200, li_res.text
+    li_data = li_res.json()
+    assert called_args.get("kwargs", {}).get("model_tier") == "quality"
+    assert len(li_data["headlines"]) == 3
+    assert li_data["is_it_profile"] is True
+    assert li_data["recommended_language"] == "en"
+
+    # 6. Weekly OS exposes canonical stage_key & bottleneck.key for Georgian localization
+    os_res = client.get("/api/applications/weekly-os", headers=headers)
+    assert os_res.status_code == 200
+    os_data = os_res.json()
+    assert [f["stage_key"] for f in os_data["funnel"]] == [
+        "APPLIED",
+        "HR_SCREEN",
+        "ASSESSMENT",
+        "TECH_INTERVIEW",
+        "FINAL_INTERVIEW",
+        "OFFER",
+    ]
+    assert os_data["bottleneck"]["key"] in (
+        "discovery_tailoring",
+        "applied_to_hr",
+        "interview_to_offer",
+        "healthy_pipeline",
+    )
+
+    # 7. Bilingual Action Plan AI endpoint accepts language="ka" and returns generation_mode + role-specific AI upskilling
+    monkeypatch.setattr(gemini_service, "generate_json", lambda *a, **kw: None)
+    ap_res = client.post(
+        "/api/profile/generate-action-plan",
+        json={"language": "ka"},
+        headers=headers,
+    )
+    assert ap_res.status_code == 200, ap_res.text
+    plans = ap_res.json()
+    assert len(plans) >= 1
+    assert all("generation_mode" in p for p in plans)
+    assert any("AI" in p["skill_name"] or "AI" in p["category"] for p in plans)
+
+

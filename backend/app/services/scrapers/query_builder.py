@@ -85,6 +85,22 @@ def build_search_queries(
         domain_kw = [t.lower() for t in role_tokens] + [s.lower() for s in verified[:6]]
         adjacent_kw = [r.lower() for r in adj_roles] + [s.lower() for s in verified[:8]]
 
+    # Dual-track academic industry & crossover query enrichment (e.g., Sales + Medical/Rehab university -> Medical Rep + Rehab Intern)
+    academic_industry = normalize_domain_key(str(skills.get("academic_industry") or ""))
+    if academic_industry and academic_industry not in ("general_professional", target_industry):
+        ac_tmpl = _DOMAIN_QUERY_TEMPLATES.get(academic_industry)
+        if ac_tmpl:
+            for q in (ac_tmpl.get("primary_ge") or [])[:2]:
+                if q not in adjacent_ge:
+                    adjacent_ge.append(q)
+            for kw in (ac_tmpl.get("domain_kw") or [])[:6]:
+                if kw not in adjacent_kw:
+                    adjacent_kw.append(kw)
+        if {target_industry, academic_industry} >= {"sales_bd", "healthcare_hospital"} or {target_industry, academic_industry} >= {"sales_bd", "pharmacy_biotech"}:
+            for xq in ("სამედიცინო წარმომადგენელი", "Medical Representative"):
+                if xq not in adjacent_ge:
+                    adjacent_ge.insert(0, xq)
+
     # Enrich adjacent keywords cleanly with candidate's actual adjacent roles + verified transferable tools
     for ar in adj_roles:
         for tok in ar.lower().split():

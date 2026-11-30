@@ -1,8 +1,8 @@
 import logging
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ..db.database import get_session
 from ..db.models import User, SkillActionPlan
@@ -21,6 +21,11 @@ class ActionPlanOut(BaseModel):
     milestones: List[Dict[str, Any]]
     is_completed: bool
     progress_percent: int = 0
+    generation_mode: str = "deterministic_fallback"
+
+
+class GeneratePlansRequest(BaseModel):
+    language: Optional[str] = Field(default=None, pattern="^(en|ka)$")
 
 
 def plan_to_out(plan: SkillActionPlan) -> ActionPlanOut:
@@ -28,27 +33,41 @@ def plan_to_out(plan: SkillActionPlan) -> ActionPlanOut:
     total = len(milestones)
     completed = sum(1 for m in milestones if m.get("completed", False))
     percent = int(round((completed / total) * 100)) if total > 0 else 0
+    gen_mode = "deterministic_fallback"
+    for m in milestones:
+        if isinstance(m, dict) and m.get("generation_mode"):
+            gen_mode = str(m["generation_mode"])
+            break
     return ActionPlanOut(
-        id=plan.id,
+        id=plan.id or 0,
         skill_name=plan.skill_name,
         category=plan.category,
         days_to_learn=plan.days_to_learn,
         milestones=milestones,
         is_completed=plan.is_completed,
         progress_percent=percent,
+        generation_mode=gen_mode,
     )
 
 
 @router.post("/profile/generate-action-plan", response_model=List[ActionPlanOut])
 def generate_action_plans(
+    req: Optional[GeneratePlansRequest] = Body(default=None),
+    language: Optional[str] = Query(default=None),
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Analyzes candidate skills against market vacancies, identifies top 3 high-impact missing skills,
-    and generates 7-day interactive step-by-step learning roadmaps.
+    Analyzes candidate skills against market vacancies, identifies top 3 high-impact missing skills
+    plus a role-specific Practical AI Upskilling track, and generates 7-day bilingual roadmaps.
     """
-    plans = plan_service.generate_plans_for_user(user=current_user, session=session, force_refresh=True)
+    eff_lang = (req.language if req and req.language else None) or language or current_user.preferred_language or "en"
+    plans = plan_service.generate_plans_for_user(
+        user=current_user,
+        session=session,
+        force_refresh=True,
+        language=eff_lang,
+    )
     return [plan_to_out(p) for p in plans]
 
 
@@ -97,7 +116,7 @@ def list_action_plans(
 ):
     """Lists all active and completed skill roadmaps for the current candidate."""
     plans = session.exec(
-        select(SkillActionPlan).where(SkillActionPlan.user_id == current_user.id).order_by(SkillActionPlan.id.asc())
+        select(SkillActionPlan).where(SkillActionPlan.user_id == current_user.id).order_by(col(SkillActionPlan.id).asc())
     ).all()
     if not plans:
         # Auto-generate starter plans if none exist yet

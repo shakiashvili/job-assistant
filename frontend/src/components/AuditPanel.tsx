@@ -73,9 +73,11 @@ const DEFAULT_JOB_FILTERS: JobSearchParams = {
   geo_eligible_only: false,
 };
 
-export const AuditPanel: React.FC = () => {
+export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOpenProfileVault }) => {
   // Relational DB Scraped JobPostings State + Server-Side Pagination
   const [scrapedJobs, setScrapedJobs] = useState<DbJobPosting[]>([]);
+  const [requiresProfile, setRequiresProfile] = useState<boolean>(false);
+  const [defaultPortals, setDefaultPortals] = useState<string[]>([]);
   const [filters, setFilters] = useState<JobSearchParams>(DEFAULT_JOB_FILTERS);
   const filtersRef = useRef<JobSearchParams>(DEFAULT_JOB_FILTERS);
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -268,6 +270,7 @@ export const AuditPanel: React.FC = () => {
       const res = await fetchScrapedJobs({ ...merged, tier: tierParam }, controller.signal);
       if (seq !== searchSeqRef.current) return res;
       setScrapedJobs(res.items || []);
+      setRequiresProfile(Boolean(res.requires_profile));
       setPage(res.page || 1);
       setTotalPages(res.total_pages || 1);
       setTotalJobs(res.total || 0);
@@ -346,8 +349,10 @@ export const AuditPanel: React.FC = () => {
       setSavedSearches(ssList);
       setNotifications(notifList);
       setSourceHealth(healthRes.sources || []);
+      setDefaultPortals(healthRes.default_portals || []);
 
       if (!uploaded) {
+        setRequiresProfile(true);
         setScrapedJobs([]);
         setTotalJobs(0);
         setTotalPages(1);
@@ -403,6 +408,7 @@ export const AuditPanel: React.FC = () => {
         fetchScraperSourceHealth().catch(() => ({ sources: [], default_portals: [] })),
       ]);
       setSourceHealth(healthRes.sources || []);
+      setDefaultPortals(healthRes.default_portals || []);
       const validJobs = paged.items || [];
       if (validJobs.length > 0 && !jobUrl) {
         setJobUrl(validJobs[0].url);
@@ -734,6 +740,9 @@ export const AuditPanel: React.FC = () => {
         candidateProfile={candidateProfile}
         visibleJobs={visibleJobs}
         profileUploaded={profileUploaded}
+        requiresProfile={requiresProfile || !profileUploaded}
+        defaultPortals={defaultPortals}
+        onOpenProfileVault={onOpenProfileVault}
         isScraping={isScraping}
         isLoadingJobs={isLoadingJobs}
         jobsError={jobsError}

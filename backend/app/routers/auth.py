@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, 
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import update
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ..config import BASE_DIR, reload_env_files, get_email_delivery_config, IS_PRODUCTION, REFRESH_TOKEN_EXPIRE_DAYS
 from ..db.database import get_session
@@ -159,7 +159,7 @@ def _build_auth_response(
         refresh_token=refresh_tok if is_extension_client else None,
         token_type="bearer",
         user=UserOut(
-            id=user.id,
+            id=int(user.id or 0),
             email=user.email,
             full_name=user.full_name,
             is_active=user.is_active,
@@ -239,7 +239,7 @@ def register_user(req: RegisterRequest, request: Request, response: Response, se
     session.flush()
     profile_repository.ensure_user_draft_profile(
         session,
-        user_id=user.id,
+        user_id=int(user.id or 0),
         email=clean_email,
         full_name=user.full_name,
     )
@@ -441,7 +441,7 @@ def send_otp_code(
 
     # Invalidate previous unused OTPs for this email
     prev_otps = session.exec(
-        select(UserOTP).where((UserOTP.email_hash.in_(email_digests)) & (UserOTP.is_used == False))
+        select(UserOTP).where((col(UserOTP.email_hash).in_(email_digests)) & (UserOTP.is_used == False))
     ).all()
     for o in prev_otps:
         o.is_used = True
@@ -524,8 +524,8 @@ def verify_otp_code(
 
     active_otps = session.exec(
         select(UserOTP)
-        .where((UserOTP.email_hash.in_(email_digests)) & (UserOTP.is_used == False))
-        .order_by(UserOTP.id.desc())
+        .where((col(UserOTP.email_hash).in_(email_digests)) & (UserOTP.is_used == False))
+        .order_by(col(UserOTP.id).desc())
     ).all()
 
     otp_record = None
@@ -558,7 +558,7 @@ def verify_otp_code(
 
     consume_res = session.exec(
         update(UserOTP)
-        .where(UserOTP.id == otp_record.id, UserOTP.is_used == False)
+        .where(col(UserOTP.id) == otp_record.id, col(UserOTP.is_used) == False)
         .values(is_used=True)
     )
     if (consume_res.rowcount or 0) != 1:
@@ -592,7 +592,7 @@ def verify_otp_code(
         session.flush()
         profile_repository.ensure_user_draft_profile(
             session,
-            user_id=user.id,
+            user_id=int(user.id or 0),
             email=clean_email,
             full_name=user.full_name,
         )
@@ -694,7 +694,7 @@ def logout_session(
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     return UserOut(
-        id=current_user.id,
+        id=int(current_user.id or 0),
         email=current_user.email,
         full_name=current_user.full_name,
         is_active=current_user.is_active,
