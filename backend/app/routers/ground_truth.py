@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, s
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import defer
-from sqlmodel import Session, select, delete
+from sqlmodel import Session, col, delete, select
 from starlette.concurrency import run_in_threadpool
 
 from ..db.document_repository import (  # noqa: F401 - re-exported for backward compatibility
@@ -53,7 +53,7 @@ def _purge_stale_unapplied_jobs(user: Optional[User] = None) -> None:
         with Session(engine) as session:
             if user and user.id is not None:
                 session.exec(
-                    delete(UserJobMatch).where(UserJobMatch.user_id == user.id)
+                    delete(UserJobMatch).where(col(UserJobMatch.user_id) == user.id)
                 )
 
             # Only purge global unapplied JobPosting rows if no user has saved/applied to them
@@ -493,12 +493,12 @@ def list_my_uploaded_cvs(current_user: User = Depends(get_current_user)):
     with Session(engine) as session:
         user_docs = session.exec(
             select(CandidateDocument)
-            .options(defer(CandidateDocument.encrypted_content))
+            .options(defer(col(CandidateDocument.encrypted_content)))  # type: ignore[arg-type]
             .where(
                 CandidateDocument.user_id == current_user.id,
                 CandidateDocument.doc_type == "uploaded_cv",
             )
-            .order_by(CandidateDocument.created_at.desc())
+            .order_by(col(CandidateDocument.created_at).desc())
         ).all()
 
     for doc in user_docs:
@@ -724,7 +724,7 @@ def get_user_cv_file(
 
 
 def _record_generated_cv_files(
-    user_id: int,
+    user_id: Optional[int],
     filenames: List[Optional[str]],
     *,
     doc_type: str,
@@ -980,7 +980,7 @@ def list_cv_versions(current_user: User = Depends(get_current_user)):
         rows = session.exec(
             select(CVVersion)
             .where(CVVersion.user_id == current_user.id)
-            .order_by(CVVersion.updated_at.desc())
+            .order_by(col(CVVersion.updated_at).desc())
         ).all()
         return {"items": [_serialize_cv_version(r) for r in rows]}
 
@@ -1031,7 +1031,7 @@ def get_cv_ab_analytics(current_user: User = Depends(get_current_user)):
         if app_row.cv_version_id and app_row.cv_version_id in by_ver_id:
             key = f"cv:{app_row.cv_version_id}"
         else:
-            ed = (app_row.cv_variant or "Unlinked / General CV").strip() or "Unlinked / General CV"
+            ed = str(getattr(app_row, "cv_variant", None) or "Unlinked / General CV").strip() or "Unlinked / General CV"
             key = f"variant:{ed}"
             if key not in buckets:
                 buckets[key] = {
@@ -1139,15 +1139,25 @@ def _extract_flat_candidate_skills(gt: Dict[str, Any]) -> List[str]:
 
 class LinkedInOptimizeRequest(BaseModel):
     target_role: Optional[str] = ""
-    language: str = "en"
-
-
-class CVVersionAIOptimizeRequest(BaseModel):
-    target_role: Optional[str] = None
-    target_company: Optional[str] = None
-    job_description: Optional[str] = ""
     language: Optional[str] = None
-    structured_json: Optional[Dict[str, Any]] = None
+
+
+def _is_it_tech_profile(target_role: str, gt: Dict[str, Any], skills: List[str]) -> bool:
+    """Detects IT/Tech profiles where English LinkedIn optimization is strongly preferred by global/local recruiters."""
+    raw_tax = gt.get("parsed_skills_taxonomy")
+    tax: Dict[str, Any] = raw_tax if isinstance(raw_tax, dict) else {}
+    ind = str(tax.get("target_industry") or "").strip().lower()
+    if ind in ("qa_tech", "software_engineering", "data_analytics", "technical_support"):
+        return True
+    blob = f"{target_role} {' '.join(skills[:15])}".lower()
+    return any(
+        k in blob
+        for k in (
+            "qa ", "sdet", "software engineer", "developer", "devops", "playwright",
+            "selenium", "python", "typescript", "react", "backend", "frontend",
+            "data analyst", "data scientist", "sysadmin", "it support", "програм", "დეველოპერ", "პროგრამისტ",
+        )
+    )
 
 
 @router.post("/profile/optimize-linkedin")
@@ -1157,9 +1167,8 @@ def optimize_linkedin_profile(
 ):
     """Generates truth-locked LinkedIn Headlines, About section, Featured Projects, and Top 15 Skills (EN/KA)."""
     from ..prompts import render_prompt_template
-    from ..services.gemini_service import gemini_service
+    from ..services.gemini_service import gemini_service, wrap_untrusted_input
 
-    lang = "ka" if str(req.language or "en").lower().startswith("ka") else "en"
     gt = ground_truth_store.get_data(owner_email=current_user.email, user_id=current_user.id)
     cand = gt.get("candidate") or {}
     full_name = str(cand.get("full_name") or current_user.full_name or "Candidate").strip()
@@ -1170,33 +1179,86 @@ def optimize_linkedin_profile(
     target_role = (
         (req.target_role or "").strip()
         or str(cand.get("target_role") or "").strip()
+        or str(cand.get("headline") or "").strip()
         or (str(work_history[0].get("role") or work_history[0].get("title") or "").strip() if work_history else "")
         or "Professional Specialist"
     )
+    is_it_profile = _is_it_tech_profile(target_role, gt, skills)
+    recommended_lang = "en" if is_it_profile else "ka"
+    raw_req_lang = (req.language or "").strip().lower()
+    if raw_req_lang in ("en", "ka"):
+        lang = raw_req_lang
+    else:
+        lang = recommended_lang
 
     if gemini_service.is_available:
         try:
+            profile_payload = json.dumps(
+                {
+                    "target_role": target_role,
+                    "candidate": cand,
+                    "skills": skills[:35],
+                    "work_history": work_history[:5],
+                    "education": education[:4],
+                    "projects": projects[:5],
+                },
+                ensure_ascii=False,
+            )
+            _, profile_wrapped = wrap_untrusted_input("candidate_profile", profile_payload, 6500)
+            lang_name = "Georgian (ქართული)" if lang == "ka" else "English"
+            lang_dir = (
+                "Write ALL text strictly in natural professional Georgian (ქართული)."
+                if lang == "ka"
+                else "Write ALL text strictly in crisp, recruiter-searchable English."
+            )
             prompt, _prompt_ver = render_prompt_template(
                 "linkedin_optimize",
-                language="Georgian (ქართული)" if lang == "ka" else "English",
-                target_role=target_role,
-                candidate_json=json.dumps(
-                    {
-                        "candidate": cand,
-                        "skills": skills[:35],
-                        "work_history": work_history[:5],
-                        "education": education[:4],
-                        "projects": projects[:5],
-                    },
-                    ensure_ascii=False,
-                )[:6500],
+                language_directive=lang_dir,
+                profile_wrapped=profile_wrapped,
+                language_name=lang_name,
             )
-            parsed = gemini_service._call_gemini_json(prompt)
+            parsed = gemini_service.generate_json(
+                prompt,
+                task_type="linkedin_optimize",
+                model_tier="quality",
+                temperature=0.25,
+                user_id=current_user.id,
+                ttl_seconds=1800,
+            )
             if isinstance(parsed, dict) and parsed.get("headlines") and parsed.get("about_section"):
-                parsed["language"] = lang
-                parsed["target_role"] = target_role
-                parsed["engine"] = f"gemini:{gemini_service.model_name}"
-                return parsed
+                raw_hl = parsed.get("headlines")
+                if isinstance(raw_hl, dict):
+                    hl_list = [str(v).strip() for v in raw_hl.values() if str(v or "").strip()][:3]
+                    hl_by_angle = {str(k): str(v).strip() for k, v in raw_hl.items() if str(v or "").strip()}
+                elif isinstance(raw_hl, list):
+                    hl_list = [str(v).strip() for v in raw_hl if str(v or "").strip()][:3]
+                    hl_by_angle = {}
+                else:
+                    hl_list = []
+                    hl_by_angle = {}
+                if hl_list:
+                    norm_proj = []
+                    for fp in (parsed.get("featured_projects") or [])[:3]:
+                        if isinstance(fp, dict):
+                            norm_proj.append({
+                                "title": str(fp.get("title") or "Featured Project").strip(),
+                                "description": str(fp.get("description") or fp.get("blurb") or "").strip(),
+                                "skills_used": [str(x).strip() for x in (fp.get("skills_used") or skills[:3])[:4] if str(x).strip()],
+                            })
+                    top_15 = [str(s).strip() for s in (parsed.get("top_15_skills") or skills[:15])[:15] if str(s).strip()]
+                    return {
+                        "language": lang,
+                        "recommended_language": recommended_lang,
+                        "is_it_profile": is_it_profile,
+                        "target_role": target_role,
+                        "headlines": hl_list,
+                        "headlines_by_angle": hl_by_angle,
+                        "about_section": str(parsed.get("about_section") or "").strip(),
+                        "featured_projects": norm_proj,
+                        "top_15_skills": top_15 or skills[:15],
+                        "bilingual_keywords": list(dict.fromkeys([target_role, *top_15[:10], "Tbilisi", "Georgia"])),
+                        "engine": f"gemini:{gemini_service.model_name}",
+                    }
         except Exception as exc:
             logger.warning("LinkedIn optimizer Gemini fallback triggered: %s", exc)
 
@@ -1256,6 +1318,8 @@ def optimize_linkedin_profile(
 
     return {
         "language": lang,
+        "recommended_language": recommended_lang,
+        "is_it_profile": is_it_profile,
         "target_role": target_role,
         "headlines": headlines,
         "about_section": about,
@@ -1264,6 +1328,14 @@ def optimize_linkedin_profile(
         "bilingual_keywords": bilingual_kw,
         "engine": "deterministic_linkedin_optimizer",
     }
+
+
+class CVVersionAIOptimizeRequest(BaseModel):
+    target_role: Optional[str] = None
+    target_company: Optional[str] = None
+    job_description: Optional[str] = ""
+    language: Optional[str] = None
+    structured_json: Optional[Dict[str, Any]] = None
 
 
 @router.get("/cv-versions/{version_id}/ats-check")
@@ -1749,12 +1821,12 @@ def list_generated_resumes(current_user: User = Depends(get_current_user)):
     with Session(engine) as session:
         user_docs = session.exec(
             select(CandidateDocument)
-            .options(defer(CandidateDocument.encrypted_content))
+            .options(defer(col(CandidateDocument.encrypted_content)))  # type: ignore[arg-type]
             .where(CandidateDocument.user_id == current_user.id)
         ).all()
         user_vers = session.exec(
             select(CVVersion)
-            .options(defer(CVVersion.rendered_html), defer(CVVersion.structured_content))
+            .options(defer(col(CVVersion.rendered_html)), defer(col(CVVersion.structured_content)))  # type: ignore[arg-type]
             .where(CVVersion.user_id == current_user.id)
         ).all()
 

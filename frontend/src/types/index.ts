@@ -273,6 +273,7 @@ export interface DbJobPosting {
   email_subject?: string | null;
   scraped_at: string;
   contract_mode?: 'GE_LOCAL' | 'REMOTE_B2B' | 'REGION_LOCKED' | string;
+  geo_eligibility?: 'Georgia Local' | 'Global Remote' | 'Europe Remote' | 'Region Restricted' | string;
   georgia_eligible?: boolean;
   b2b_ready?: boolean;
   eligibility_note?: string;
@@ -335,6 +336,7 @@ export interface PaginatedJobsResponse {
   page: number;
   limit: number;
   total_pages: number;
+  requires_profile?: boolean;
   tier_counts?: {
     ALL: number;
     DIRECT: number;
@@ -578,6 +580,7 @@ export interface SkillActionPlan {
   milestones: Milestone[];
   is_completed: boolean;
   progress_percent: number;
+  generation_mode?: string;
 }
 
 export interface StarStrategy {
@@ -982,8 +985,8 @@ export interface WeeklyOSResponse {
     current: number;
     target: number;
   }>;
-  funnel: Array<{ stage: string; count: number }>;
-  bottleneck: { stage: string; message: string };
+  funnel: Array<{ stage: string; stage_key?: string; count: number }>;
+  bottleneck: { stage: string; key?: string; message: string };
 }
 
 export interface TelegramStatusResponse {
@@ -1035,6 +1038,8 @@ export interface CVABAnalyticsResponse {
 
 export interface LinkedInOptimizeResponse {
   language: 'en' | 'ka' | string;
+  recommended_language?: 'en' | 'ka' | string;
+  is_it_profile?: boolean;
   target_role: string;
   headlines: string[];
   about_section: string;

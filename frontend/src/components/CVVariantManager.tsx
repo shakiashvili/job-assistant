@@ -35,7 +35,8 @@ export const CVVariantManager: React.FC = () => {
   const { lang, t } = useLanguage();
   const [myCvs, setMyCvs] = useState<Array<{ filename: string; url: string; ext: string; size_kb: number }>>([]);
   const [uploading, setUploading] = useState(false);
-  const [cvLanguage, setCvLanguage] = useState<'en' | 'ka'>(lang);
+  const [cvLanguageMode, setCvLanguageMode] = useState<'auto' | 'en' | 'ka'>('auto');
+  const [studioMobileTab, setStudioMobileTab] = useState<'editor' | 'preview'>('editor');
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
   const [targetRole, setTargetRole] = useState('');
   const [targetCompany, setTargetCompany] = useState('');
@@ -89,9 +90,17 @@ export const CVVariantManager: React.FC = () => {
   const letterPreviewRef = useRef<HTMLDivElement | null>(null);
   const activeVersionIdRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    setCvLanguage(lang);
-  }, [lang]);
+  const selectedJobForLang = jobsList.find((j) => String(j.id) === selectedJobId);
+  const autoDetectedVacancyLang: 'en' | 'ka' = (() => {
+    const combined = `${targetRole || selectedJobForLang?.title || ''}\n${customJobDescription || selectedJobForLang?.description_raw || ''}`.trim();
+    if ((selectedJobForLang?.portal || '').toLowerCase() === 'hr.gov.ge') return 'ka';
+    if (!combined) return lang;
+    const kaChars = (combined.match(/[\u10A0-\u10FF]/g) || []).length;
+    const alphaChars = (combined.match(/[\u10A0-\u10FFA-Za-z]/g) || []).length;
+    if (alphaChars === 0) return lang;
+    return kaChars / alphaChars > 0.25 ? 'ka' : 'en';
+  })();
+  const cvLanguage: 'en' | 'ka' = cvLanguageMode === 'auto' ? autoDetectedVacancyLang : cvLanguageMode;
 
   useEffect(() => {
     loadInitial();
@@ -237,12 +246,7 @@ export const CVVariantManager: React.FC = () => {
       setTargetCompany(found.company);
       setCustomJobUrl(found.url || '');
       setCustomJobDescription(found.description_raw || '');
-      const combined = `${found.title || ''}\n${found.description_raw || ''}`;
-      const kaChars = (combined.match(/[\u10A0-\u10FF]/g) || []).length;
-      const alphaChars = (combined.match(/[\u10A0-\u10FFA-Za-z]/g) || []).length;
-      const isPublicGe = (found.portal || '').toLowerCase() === 'hr.gov.ge';
-      const isGeorgianVacancy = isPublicGe || (alphaChars > 0 && kaChars / alphaChars > 0.25);
-      setCvLanguage(isGeorgianVacancy ? 'ka' : 'en');
+      setCvLanguageMode('auto');
     }
   };
 
@@ -259,7 +263,7 @@ export const CVVariantManager: React.FC = () => {
         target_company: edition === 'tailored' ? targetCompany || selectedJob?.company : undefined,
         job_description: edition === 'tailored' ? (customJobDescription || selectedJob?.description_raw || '') : '',
         job_url: edition === 'tailored' ? (customJobUrl || selectedJob?.url || undefined) : undefined,
-        cv_language: cvLanguage,
+        cv_language: edition === 'tailored' && cvLanguageMode === 'auto' ? 'auto' : cvLanguage,
         include_letters: shouldIncludeLetters,
       });
       setGeneratedOutput({
@@ -619,23 +623,35 @@ export const CVVariantManager: React.FC = () => {
           </p>
         </div>
 
-        {/* Language Selector */}
-        <div className="flex items-center gap-1.5 bg-slate-950 p-1.5 rounded-xl border border-slate-800 self-start sm:self-auto">
+        {/* Language Selector (Auto Vacancy Detection + Manual EN / KA Override) */}
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 p-1.5 rounded-xl border border-slate-800 self-start sm:self-auto">
           <Languages className="w-4 h-4 text-slate-400 ml-1" />
           <button
             type="button"
-            onClick={() => setCvLanguage('en')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-              cvLanguage === 'en' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+            onClick={() => setCvLanguageMode('auto')}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              cvLanguageMode === 'auto' ? 'bg-cyan-700 text-white' : 'text-slate-400 hover:text-white'
+            }`}
+            title={t('cv.autoLangBadge')}
+          >
+            {lang === 'ka'
+              ? `ავტო (${autoDetectedVacancyLang === 'ka' ? 'ქარ' : 'EN'})`
+              : `Auto (${autoDetectedVacancyLang.toUpperCase()})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCvLanguageMode('en')}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              cvLanguageMode === 'en' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
             English
           </button>
           <button
             type="button"
-            onClick={() => setCvLanguage('ka')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-              cvLanguage === 'ka' ? 'bg-emerald-700 text-white' : 'text-slate-400 hover:text-white'
+            onClick={() => setCvLanguageMode('ka')}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              cvLanguageMode === 'ka' ? 'bg-emerald-700 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
             ქართული
@@ -827,10 +843,20 @@ export const CVVariantManager: React.FC = () => {
         {/* Card 3: Job-Specific Tailored */}
         <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-col justify-between space-y-4">
           <div className="space-y-3">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-800">
-              <Briefcase className="w-3.5 h-3.5" />
-              {isKa ? 'კონკრეტული ვაკანსიისთვის' : 'For Specific Jobs'}
-            </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-800">
+                <Briefcase className="w-3.5 h-3.5" />
+                {isKa ? 'კონკრეტული ვაკანსიისთვის' : 'For Specific Jobs'}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-950/70 text-cyan-200 border border-cyan-800/70">
+                <Languages className="w-3 h-3" />
+                {cvLanguageMode === 'auto'
+                  ? (lang === 'ka'
+                      ? `ავტო-ენა: ${cvLanguage === 'ka' ? 'ქართული' : 'English'}`
+                      : `Auto-Lang: ${cvLanguage === 'ka' ? 'Georgian' : 'English'}`)
+                  : (cvLanguage === 'ka' ? 'ქართული' : 'English')}
+              </span>
+            </div>
             <h3 className="text-base font-bold text-white">
               {isKa ? 'ვაკანსიაზე მორგებული CV და სამოტივაციო წერილი' : 'Job-Tailored CV & Cover Letter'}
             </h3>
@@ -867,7 +893,7 @@ export const CVVariantManager: React.FC = () => {
                 </select>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 placeholder="Role (e.g. Junior Analyst)"
@@ -1240,13 +1266,13 @@ export const CVVariantManager: React.FC = () => {
           );
         })()}
 
-        {/* Version Switcher Pills */}
+        {/* Version Switcher Pills (horizontally scrollable on mobile, wraps cleanly on desktop) */}
         {cvVersions.length > 0 && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-nowrap overflow-x-auto pb-1.5 gap-2 sm:flex-wrap sm:overflow-visible">
             {cvVersions.map((ver) => (
               <div
                 key={ver.id}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs border transition-all ${
+                className={`flex-shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs border transition-all ${
                   activeVersion?.id === ver.id
                     ? 'bg-emerald-950 border-emerald-500 text-white font-semibold'
                     : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
@@ -1279,9 +1305,38 @@ export const CVVariantManager: React.FC = () => {
         )}
 
           {activeVersion && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="space-y-4">
+              {/* Mobile & Tablet Editor / Live Preview Segmented Switcher */}
+              <div className="xl:hidden flex items-center gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setStudioMobileTab('editor')}
+                  aria-pressed={studioMobileTab === 'editor'}
+                  className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    studioMobileTab === 'editor'
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t('cv.tabEditor')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioMobileTab('preview')}
+                  aria-pressed={studioMobileTab === 'preview'}
+                  className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    studioMobileTab === 'preview'
+                      ? 'bg-cyan-700 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t('cv.tabPreview')}
+                </button>
+              </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
               {/* Left: Section Editor */}
-              <div className="space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4">
+              <div className={`space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4 ${studioMobileTab === 'preview' ? 'hidden xl:block' : 'block'}`}>
                 <div>
                   <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
                     {t('cv.headlineLabel')}
@@ -1507,7 +1562,7 @@ export const CVVariantManager: React.FC = () => {
               </div>
 
               {/* Right: Live HTML Preview + Active Version ATS/Evidence Status */}
-              <div className="space-y-3">
+              <div className={`space-y-3 ${studioMobileTab === 'editor' ? 'hidden xl:block' : 'block'}`}>
                 {activeVersion.structured_json?.ats_parse_report && (
                   <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-[11px]">
                     <span className="text-slate-300 font-semibold">
@@ -1534,7 +1589,7 @@ export const CVVariantManager: React.FC = () => {
                 </div>
               </div>
               {/* Live ATS Keyword Match Heatmap & CV A/B Callback Analytics */}
-              <div className="lg:col-span-2 pt-2">
+              <div className="xl:col-span-2 pt-2">
                 <CVLiveMatchAndABPanel
                   versionId={activeVersion?.id}
                   jobTitle={targetRole || activeVersion?.target_role || ''}
@@ -1548,6 +1603,7 @@ export const CVVariantManager: React.FC = () => {
                   }}
                 />
               </div>
+            </div>
             </div>
           )}
       </div>

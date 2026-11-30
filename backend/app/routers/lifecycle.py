@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ..config import FRONTEND_URL
 from ..db.database import get_session
@@ -85,7 +85,7 @@ def list_application_assessments(
     return session.exec(
         select(AssessmentTask)
         .where(AssessmentTask.application_id == app_tracker.id, AssessmentTask.user_id == current_user.id)
-        .order_by(AssessmentTask.created_at.desc())
+        .order_by(col(AssessmentTask.created_at).desc())
     ).all()
 
 
@@ -261,7 +261,7 @@ def list_all_contacts(
     return session.exec(
         select(NetworkingContact)
         .where(NetworkingContact.user_id == current_user.id)
-        .order_by(NetworkingContact.created_at.desc())
+        .order_by(col(NetworkingContact.created_at).desc())
     ).all()
 
 
@@ -300,7 +300,7 @@ def list_application_contacts(
     return session.exec(
         select(NetworkingContact)
         .where(NetworkingContact.user_id == current_user.id, NetworkingContact.application_id == app_tracker.id)
-        .order_by(NetworkingContact.created_at.desc())
+        .order_by(col(NetworkingContact.created_at).desc())
     ).all()
 
 
@@ -607,43 +607,47 @@ def get_weekly_job_search_os(
     offer_n = funnel_counts["OFFER"]
     if applied_n < 3:
         bottleneck = {
+            "key": "discovery_tailoring",
             "stage": "Discovery & Tailoring",
             "message": "Send at least 5 targeted, tailored applications this week to build pipeline momentum.",
         }
     elif hr_n == 0 or (hr_n / max(1, applied_n)) < 0.15:
         bottleneck = {
+            "key": "applied_to_hr",
             "stage": "Applied → HR Screening",
             "message": "Low callback rate (<15%). Tighten CV headline/keyword match in CV Studio and send Hiring Manager notes via Contacts CRM.",
         }
     elif tech_n > 0 and offer_n == 0:
         bottleneck = {
+            "key": "interview_to_offer",
             "stage": "Interview → Offer",
             "message": "You are earning interviews! Focus on Voice Mock Drills, Company Dossiers, and structured STAR trade-offs.",
         }
     else:
         bottleneck = {
+            "key": "healthy_pipeline",
             "stage": "Healthy Pipeline",
             "message": "Balanced conversion across stages. Maintain steady weekly outreach and follow-ups.",
         }
 
-    metrics = [
+    metrics: List[Dict[str, Any]] = [
         {"key": "tailored_applications", "label": "Tailored Applications", "current": weekly_apps, "target": int(goals.get("tailored_applications", 5))},
         {"key": "recruiter_outreaches", "label": "Recruiter Outreaches", "current": weekly_outreaches, "target": int(goals.get("recruiter_outreaches", 5))},
         {"key": "mock_answers", "label": "Mock Answers", "current": weekly_mocks, "target": int(goals.get("mock_answers", 5))},
         {"key": "skill_milestones", "label": "Skill Milestones", "current": weekly_milestones, "target": int(goals.get("skill_milestones", 5))},
     ]
-    overall_pct = int(round(sum(min(1.0, m["current"] / max(1, m["target"])) for m in metrics) / len(metrics) * 100))
+    overall_pct = int(round(sum(min(1.0, int(m["current"]) / max(1, int(m["target"]))) for m in metrics) / len(metrics) * 100))
 
     return {
         "overall_momentum_pct": overall_pct,
         "weekly_goals": metrics,
         "funnel": [
-            {"stage": "Applied", "count": funnel_counts["APPLIED"]},
-            {"stage": "HR Screening", "count": funnel_counts["HR_SCREEN"]},
-            {"stage": "Assessment / Case", "count": funnel_counts["ASSESSMENT"]},
-            {"stage": "Technical / Role", "count": funnel_counts["TECH_INTERVIEW"]},
-            {"stage": "Final Round", "count": funnel_counts["FINAL_INTERVIEW"]},
-            {"stage": "Offer", "count": funnel_counts["OFFER"]},
+            {"stage_key": "APPLIED", "stage": "Applied", "count": funnel_counts["APPLIED"]},
+            {"stage_key": "HR_SCREEN", "stage": "HR Screening", "count": funnel_counts["HR_SCREEN"]},
+            {"stage_key": "ASSESSMENT", "stage": "Assessment / Case", "count": funnel_counts["ASSESSMENT"]},
+            {"stage_key": "TECH_INTERVIEW", "stage": "Technical / Role", "count": funnel_counts["TECH_INTERVIEW"]},
+            {"stage_key": "FINAL_INTERVIEW", "stage": "Final Round", "count": funnel_counts["FINAL_INTERVIEW"]},
+            {"stage_key": "OFFER", "stage": "Offer", "count": funnel_counts["OFFER"]},
         ],
         "bottleneck": bottleneck,
     }

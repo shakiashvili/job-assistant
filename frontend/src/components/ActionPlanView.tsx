@@ -32,7 +32,8 @@ function isSafeHttpUrl(rawUrl?: string | null): boolean {
 }
 
 export const ActionPlanView: React.FC = () => {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isKa = lang === 'ka';
   const [plans, setPlans] = useState<SkillActionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -62,10 +63,10 @@ export const ActionPlanView: React.FC = () => {
     setGenerating(true);
     setError(null);
     try {
-      const data = await generateActionPlans();
+      const data = await generateActionPlans(lang);
       setPlans(data);
     } catch (err: any) {
-      setError(err.message || 'Failed to generate new action plans.');
+      setError(err.message || (isKa ? 'სამოქმედო გეგმების გენერირება ვერ მოხერხდა.' : 'Failed to generate new action plans.'));
     } finally {
       setGenerating(false);
     }
@@ -137,11 +138,13 @@ export const ActionPlanView: React.FC = () => {
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg sm:text-xl font-bold text-white">{t('plans.title')}</h2>
               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800">
-                14-Day Accelerator
+                {isKa ? '14-დღიანი აქსელერატორი + AI უნარები' : '14-Day Accelerator + Practical AI'}
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-0.5">
-              Identifies missing trainable skills from market postings. Complete milestones to dynamically ingest skills into your profile.
+              {isKa
+                ? 'განსაზღვრავს თქვენი სფეროსთვის საჭირო უნარებსა და პრაქტიკულ AI ხელსაწყოებს. დაასრულეთ ეტაპები პროფილში და LinkedIn-ზე ავტომატური დამატებისთვის.'
+                : 'Identifies missing trainable skills & role-specific practical AI tools from market postings. Complete milestones to sync verified skills into your profile & LinkedIn.'}
             </p>
           </div>
         </div>
@@ -151,7 +154,7 @@ export const ActionPlanView: React.FC = () => {
             onClick={loadPlans}
             disabled={loading}
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-            title="Refresh"
+            title={isKa ? 'განახლება' : 'Refresh'}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -161,7 +164,11 @@ export const ActionPlanView: React.FC = () => {
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/20 transition-all disabled:opacity-50"
           >
             <Sparkles className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
-            <span>{generating ? 'Analyzing Market...' : 'Generate AI Roadmaps'}</span>
+            <span>
+              {generating
+                ? isKa ? 'ბაზრის ანალიზი...' : 'Analyzing Market...'
+                : isKa ? 'AI სამოქმედო გეგმების შექმნა' : 'Generate AI Roadmaps'}
+            </span>
           </button>
         </div>
       </div>
@@ -191,21 +198,36 @@ export const ActionPlanView: React.FC = () => {
             }`}
           >
             <div>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-slate-950 text-indigo-400 border border-indigo-900/60">
-                  {plan.category}
-                </span>
+              <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-slate-950 text-indigo-400 border border-indigo-900/60">
+                    {plan.category}
+                  </span>
+                  {plan.generation_mode && (
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                        plan.generation_mode === 'llm'
+                          ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+                          : 'bg-slate-950 text-slate-400 border-slate-700'
+                      }`}
+                    >
+                      {plan.generation_mode === 'llm'
+                        ? isKa ? 'Live AI' : 'Live AI'
+                        : isKa ? 'კურირებული გეგმა' : 'Curated Track'}
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2">
                   {plan.is_completed ? (
                     <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-950/80 border border-emerald-800/80 px-2 py-0.5 rounded-full">
                       <Trophy className="w-3 h-3" />
-                      Mastered & Ingested
+                      {isKa ? 'დასრულებულია' : 'Mastered & Ingested'}
                     </span>
                   ) : (
                     <span className="flex items-center gap-1 text-[10px] text-amber-400 bg-amber-950/60 border border-amber-800/60 px-2 py-0.5 rounded-full">
                       <Flame className="w-3 h-3" />
-                      {plan.days_to_learn} Days Plan
+                      {isKa ? `${plan.days_to_learn}-დღიანი გეგმა` : `${plan.days_to_learn} Days Plan`}
                     </span>
                   )}
                   {confirmDeleteId === plan.id ? (
@@ -376,8 +398,8 @@ export const ActionPlanView: React.FC = () => {
                   <Trophy className="w-3.5 h-3.5" />
                   <span>
                     {verifyingPlanId === plan.id
-                      ? 'Verifying Skill...'
-                      : 'Mark Completed & Add to Verified Skills'}
+                      ? isKa ? 'ვერიფიკაცია...' : 'Verifying Skill...'
+                      : isKa ? 'დასრულება და პროფილში დამატება' : 'Mark Completed & Add to Verified Skills'}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
@@ -390,9 +412,13 @@ export const ActionPlanView: React.FC = () => {
       {plans.length === 0 && !loading && (
         <div className="text-center py-12 border border-dashed border-slate-800 rounded-2xl space-y-3">
           <GraduationCap className="w-10 h-10 text-slate-600 mx-auto" />
-          <h3 className="text-sm font-semibold text-white">No active skill gap plans</h3>
+          <h3 className="text-sm font-semibold text-white">
+            {isKa ? 'აქტიური სამოქმედო გეგმები ჯერ არ არის' : 'No active skill gap plans'}
+          </h3>
           <p className="text-xs text-slate-400 max-w-sm mx-auto">
-            Click "Generate AI Roadmaps" to scan the latest market vacancies and generate custom 7-day learning roadmaps.
+            {isKa
+              ? 'დააჭირეთ „AI სამოქმედო გეგმების შექმნას“ ბაზრის მოთხოვნებსა და თქვენი პროფესიის პრაქტიკულ AI უნარებზე მორგებული 7-დღიანი გეგმებისთვის.'
+              : 'Click "Generate AI Roadmaps" to scan the latest market vacancies and generate custom 7-day learning & practical AI upskilling roadmaps.'}
           </p>
           <button
             onClick={handleGenerate}
@@ -400,7 +426,7 @@ export const ActionPlanView: React.FC = () => {
             className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Generate Roadmaps</span>
+            <span>{isKa ? 'გეგმების შექმნა' : 'Generate Roadmaps'}</span>
           </button>
         </div>
       )}

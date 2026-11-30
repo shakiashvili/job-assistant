@@ -356,6 +356,46 @@ def _build_dynamic_skill_roadmap(skill_name: str, role: str = "Specialist") -> D
     }
 
 
+_ROLE_AI_UPSKILLING_TRACKS: Dict[str, Dict[str, str]] = {
+    "sales_bd": {
+        "en": "AI for Sales: Cold-Email Personalization, CRM Workflows & Proposal Prep",
+        "ka": "AI გაყიდვებში: ცივი მეილების პერსონალიზაცია, CRM ავტომატიზაცია და შეთავაზებები",
+    },
+    "finance_accounting": {
+        "en": "AI for Finance & Excel: IFRS Reporting, Reconciliation & Forecasting Workflows",
+        "ka": "AI ფინანსებსა და Excel-ში: IFRS ანგარიშგება და მონაცემთა ავტომატიზაცია",
+    },
+    "marketing_pr": {
+        "en": "AI for Marketing: Content Strategy, Ad Copy Testing & Funnel Analytics",
+        "ka": "AI მარკეტინგში: კონტენტის სტრატეგია, კამპანიების ტესტირება და ანალიტიკა",
+    },
+    "hr_recruiting": {
+        "en": "AI for HR & Recruiting: Sourcing Prompts, Structured Interviews & People Ops",
+        "ka": "AI HR-სა და რეკრუტინგში: კანდიდატების შერჩევა და სტრუქტურირებული ინტერვიუები",
+    },
+    "customer_service": {
+        "en": "AI for Customer Support: Ticket Triage, Knowledge Base & Fast Escalation Macros",
+        "ka": "AI მომხმარებელთა მხარდაჭერაში: სწრაფი პასუხების სისტემა და CRM პროცესები",
+    },
+    "healthcare_medical": {
+        "en": "AI for Healthcare Admin: Clinical Documentation & Patient Communication Workflows",
+        "ka": "AI ჯანდაცვის ადმინისტრირებაში: დოკუმენტაცია და პაციენტებთან კომუნიკაცია",
+    },
+    "hospitality_travel": {
+        "en": "AI for Hospitality & Operations: Guest Communication, Pricing & Review Workflows",
+        "ka": "AI სტუმარმასპინძლობაში: სტუმრებთან კომუნიკაცია და სერვისის ოპტიმიზაცია",
+    },
+    "logistics_supply_chain": {
+        "en": "AI for Logistics & Procurement: Supplier Analysis, Routing & Inventory Planning",
+        "ka": "AI ლოჯისტიკასა და შესყიდვებში: მომწოდებლების ანალიზი და მარაგების დაგეგმვა",
+    },
+    "legal_compliance": {
+        "en": "AI for Legal & Compliance: Contract Review Checklists & Regulatory Summaries",
+        "ka": "AI იურიდიულ და კომპლაენს საქმიანობაში: კონტრაქტების ანალიზი და რეგულაციები",
+    },
+}
+
+
 class PlanService:
     """
     AI-driven skill gap analyzer & interactive roadmap generator powered by Gemini 2.5 Flash
@@ -367,9 +407,12 @@ class PlanService:
         user: User,
         session: Session,
         force_refresh: bool = False,
+        language: str = "en",
     ) -> List[SkillActionPlan]:
+        lang = "ka" if str(language or getattr(user, "preferred_language", "en") or "en").lower().startswith("ka") else "en"
         gt = profile_repository.get_data(owner_email=user.email, user_id=user.id)
         existing_skills: set[str] = {str(s) for s in (gt.get("skills", {}).get("core") or [])}
+        education_entries = list(gt.get("education") or [])
         is_guest = (user.email or "").strip().lower() == "guest@talentflow.local"
         candidate_prof = (
             profile_repository.get_profile_record(owner_email=user.email, user_id=user.id)
@@ -383,12 +426,14 @@ class PlanService:
         gt_tax = gt.get("parsed_skills_taxonomy") if isinstance(gt.get("parsed_skills_taxonomy"), dict) else {}
         cand_gt = gt.get("candidate") if isinstance(gt.get("candidate"), dict) else {}
         primary_role = str(gt_tax.get("primary_role") or gt_tax.get("headline") or cand_gt.get("headline") or "Specialist")
+        target_industry = str(gt_tax.get("target_industry") or "")
         if candidate_prof and isinstance(candidate_prof.parsed_skills, dict):
             primary_role = str(
                 candidate_prof.parsed_skills.get("primary_role")
                 or candidate_prof.parsed_skills.get("headline")
                 or primary_role
             )
+            target_industry = str(candidate_prof.parsed_skills.get("target_industry") or target_industry)
             for key in ("verified_skills", "all_skills", "qa_automation", "manual_qa", "languages", "api_and_performance", "cicd_and_devops", "core_skills"):
                 for s in candidate_prof.parsed_skills.get(key) or []:
                     existing_skills.add(str(s))
@@ -425,11 +470,19 @@ class PlanService:
         role_low = primary_role.lower()
         is_qa_profile = any(k in role_low for k in ("qa", "test", "sdet", "quality"))
         has_ai_skill = any("ai " in ex or "ai-" in ex or "llm" in ex or "gemini" in ex or "copilot" in ex for ex in existing_lower)
-        if is_qa_profile and not has_ai_skill and not any("ai" in g.lower() or "llm" in g.lower() for g in top_gaps):
-            top_gaps.insert(0, "AI-Assisted QA & LLM Test Engineering")
-        if not top_gaps:
-            # Suggest domain-appropriate growth areas if 0 gaps exist yet in DB
-            sector = _detect_plan_sector("", primary_role)
+        sector = _detect_plan_sector("", f"{primary_role} {target_industry}")
+        if not has_ai_skill and not any("ai" in g.lower() or "llm" in g.lower() for g in top_gaps):
+            if is_qa_profile:
+                top_gaps.insert(0, "AI-Assisted QA & LLM Test Engineering" if lang == "en" else "AI-ით დამხმარე QA და ავტომატიზაცია")
+            elif sector in _ROLE_AI_UPSKILLING_TRACKS:
+                top_gaps.insert(0, _ROLE_AI_UPSKILLING_TRACKS[sector][lang])
+            else:
+                top_gaps.insert(
+                    0,
+                    f"Practical AI Workflows for {primary_role}" if lang == "en" else f"პრაქტიკული AI ინსტრუმენტები — {primary_role}",
+                )
+        if len(top_gaps) < 3:
+            # Suggest domain-appropriate growth areas if fewer than 3 gaps exist yet in DB
             sector_defaults: Dict[str, List[str]] = {
                 "logistics_supply_chain": ["SAP SCM", "Incoterms & Customs Compliance", "Supply Chain Analytics"],
                 "finance_accounting": ["IFRS Financial Reporting", "Georgian Tax Code (RS.ge)", "Financial Modeling"],
@@ -449,21 +502,36 @@ class PlanService:
                 "customer_service": ["Multi-Channel SLA & Escalation", "CRM & Zendesk Workflows", "Conflict Resolution"],
                 "hr_recruiting": ["Structured Competency Interviewing", "Georgian Labor Law Compliance", "People Analytics"],
             }
-            if sector in sector_defaults:
-                top_gaps = sector_defaults[sector]
-            elif is_qa_profile:
-                top_gaps = ["AI-Assisted QA & LLM Test Engineering", "Docker", "k6 Performance Testing"]
-            else:
-                top_gaps = ["Data Literacy & Analytical Reporting", "Structured Problem Solving", "Professional Documentation"]
+            fallback_extras = (
+                ["AI-Assisted QA & LLM Test Engineering", "Docker", "k6 Performance Testing"]
+                if is_qa_profile
+                else ["Data Literacy & Analytical Reporting", "Structured Problem Solving", "Professional Documentation"]
+            )
+            extras = sector_defaults.get(sector, fallback_extras)
+            for ex_gap in extras:
+                if all(ex_gap.lower() != g.lower() for g in top_gaps):
+                    top_gaps.append(ex_gap)
+
+        edu_summary = "; ".join(
+            f"{e.get('degree', '')} — {e.get('institution', '')} ({e.get('faculty', '')})".strip(" —()")
+            for e in education_entries[:2]
+            if isinstance(e, dict)
+        ) or "Not specified"
 
         plans_data: List[Dict[str, Any]] = []
+        generation_mode = "deterministic_fallback"
         if gemini_service.is_available:
             try:
                 plans_data = self._generate_with_gemini(
                     existing_skills=list(existing_skills),
                     top_gaps=top_gaps[:3],
                     primary_role=primary_role,
+                    target_industry=target_industry or sector,
+                    education_summary=edu_summary,
+                    language=lang,
+                    user_id=user.id,
                 )
+                generation_mode = "llm"
             except Exception as e:
                 logger.warning(f"Gemini skill roadmap generation fallback: {e}")
 
@@ -473,10 +541,11 @@ class PlanService:
         created_plans: List[SkillActionPlan] = []
         for pd in plans_data[:3]:
             milestones = pd.get("milestones", [])
-            # Ensure every milestone guarantees clickable YouTube & Blog links cleanly
             skill_lbl = str(pd.get("skill_name") or top_gaps[0])
             for m in milestones:
                 if isinstance(m, dict):
+                    m["generation_mode"] = generation_mode
+                    m["language"] = lang
                     m.setdefault("resource_url", _default_docs_url(skill_lbl, role=primary_role))
                     if not m.get("youtube_videos"):
                         m["youtube_videos"] = [
@@ -487,8 +556,8 @@ class PlanService:
                             }
                         ]
                     if not m.get("blog_posts"):
-                        sector = _detect_plan_sector(skill_lbl, primary_role)
-                        sec_cfg = _NON_TECH_SECTOR_RESOURCES.get(sector)
+                        sec_det = _detect_plan_sector(skill_lbl, primary_role)
+                        sec_cfg = _NON_TECH_SECTOR_RESOURCES.get(sec_det)
                         m["blog_posts"] = [
                             {
                                 "title": f"{skill_lbl} Practical Guide",
@@ -505,7 +574,7 @@ class PlanService:
             plan = SkillActionPlan(
                 user_id=user.id,
                 skill_name=skill_lbl,
-                category=str(pd.get("category", "CORE_GAP")),
+                category=str(pd.get("category", "AI_UPSKILLING" if "ai" in skill_lbl.lower() else "CORE_GAP")),
                 days_to_learn=int(pd.get("days_to_learn", len(milestones) or 7)),
                 milestones=milestones,
                 is_completed=False,
@@ -523,41 +592,38 @@ class PlanService:
         existing_skills: List[str],
         top_gaps: List[str],
         primary_role: str = "Specialist",
+        target_industry: str = "general_professional",
+        education_summary: str = "Not specified",
+        language: str = "en",
+        user_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        prompt = f"""
-You are a Staff Career Architect & Technical Curriculum Designer.
-Candidate Role: {primary_role}
-Existing verified skills: {json.dumps(existing_skills[:25])}
-Top missing skill gaps from matched job vacancies: {json.dumps(top_gaps)}
+        from ..prompts import render_prompt_template
 
-Build up to 3 focused 7-day interactive learning roadmaps (one per missing skill).
-For EACH milestone (day 1..7), include:
-- "day": integer (1..7)
-- "task": concise hands-on deliverable
-- "completed": false
-- "resource_url": official documentation URL
-- "youtube_videos": list of 2 objects {{"title": str, "channel": str, "url": str}} (real YouTube tutorial or specific YouTube search URL)
-- "blog_posts": list of 2 objects {{"title": str, "source": str, "url": str}} (technical blog/article URLs)
-- "tutorial_url": primary YouTube tutorial URL
-
-Return ONLY a valid JSON array of objects with keys: skill_name, category, days_to_learn, milestones.
-"""
+        lang = "ka" if str(language or "en").lower().startswith("ka") else "en"
+        lang_name = "Georgian (ქართული)" if lang == "ka" else "English"
+        lang_dir = (
+            "Write ALL task descriptions and titles in natural professional Georgian (ქართული)."
+            if lang == "ka"
+            else "Write ALL task descriptions and titles in concise, actionable English."
+        )
+        prompt, _ver = render_prompt_template(
+            "action_plan",
+            language_directive=lang_dir,
+            language_name=lang_name,
+            primary_role=primary_role,
+            target_industry=target_industry,
+            education_summary=education_summary,
+            existing_skills_json=json.dumps(existing_skills[:25], ensure_ascii=False),
+            top_gaps_json=json.dumps(top_gaps, ensure_ascii=False),
+        )
         parsed = gemini_service.generate_json(
             prompt,
             task_type="action_plan",
-            model_tier="fast",
-            temperature=0.2,
-            tools=[{"google_search": {}}],
+            model_tier="quality",
+            temperature=0.25,
+            user_id=user_id,
             ttl_seconds=86400,
         )
-        if not parsed:
-            parsed = gemini_service.generate_json(
-                prompt,
-                task_type="action_plan",
-                model_tier="fast",
-                temperature=0.2,
-                ttl_seconds=86400,
-            )
         if isinstance(parsed, list) and parsed:
             return parsed
         if isinstance(parsed, dict) and isinstance(parsed.get("items"), list) and parsed["items"]:

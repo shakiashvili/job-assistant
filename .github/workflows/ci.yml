@@ -44,7 +44,7 @@ jobs:
         run: python -m evals.eval_runner
       - name: Run Python type check (mypy)
         working-directory: backend
-        run: mypy app/services app/db
+        run: mypy app/services app/db app/routers
       - name: Verify Alembic migrations from scratch (SQLite and PostgreSQL)
         working-directory: backend
         env:

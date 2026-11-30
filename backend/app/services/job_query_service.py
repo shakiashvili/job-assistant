@@ -510,7 +510,16 @@ def _query_geo_eligible(
     ]
     offset = (f.page - 1) * f.limit
     deduped = cluster_cross_portal_jobs(filtered)
-    return {"items": deduped[offset : offset + f.limit], "total": len(deduped), "page": f.page, "limit": f.limit, "total_pages": max(1, math.ceil(len(deduped) / f.limit)), "tier_counts": tier_counts, "status_counts": status_counts}
+    return {
+        "items": deduped[offset : offset + f.limit],
+        "total": len(deduped),
+        "page": f.page,
+        "limit": f.limit,
+        "total_pages": max(1, math.ceil(len(deduped) / f.limit)),
+        "requires_profile": False,
+        "tier_counts": tier_counts,
+        "status_counts": status_counts,
+    }
 
 
 def _canonical_job_url_key(url: Any) -> str:
@@ -578,7 +587,16 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
 
     with Session(engine) as session:
         if not is_profile_ready_fn(profile, current_user.email):
-            return {"items": [], "total": 0, "page": filters.page, "limit": filters.limit, "total_pages": 1, "tier_counts": {"ALL": 0, "DIRECT": 0, "ADJACENT": 0, "PUBLIC_INTERNSHIP": 0}, "status_counts": {"ALL": 0, "STAGED": 0, "AUDITED": 0}}
+            return {
+                "items": [],
+                "total": 0,
+                "page": filters.page,
+                "limit": filters.limit,
+                "total_pages": 1,
+                "requires_profile": True,
+                "tier_counts": {"ALL": 0, "DIRECT": 0, "ADJACENT": 0, "PUBLIC_INTERNSHIP": 0},
+                "status_counts": {"ALL": 0, "STAGED": 0, "AUDITED": 0},
+            }
 
         use_um = uid is not None
         score_col: Any = col(UserJobMatch.suitability_score) if use_um else col(JobPosting.suitability_score)
@@ -646,6 +664,7 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
             "page": filters.page,
             "limit": filters.limit,
             "total_pages": max(1, math.ceil(total / filters.limit)),
+            "requires_profile": False,
             "tier_counts": {"ALL": all_cnt, "DIRECT": int(agg_row[1] or 0), "ADJACENT": int(agg_row[2] or 0), "PUBLIC_INTERNSHIP": int(agg_row[3] or 0)},
             "status_counts": {"ALL": all_cnt, "STAGED": int(agg_row[4] or 0), "AUDITED": int(agg_row[5] or 0)},
         }

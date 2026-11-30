@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
 from ..db.database import engine, get_session, init_db
@@ -753,7 +753,7 @@ def _find_existing_application_for_user(
                 ApplicationTracker.user_id == user_id,
                 ApplicationTracker.is_deleted == False,
             )
-            .order_by(ApplicationTracker.updated_at.desc())
+            .order_by(col(ApplicationTracker.updated_at).desc())
         ).all()
 
     matched_row: Optional[ApplicationTracker] = None

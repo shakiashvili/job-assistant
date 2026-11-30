@@ -605,7 +605,15 @@ class MatcherService:
                     if token and all(existing.lower() != token.lower() for existing in all_skills):
                         all_skills.append(token)
 
-        all_skills = dedupe_skills_case_insensitive(all_skills)
+        _spoken_lang_skill_noise = {
+            "english", "georgian", "russian", "german", "ukrainian", "polish", "turkish",
+            "spanish", "french", "italian", "arabic", "chinese",
+            "ინგლისური", "ქართული", "რუსული", "გერმანული", "თურქული", "ფრანგული", "ესპანური", "უკრაინული", "პოლონური",
+        }
+        all_skills = [
+            s for s in dedupe_skills_case_insensitive(all_skills)
+            if s.strip().lower() not in _spoken_lang_skill_noise
+        ]
         taxonomy["frameworks"] = dedupe_skills_case_insensitive(list(taxonomy["qa_automation"]))
         taxonomy["tools"] = dedupe_skills_case_insensitive(list(taxonomy["api_and_performance"]) + list(taxonomy["cicd_and_devops"]))
         taxonomy["all_skills"] = all_skills
@@ -955,18 +963,25 @@ Markdown:
             "დიზაინ": ["design", "graphic", "ui/ux", "figma", "media"],
             "psychology": ["hr", "recruiter", "talent", "people", "ადამიანური რესურს", "რეკრუტ", "ფსიქოლოგ"],
             "ფსიქოლოგ": ["psychology", "hr", "recruiter", "talent", "people"],
-            "pedagogy": ["teacher", "lecturer", "tutor", "education", "მასწავლებ", "პედაგოგ", "განათლებ"],
+            "pedagogy": ["teacher", "lecturer", "tutor", "მასწავლებ", "პედაგოგ"],
             "პედაგოგ": ["pedagogy", "teacher", "educator", "tutor", "curriculum"],
-            "განათლებ": ["education", "teacher", "academic", "coordinator", "training"],
+            "მასწავლებ": ["pedagogy", "teacher", "educator", "tutor"],
+            "philology": ["teacher", "translator", "tutor", "მასწავლებ", "თარჯიმან"],
+            "ფილოლოგ": ["philology", "teacher", "translator", "tutor", "თარჯიმან"],
+            "teaching": ["teacher", "tutor", "lecturer", "მასწავლებ"],
             "logistics": ["logistics", "supply", "procurement", "ლოჯისტიკ", "შესყიდვ"],
             "ლოჯისტიკ": ["logistics", "supply", "procurement", "warehouse", "freight"],
             "transport": ["logistics", "freight", "dispatch", "ლოჯისტიკ", "ტრანსპორტ"],
             "tourism": ["hospitality", "hotel", "guest", "aviation", "ტურიზმ", "სასტუმრ", "ავიაცი"],
             "ტურიზმ": ["tourism", "travel", "hospitality", "hotel", "aviation"],
             "hospitality": ["hospitality", "hotel", "front desk", "სასტუმრ", "მიმღებ"],
-            "medicine": ["medical", "clinical", "healthcare", "სამედიცინო", "კლინიკ"],
-            "მედიცინ": ["medicine", "medical", "clinical", "healthcare", "hospital"],
-            "სამედიცინო": ["medical", "medicine", "clinical", "healthcare", "patient"],
+            "medicine": ["medical", "clinical", "healthcare", "სამედიცინო", "კლინიკ", "სამედიცინო წარმომადგენელ"],
+            "მედიცინ": ["medicine", "medical", "clinical", "healthcare", "hospital", "სამედიცინო", "კლინიკ", "სამედიცინო წარმომადგენელ"],
+            "სამედიცინო": ["medical", "medicine", "clinical", "healthcare", "patient", "კლინიკ", "რეაბილიტაცი"],
+            "rehabilitation": ["rehabilitation", "physiotherapy", "physical medicine", "clinical", "medical", "რეაბილიტაცი", "ფიზიოთერაპ", "სამედიცინო"],
+            "რეაბილიტაცი": ["rehabilitation", "physiotherapy", "physical medicine", "medical", "clinical", "ფიზიოთერაპ", "კლინიკ", "სამედიცინო"],
+            "ფიზიოთერაპ": ["physiotherapy", "rehabilitation", "physical medicine", "clinical", "რეაბილიტაცი", "სამედიცინო"],
+            "physiotherapy": ["physiotherapy", "rehabilitation", "physical medicine", "clinical", "რეაბილიტაცი", "ფიზიოთერაპ"],
             "pharmacy": ["pharmacy", "clinical", "medical", "biotech", "ფარმაც", "სამედიცინო", "ლაბორატორი"],
             "ფარმაც": ["pharmacy", "pharmacist", "pharma", "clinical", "biotech", "laboratory"],
             "agriculture": ["agronomist", "food safety", "haccp", "აგრონომ", "სოფლის მეურნ", "სურსათ"],
@@ -998,7 +1013,12 @@ Markdown:
                 ]
             ).lower()
             for tok in re.split(r"[\s/,&()-]+", edu_blob):
-                if len(tok) >= 4 and tok not in ("bachelor", "master", "degree", "university", "science", "arts", "present", "student", "ფაკულტეტ", "უნივერსიტეტ"):
+                if len(tok) >= 4 and tok not in (
+                    "bachelor", "master", "degree", "university", "science", "arts", "present",
+                    "student", "education", "faculty", "school", "institute",
+                    "ფაკულტეტ", "ფაკულტეტი", "უნივერსიტეტ", "უნივერსიტეტი", "განათლებ", "განათლება",
+                    "სტუდენტ", "სტუდენტი", "სახელმწიფო", "თბილისის",
+                ):
                     if tok not in edu_tokens:
                         edu_tokens.append(tok)
                     # Exact key lookup + prefix stem match for inflected Georgian stems (e.g. 'ეკონომიკის' -> 'ეკონომიკ')
@@ -1008,8 +1028,73 @@ Markdown:
                                 if mapped not in edu_tokens:
                                     edu_tokens.append(mapped)
 
+        academic_industry = normalize_domain_key(str(parsed_skills.get("academic_industry") or ""))
+        if academic_industry == "general_professional":
+            academic_industry = ""
+        if academic_industry and academic_industry != target_industry:
+            for a_sig in DEFAULT_DOMAIN_SIGNALS.get(academic_industry, []):
+                if a_sig not in edu_tokens:
+                    edu_tokens.append(a_sig)
+
+        # Hard Negative Profession Gate: reject unrelated regulated/specialized professions
+        # (e.g. English Teacher, Senior QA/Developer, Chief Accountant, Driver, Chef, Lawyer)
+        # unless that domain belongs to candidate's primary_industry, academic_industry, or explicit role/education.
+        cand_role_edu_blob = " ".join([
+            str(parsed_skills.get("primary_role") or ""),
+            str(parsed_skills.get("headline") or ""),
+            " ".join(str(r) for r in (parsed_skills.get("adjacent_roles") or [])),
+            " ".join(edu_tokens),
+        ]).lower()
+        cand_skills_lower = {
+            str(s).strip().lower()
+            for s in (parsed_skills.get("all_skills") or []) + (parsed_skills.get("verified_skills") or [])
+            if str(s).strip()
+        }
+        it_cluster = {"qa_tech", "software_engineering", "data_analytics", "technical_support"}
+        fin_cluster = {"finance_accounting", "banking_insurance"}
+        allowed_domains = {target_industry}
+        if academic_industry:
+            allowed_domains.add(academic_industry)
+        if target_industry == "general_professional" and cand_skills_lower & {
+            "playwright", "selenium", "pytest", "cypress", "appium", "testrail", "postman",
+            "react", "angular", "vue", "django", "fastapi", "kubernetes", "terraform", "golang", "typescript",
+        }:
+            allowed_domains.update(it_cluster)
+        if target_industry in it_cluster:
+            allowed_domains.update(it_cluster)
+        if target_industry in fin_cluster:
+            allowed_domains.update(fin_cluster)
+
+        _exclusive_profession_gates: List[Tuple[str, Tuple[str, ...]]] = [
+            ("education_teaching", ("მასწავლებელ", "მასწავლებ", "რეპეტიტორ", "english teacher", "teacher", "tutor", "lecturer", "ლექტორ", "პედაგოგ")),
+            ("qa_tech", ("qa engineer", "qa automation", "sdet", "software tester", "manual qa", "ტესტერ", "ხარისხის უზრუნველყოფის ინჟინ")),
+            ("software_engineering", ("software engineer", "software developer", "backend developer", "frontend developer", "full stack", "fullstack", "devops", "პროგრამისტ", "დეველოპერ")),
+            ("finance_accounting", ("ბუღალტერ", "მთავარი ბუღალტ", "accountant", "chief accountant", "auditor", "აუდიტორ")),
+            ("public_admin_legal", ("იურისტ", "ადვოკატ", "lawyer", "attorney", "legal counsel")),
+            ("logistics_supply_chain", ("მძღოლ", "driver", "courier", "კურიერ")),
+            ("receptionist_hospitality", ("მზარეულ", "შეფ-მზარეულ", "chef", "bartender", "ბარმენ")),
+        ]
+        for gate_dom, title_triggers in _exclusive_profession_gates:
+            if gate_dom in allowed_domains:
+                continue
+            if any(
+                (re.search(r"\b" + re.escape(tr) + r"\b", title_lower) if tr.isascii() and len(tr) <= 6 else (tr in title_lower))
+                for tr in title_triggers
+            ):
+                if not any(tr in cand_role_edu_blob for tr in title_triggers):
+                    return ("NONE", f"Profession Gate: '{job_title}' requires unrelated specialized profession ({gate_dom}).")
+
         is_intern_role = any(w in title_lower for w in ("intern", "trainee", "graduate", "apprentice", "სტაჟიორ", "სტაჟირებ", "დამწყებ", "სასწავლო"))
         is_pub_sector = is_public_sector_vacancy(portal, company=company, title=job_title, description=job_description)
+
+        # Dual-Track Crossover Match (e.g., Sales/BD experience + Medical/Rehab/Pharma university -> Medical Representative)
+        if (
+            {"sales_bd", "healthcare_hospital"} <= allowed_domains
+            or {"sales_bd", "pharmacy_biotech"} <= allowed_domains
+        ):
+            crossover_hits = ("სამედიცინო წარმომადგენელ", "medical representative", "pharma sales", "ფარმაცევტული წარმომადგენელ", "მედიკამენტების გაყიდვ")
+            if any(ch in combined for ch in crossover_hits):
+                return ("DIRECT", "Medical / Pharma Sales Crossover")
 
         # 1. Genuine Public Sector Vacancy (hr.gov.ge or verified state ministries/LEPLs on jobs.ge/hr.ge)
         if is_pub_sector:

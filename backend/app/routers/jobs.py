@@ -4,7 +4,7 @@ import re as _re
 from typing import List, Literal, Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, Depends
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
 from ..db.database import engine, init_db
@@ -69,7 +69,8 @@ def _is_profile_uploaded_for_user(profile: Optional[CandidateProfile], user_emai
         return False
     if bool(ps.get("user_uploaded", False)) or str(ps.get("profile_status") or "").lower() == "ready":
         return True
-    vault = ps.get("ground_truth_vault") if isinstance(ps.get("ground_truth_vault"), dict) else {}
+    raw_vault = ps.get("ground_truth_vault")
+    vault: Dict[str, Any] = raw_vault if isinstance(raw_vault, dict) else {}
     return bool(
         (ps.get("all_skills") or [])
         or (vault.get("work_history") or [])
@@ -231,10 +232,10 @@ async def trigger_async_scrape(
     owner = current_user.email if current_user.email != "guest@talentflow.local" else None
     if allow_net:
         prof = ground_truth_store.get_profile_record(owner_email=owner, user_id=current_user.id)
-        if not _is_profile_uploaded_for_user(prof, current_user.email) and not (prof and (prof.raw_markdown or "").strip()):
+        if not _is_profile_uploaded_for_user(prof, current_user.email):
             raise HTTPException(
                 status_code=400,
-                detail="Please upload your CV or skills file in Profile Vault first so TalentFlow targets roles matching your real skills and experience.",
+                detail="Please upload your CV or complete your profile in Profile Vault first so TalentFlow targets roles matching your real profession.",
             )
 
     enqueued = scrape_queue.enqueue_task(
@@ -341,9 +342,9 @@ def list_saved_job_bookmarks(
     with Session(engine) as session:
         rows = session.exec(
             select(SavedJob, JobPosting)
-            .join(JobPosting, SavedJob.job_posting_id == JobPosting.id)
+            .join(JobPosting, col(SavedJob.job_posting_id) == col(JobPosting.id))
             .where(SavedJob.user_id == current_user.id)
-            .order_by(SavedJob.created_at.desc())
+            .order_by(col(SavedJob.created_at).desc())
         ).all()
         items = [
             {
@@ -393,7 +394,7 @@ def save_job_bookmark(
                 session.refresh(existing)
             return {"status": "saved", "id": existing.id, "job_id": job_id, "jd_snapshot": existing.jd_snapshot}
         sj = SavedJob(
-            user_id=current_user.id,
+            user_id=int(current_user.id or 0),
             job_posting_id=job_id,
             notes=notes,
             jd_snapshot=_build_jd_snapshot(job),
@@ -454,7 +455,7 @@ def submit_job_feedback(
         ).first()
         if not um:
             um = UserJobMatch(
-                user_id=current_user.id,
+                user_id=int(current_user.id or 0),
                 job_posting_id=job_id,
                 suitability_score=0.0,
                 match_score=0.0,
@@ -502,7 +503,7 @@ def clear_job_feedback(
 
 def _to_saved_search_out(r: SavedSearch) -> SavedSearchOut:
     return SavedSearchOut(
-        id=r.id,
+        id=int(r.id or 0),
         user_id=r.user_id,
         name=r.name,
         filters=r.filters or {},
@@ -514,7 +515,7 @@ def _to_saved_search_out(r: SavedSearch) -> SavedSearchOut:
 
 def _to_notification_out(r: Notification) -> NotificationOut:
     return NotificationOut(
-        id=r.id,
+        id=int(r.id or 0),
         user_id=r.user_id,
         job_posting_id=r.job_posting_id,
         saved_search_id=r.saved_search_id,
@@ -533,7 +534,7 @@ def list_saved_searches(current_user: User = Depends(get_current_user)):
         rows = session.exec(
             select(SavedSearch)
             .where(SavedSearch.user_id == current_user.id)
-            .order_by(SavedSearch.created_at.desc())
+            .order_by(col(SavedSearch.created_at).desc())
         ).all()
         return [_to_saved_search_out(r) for r in rows]
 
@@ -545,7 +546,7 @@ def create_saved_search(
 ):
     """Creates a saved search filter and alert rule for the current user."""
     with Session(engine) as session:
-        row = SavedSearch(user_id=current_user.id, name=req.name, filters=req.filters, notify_on_new=req.notify_on_new)
+        row = SavedSearch(user_id=int(current_user.id or 0), name=req.name, filters=req.filters, notify_on_new=req.notify_on_new)
         session.add(row)
         session.commit()
         session.refresh(row)
@@ -691,7 +692,7 @@ def list_notifications(current_user: User = Depends(get_current_user)):
         rows = session.exec(
             select(Notification)
             .where(Notification.user_id == current_user.id)
-            .order_by(Notification.created_at.desc())
+            .order_by(col(Notification.created_at).desc())
             .limit(50)
         ).all()
         return [_to_notification_out(r) for r in rows]
@@ -915,20 +916,24 @@ def get_candidate_analytics(current_user: User = Depends(get_current_user)):
     completeness_pct = int(round((sum(1 for ok in checks.values() if ok) / len(checks)) * 100))
 
     with Session(engine) as session:
+        matching_jobs: List[Any]
+        matching_job_postings: List[JobPosting]
         if uid is not None:
             matched_pairs = session.exec(
                 select(UserJobMatch, JobPosting)
-                .join(JobPosting, JobPosting.id == UserJobMatch.job_posting_id)
+                .join(JobPosting, col(JobPosting.id) == col(UserJobMatch.job_posting_id))
                 .where(UserJobMatch.user_id == uid)
             ).all()
             matching_jobs = [m for m, _ in matched_pairs if m.status != "FILTERED_OUT"]
             matching_job_postings = [j for m, j in matched_pairs if m.status != "FILTERED_OUT"]
             ready_to_apply = sum(1 for m in matching_jobs if float(m.suitability_score or 0) >= 75.0)
         else:
-            jobs = session.exec(
-                select(JobPosting).where(JobPosting.status != "FILTERED_OUT")
-            ).all()
-            matching_jobs = jobs
+            jobs = list(
+                session.exec(
+                    select(JobPosting).where(JobPosting.status != "FILTERED_OUT")
+                ).all()
+            )
+            matching_jobs = list(jobs)
             matching_job_postings = jobs
             ready_to_apply = sum(1 for j in jobs if float(j.suitability_score or 0) >= 75.0)
 
@@ -971,7 +976,7 @@ def get_candidate_analytics(current_user: User = Depends(get_current_user)):
         upcoming_interviews = session.exec(
             select(InterviewRound)
             .where(InterviewRound.user_id == current_user.id)
-            .order_by(InterviewRound.scheduled_at.asc())
+            .order_by(col(InterviewRound.scheduled_at).asc())
         ).all()
         cv_versions_count = len(
             session.exec(
@@ -1014,7 +1019,7 @@ def get_candidate_analytics(current_user: User = Depends(get_current_user)):
                 "application_id": ir.application_id,
                 "round_type": ir.round_type,
                 "scheduled_at": ir.scheduled_at.isoformat() if ir.scheduled_at else None,
-                "interviewer": ir.interviewer,
+                "interviewer": getattr(ir, "interviewer", None),
             }
             for ir in upcoming_interviews[:5]
         ],

@@ -275,7 +275,7 @@ export const App: React.FC = () => {
           <Suspense fallback={<LoadingSkeleton />}>
             {activeTab === 'dashboard' && <DashboardHome user={currentUser} onNavigate={setActiveTab} />}
             {activeTab === 'tracker' && <ApplicationTracker />}
-            {activeTab === 'audit' && <AuditPanel />}
+            {activeTab === 'audit' && <AuditPanel onOpenProfileVault={() => setActiveTab('vault')} />}
             {activeTab === 'b2b' && <B2BMarketHub />}
             {activeTab === 'plans' && <ActionPlanView />}
             {activeTab === 'vault' && <ProfileVault />}

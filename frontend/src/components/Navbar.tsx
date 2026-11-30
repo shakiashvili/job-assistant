@@ -138,7 +138,7 @@ git push -u origin my-feature-branch`;
                 {currentUser?.is_admin && (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-950/80 text-amber-300 border border-amber-800/60 px-1.5 py-0.5 rounded-full whitespace-nowrap">
                     <Shield className="w-2.5 h-2.5" aria-hidden="true" />
-                    Admin
+                    {t('nav.adminBadge')}
                   </span>
                 )}
               </div>
@@ -233,7 +233,7 @@ git push -u origin my-feature-branch`;
                   </button>
                   {backendHealth && (
                     <div className="px-3.5 py-2 text-[11px] text-slate-400 flex items-center justify-between border-t border-slate-800 mt-1">
-                      <span>AI Engine</span>
+                      <span>{t('nav.aiEngine')}</span>
                       <span className={backendHealth.connected ? 'text-emerald-400 font-semibold' : 'text-amber-400 font-semibold'}>
                         {backendHealth.connected ? (backendHealth.provider || 'Active') : 'Deterministic'}
                       </span>
@@ -275,7 +275,7 @@ git push -u origin my-feature-branch`;
                 <button
                   type="button"
                   onClick={() => selectTab('vault')}
-                  title="Open Profile Vault"
+                  title={t('nav.openProfileVault')}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs transition-colors"
                 >
                   <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-emerald-700 to-teal-700 flex items-center justify-center text-[10px] font-bold text-white uppercase">
@@ -288,8 +288,8 @@ git push -u origin my-feature-branch`;
                 <button
                   type="button"
                   onClick={onLogout}
-                  title="Sign Out"
-                  aria-label="Sign out"
+                  title={t('nav.signOut')}
+                  aria-label={t('nav.signOut')}
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-slate-900 border border-transparent hover:border-slate-800"
                 >
                   <LogOut className="w-4 h-4" aria-hidden="true" />
@@ -302,7 +302,7 @@ git push -u origin my-feature-branch`;
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md shadow-emerald-600/20"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Sign In</span>
+                <span>{t('nav.signIn')}</span>
               </button>
             )}
 
@@ -333,7 +333,7 @@ git push -u origin my-feature-branch`;
             className="w-full rounded-t-2xl bg-slate-900 border-t border-slate-700 shadow-2xl p-4 pb-6 space-y-3 max-h-[82vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">Workspace Menu</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">{t('nav.workspaceMenu')}</span>
               <button
                 type="button"
                 aria-label="Close navigation menu"
@@ -361,7 +361,7 @@ git push -u origin my-feature-branch`;
                     }`}
                   >
                     <Icon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate">{t(item.labelKey, item.label)}</span>
                   </button>
                 );
               })}
@@ -376,7 +376,7 @@ git push -u origin my-feature-branch`;
                 className="min-h-[44px] flex items-center gap-1.5 text-indigo-300 hover:text-indigo-200 py-1 px-2"
               >
                 <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Share Repository</span>
+                <span>{t('nav.shareRepo')}</span>
               </button>
               {backendHealth && (
                 <span className="text-[11px] text-emerald-400 font-medium">
@@ -407,7 +407,7 @@ git push -u origin my-feature-branch`;
               }`}
             >
               <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'scale-110' : ''}`} aria-hidden="true" />
-              <span className="text-[10px] tracking-tight">{item.shortLabel}</span>
+              <span className="text-[10px] tracking-tight truncate max-w-[68px]">{t(item.labelKey, item.shortLabel)}</span>
             </button>
           );
         })}
@@ -423,7 +423,7 @@ git push -u origin my-feature-branch`;
           }`}
         >
           <MoreHorizontal className="w-4 h-4 mb-0.5" aria-hidden="true" />
-          <span className="text-[10px] tracking-tight">More</span>
+          <span className="text-[10px] tracking-tight">{t('nav.more')}</span>
         </button>
       </nav>
 
@@ -445,8 +445,8 @@ git push -u origin my-feature-branch`;
                   <Share2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 id="share-modal-title" className="text-base font-bold text-white">Share TalentFlow &amp; Deployment Guide</h3>
-                  <p className="text-xs text-slate-300">Clone or self-host your career assistant</p>
+                  <h3 id="share-modal-title" className="text-base font-bold text-white">{t('nav.shareTitle')}</h3>
+                  <p className="text-xs text-slate-300">{t('nav.shareSubtitle')}</p>
                 </div>
               </div>
               <button
@@ -509,7 +509,7 @@ git push -u origin my-feature-branch`;
                 onClick={() => setIsShareOpen(false)}
                 className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-semibold"
               >
-                Got It
+                {t('nav.gotIt')}
               </button>
             </div>
           </div>

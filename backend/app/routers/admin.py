@@ -3,7 +3,7 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlmodel import Session, select, func
+from sqlmodel import Session, col, func, select
 
 from ..db.database import get_session
 from ..db.models import User, ApplicationTracker, JobPosting, AIOperationLog, AICacheEntry
@@ -49,23 +49,23 @@ def list_all_users(
     admin: User = Depends(get_current_admin),
 ):
     """Admin-only endpoint: Lists all registered accounts and their application statistics using aggregated SQL counts."""
-    users = session.exec(select(User).order_by(User.id.desc())).all()
+    users = session.exec(select(User).order_by(col(User.id).desc())).all()
     counts_rows = session.exec(
-        select(ApplicationTracker.user_id, func.count(ApplicationTracker.id))
+        select(ApplicationTracker.user_id, func.count(col(ApplicationTracker.id)))
         .where(ApplicationTracker.is_deleted == False)
-        .group_by(ApplicationTracker.user_id)
+        .group_by(col(ApplicationTracker.user_id))
     ).all()
     counts_by_uid = {uid: int(cnt) for uid, cnt in counts_rows if uid is not None}
 
     return [
         AdminUserOut(
-            id=u.id,
+            id=int(u.id or 0),
             email=u.email,
             full_name=u.full_name,
             is_active=u.is_active,
             is_admin=u.is_admin,
             created_at=u.created_at,
-            application_count=counts_by_uid.get(u.id, 0),
+            application_count=counts_by_uid.get(int(u.id or 0), 0),
             has_gmail_oauth=bool(u.gmail_oauth_token),
         )
         for u in users
@@ -78,12 +78,12 @@ def get_platform_metrics(
     admin: User = Depends(get_current_admin),
 ):
     """Admin-only endpoint: Computes aggregate platform health and conversion metrics via SQL GROUP BY."""
-    total_users = int(session.exec(select(func.count(User.id))).one() or 0)
-    active_users = int(session.exec(select(func.count(User.id)).where(User.is_active == True)).one() or 0)
-    admin_users = int(session.exec(select(func.count(User.id)).where(User.is_admin == True)).one() or 0)
+    total_users = int(session.exec(select(func.count(col(User.id)))).one() or 0)
+    active_users = int(session.exec(select(func.count(col(User.id))).where(User.is_active == True)).one() or 0)
+    admin_users = int(session.exec(select(func.count(col(User.id))).where(User.is_admin == True)).one() or 0)
 
     status_rows = session.exec(
-        select(ApplicationTracker.status, func.count(ApplicationTracker.id))
+        select(ApplicationTracker.status, func.count(col(ApplicationTracker.id)))
         .where(ApplicationTracker.is_deleted == False)
         .group_by(ApplicationTracker.status)
     ).all()
@@ -93,7 +93,7 @@ def get_platform_metrics(
     interview_count = sum(cnt for st, cnt in status_counts.items() if st in interview_statuses)
 
     conversion_rate = round((interview_count / total_apps * 100), 1) if total_apps > 0 else 0.0
-    discovered_jobs_count = int(session.exec(select(func.count(JobPosting.id))).one() or 0)
+    discovered_jobs_count = int(session.exec(select(func.count(col(JobPosting.id)))).one() or 0)
 
     return PlatformMetricsOut(
         total_users=total_users,
@@ -139,7 +139,7 @@ def update_user_status(
 
     app_count = len(session.exec(select(ApplicationTracker).where(ApplicationTracker.user_id == target.id, ApplicationTracker.is_deleted == False)).all())
     return AdminUserOut(
-        id=target.id,
+        id=int(target.id or 0),
         email=target.email,
         full_name=target.full_name,
         is_active=target.is_active,
@@ -177,7 +177,7 @@ def get_ai_observability_metrics(
 ):
     """Admin-only endpoint: AI telemetry, cache hit rate, latency, token usage, and estimated cost."""
     logs = session.exec(
-        select(AIOperationLog).order_by(AIOperationLog.created_at.desc()).limit(500)
+        select(AIOperationLog).order_by(col(AIOperationLog.created_at).desc()).limit(500)
     ).all()
     cache_rows = session.exec(select(AICacheEntry)).all()
 

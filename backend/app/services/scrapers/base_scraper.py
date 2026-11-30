@@ -580,8 +580,9 @@ def evaluate_remote_and_language_gate(
     )
 
     is_georgia_location = is_georgia_country_location(loc_lower)
-    is_domestic_portal = portal in ("jobs.ge", "hr.ge", "hr.gov.ge") or (portal == "headhunter.ge" and is_georgia_location)
-    is_foreign_portal_or_job = not is_domestic_portal and not (portal in ("jobs.ge", "hr.ge", "hr.gov.ge") or is_georgia_location)
+    domestic_portals = ("jobs.ge", "hr.ge", "hr.gov.ge", "studentjob.ge", "jobs.ss.ge", "myjobs.ge", "ge_direct_careers")
+    is_domestic_portal = portal in domestic_portals or (portal == "headhunter.ge" and is_georgia_location)
+    is_foreign_portal_or_job = not is_domestic_portal and not (portal in domestic_portals or is_georgia_location)
 
     # Disqualify US-only vacancies or vacancies requiring US work authorization / residency
     has_us_legal_restriction = any(
@@ -647,12 +648,78 @@ def evaluate_remote_and_language_gate(
         "(ukraine)" in title.lower()
         or "ukraine-based role" in combined
         or "located in ukraine" in combined
+        or "based in ukraine" in combined
+        or "residing in ukraine" in combined
+        or "must be in ukraine" in combined
         or "ukraine only" in combined
         or "only ukraine" in combined
+        or "only in ukraine" in combined
+        or "ukrainian residents" in combined
         or "office in the center of lviv" in combined
         or "office in lviv" in combined
         or "office in kyiv" in combined
+        or "office in ukraine" in combined
+        or "kyiv office" in combined
+        or "lviv office" in combined
+        or "on-site in kyiv" in combined
+        or "onsite in kyiv" in combined
+        or "on-site in lviv" in combined
+        or "onsite in lviv" in combined
         or ("ukraine" in loc_lower and not any(w in loc_lower for w in ["worldwide", "europe", "eu", "global", "abroad", "georgia", "relocat", "other countries", "віддалено"]))
+    )
+
+    poland_eu_restricted = any(
+        marker in combined
+        for marker in (
+            "poland only",
+            "only poland",
+            "only in poland",
+            "based in poland",
+            "located in poland",
+            "residing in poland",
+            "resident of poland",
+            "polish tax resident",
+            "tax resident in poland",
+            "tax resident of poland",
+            "polish residents",
+            "must be in poland",
+            "work permit in poland",
+            "relocation to poland",
+            "warsaw office",
+            "krakow office",
+            "kraków office",
+            "wroclaw office",
+            "wrocław office",
+            "gdansk office",
+            "office in warsaw",
+            "office in krakow",
+            "office in poland",
+            "on-site in warsaw",
+            "onsite in warsaw",
+            "praca w biurze",
+            "eu resident only",
+            "eu residents only",
+            "eu citizens only",
+            "eu citizenship required",
+            "citizenship of the eu",
+            "eu work permit required",
+            "eu only",
+            "only eu",
+            "only in the eu",
+            "must reside in the eu",
+            "must be based in the eu",
+            "located in the eu",
+            "european union only",
+        )
+    ) or (
+        portal == "justjoin.it"
+        and any(city in loc_lower for city in ("warsaw", "warszawa", "krakow", "kraków", "wroclaw", "wrocław", "gdansk", "gdańsk", "poznan", "poznań", "poland", "polska"))
+        and not any(w in combined for w in ("worldwide", "global remote", "remote worldwide", "work from anywhere", "georgia", "emea", "europe", "remote"))
+    )
+
+    explicit_global_or_georgia_open = any(
+        w in combined
+        for w in ("global remote", "remote worldwide", "worldwide", "work from anywhere", "anywhere in the world", "georgia")
     )
 
     if portal in ("dou.ua", "djinni.co", "justjoin.it", "headhunter.ge"):
@@ -681,11 +748,18 @@ def evaluate_remote_and_language_gate(
                 "Mandatory Polish language requirement (Requires local language — add Polish in skills.md to unlock)",
                 langs_detected,
             )
-        if portal != "headhunter.ge" and ukraine_restricted and not ("global remote" in combined or "remote worldwide" in combined):
+        if portal != "headhunter.ge" and ukraine_restricted and not explicit_global_or_georgia_open:
             return (
                 False,
                 "FILTERED_OUT",
-                "Location Gate: Restricted to Ukraine-based candidates",
+                "Location Gate: Restricted to Ukraine-based candidates or local Ukrainian office",
+                langs_detected,
+            )
+        if portal != "headhunter.ge" and poland_eu_restricted and not explicit_global_or_georgia_open:
+            return (
+                False,
+                "FILTERED_OUT",
+                "Location Gate: Restricted to Poland/EU residents or local Polish office (not open to remote from Georgia)",
                 langs_detected,
             )
         if portal in ("dou.ua", "djinni.co", "justjoin.it") and not is_remote:
@@ -716,11 +790,21 @@ def classify_georgia_b2b_suitability(
     m_up = (market or "").upper()
     blob = f"{title} {location_text} {description[:2500]}".lower()
 
-    ge_local_portals = {"jobs.ge", "hr.ge", "hr.gov.ge", "headhunter.ge"}
+    ge_local_portals = {
+        "jobs.ge",
+        "hr.ge",
+        "hr.gov.ge",
+        "headhunter.ge",
+        "studentjob.ge",
+        "jobs.ss.ge",
+        "myjobs.ge",
+        "ge_direct_careers",
+    }
     if p_low in ge_local_portals or m_up in ("GE_DOMESTIC", "GE_PUBLIC") or (salary_currency or "").upper() == "GEL":
         is_remote_flag = bool(re.search(r"\b(remote|დისტანციურ|სახლიდან|hybrid)\b", blob))
         return {
             "contract_mode": "GE_LOCAL",
+            "geo_eligibility": "Georgia Local",
             "georgia_eligible": True,
             "b2b_ready": bool(is_remote_flag or "b2b" in blob or "contract" in blob),
             "eligibility_note": "Georgian Local Market (GEL / Labor or Contractor)",
@@ -730,8 +814,12 @@ def classify_georgia_b2b_suitability(
     hard_region_locks = [
         r"\bus[\s-]only\b",
         r"\bunited states only\b",
-        r"\bmust be (?:located|based|resident) in (?:the )?(?:us|usa|canada|uk|eu|germany|poland)\b",
-        r"\bauthorized to work in the (?:us|united states|uk|canada)\b",
+        r"\bpoland only\b",
+        r"\bukraine only\b",
+        r"\beu (?:residents?|citizens?) only\b",
+        r"\beu only\b",
+        r"\bmust be (?:located|based|resident) in (?:the )?(?:us|usa|canada|uk|eu|germany|poland|ukraine)\b",
+        r"\bauthorized to work in the (?:us|united states|uk|canada|eu|poland)\b",
         r"\bus citizenship required\b",
         r"\bus citizen required\b",
         r"\bno visa sponsorship\b.*\bus citizens?\b",
@@ -740,18 +828,20 @@ def classify_georgia_b2b_suitability(
     explicit_ge_or_worldwide = bool(
         is_georgia_country_location(blob)
         or re.search(
-            r"\b(worldwide|anywhere|global remote|work from anywhere|emea|europe|caucasus|utc\+?4|gmt\+?4)\b",
+            r"\b(worldwide|anywhere|global remote|work from anywhere|caucasus|utc\+?4|gmt\+?4)\b",
             blob,
         )
     )
     if any(re.search(pat, blob) for pat in hard_region_locks) and not explicit_ge_or_worldwide:
         return {
             "contract_mode": "REGION_LOCKED",
+            "geo_eligibility": "Region Restricted",
             "georgia_eligible": False,
             "b2b_ready": False,
             "eligibility_note": "Residency or local work permit restriction detected",
         }
 
+    is_europe_scoped = bool(re.search(r"\b(emea|europe|cet|cest|eet|eu remote|europe remote)\b", blob)) and not explicit_ge_or_worldwide
     is_b2b_signal = bool(
         re.search(
             r"\b(b2b|contractor|freelance|independent contractor|consultant|eur|usd|worldwide|emea|europe|remote)\b",
@@ -760,9 +850,14 @@ def classify_georgia_b2b_suitability(
     ) or m_up in ("GLOBAL_REMOTE", "INT_REMOTE", "EU_REMOTE")
     return {
         "contract_mode": "REMOTE_B2B",
+        "geo_eligibility": "Europe Remote" if is_europe_scoped else "Global Remote",
         "georgia_eligible": True,
         "b2b_ready": is_b2b_signal,
-        "eligibility_note": "Remote B2B Eligible from Georgia (UTC+4 / Independent Contractor)",
+        "eligibility_note": (
+            "Europe / EMEA Remote B2B Eligible from Georgia (UTC+4)"
+            if is_europe_scoped
+            else "Global Remote B2B Eligible from Georgia (UTC+4 / Independent Contractor)"
+        ),
     }
 
 

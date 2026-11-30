@@ -69,6 +69,9 @@ interface DiscoveryFeedProps {
   candidateProfile: CandidateRoleHeaderInfo | null;
   visibleJobs: DbJobPosting[];
   profileUploaded: boolean;
+  requiresProfile?: boolean;
+  defaultPortals?: string[];
+  onOpenProfileVault?: () => void;
   isScraping: boolean;
   selectedPortalFilter: string;
   onSelectPortalFilter: (portal: string) => void;
@@ -172,6 +175,9 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
   candidateProfile,
   visibleJobs,
   profileUploaded,
+  requiresProfile,
+  defaultPortals = [],
+  onOpenProfileVault,
   isScraping,
   selectedPortalFilter,
   onSelectPortalFilter,
@@ -413,21 +419,84 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
     return g.charAt(0).toUpperCase() + g.slice(1);
   };
 
-  const portals = [
-    'ALL',
+  const FALLBACK_ALL_PORTALS = [
     'jobs.ge',
     'hr.ge',
-    'headhunter.ge',
     'hr.gov.ge',
+    'headhunter.ge',
+    'studentjob.ge',
+    'jobs.ss.ge',
+    'myjobs.ge',
+    'ge_direct_careers',
     'remotive.com',
     'himalayas.app',
     'remoteok.com',
+    'weworkremotely.com',
+    'wellfound.com',
     'djinni.co',
     'dou.ua',
     'justjoin.it',
     'greenhouse.io',
     'lever.co',
+    'ashbyhq.com',
+    'workable.com',
+    'smartrecruiters.com',
+    'recruitee.com',
+    'bamboohr.com',
   ];
+
+  const GEORGIAN_PORTAL_SET = new Set([
+    'jobs.ge',
+    'hr.ge',
+    'hr.gov.ge',
+    'headhunter.ge',
+    'studentjob.ge',
+    'jobs.ss.ge',
+    'myjobs.ge',
+    'ge_direct_careers',
+  ]);
+  const ATS_PORTAL_SET = new Set([
+    'greenhouse.io',
+    'lever.co',
+    'ashbyhq.com',
+    'workable.com',
+    'smartrecruiters.com',
+    'recruitee.com',
+    'bamboohr.com',
+  ]);
+
+  const discoveredPortalList = Array.from(
+    new Set([
+      ...defaultPortals,
+      ...sourceHealth.map((s) => s.portal),
+      ...(defaultPortals.length === 0 && sourceHealth.length === 0 ? FALLBACK_ALL_PORTALS : []),
+    ])
+  ).filter(Boolean);
+
+  const portalGroups = [
+    {
+      id: 'georgian' as const,
+      label: isKa ? 'საქართველო და სტუდენტური' : 'Georgian Local & Graduate',
+      items: discoveredPortalList.filter((p) => GEORGIAN_PORTAL_SET.has(p)),
+    },
+    {
+      id: 'remote' as const,
+      label: isKa ? 'საერთაშორისო დისტანციური' : 'International Remote',
+      items: discoveredPortalList.filter((p) => !GEORGIAN_PORTAL_SET.has(p) && !ATS_PORTAL_SET.has(p)),
+    },
+    {
+      id: 'ats' as const,
+      label: isKa ? 'გლობალური ATS პორტალები' : 'Global ATS Boards',
+      items: discoveredPortalList.filter((p) => ATS_PORTAL_SET.has(p)),
+    },
+  ].filter((g) => g.items.length > 0);
+
+  const [portalGroupTab, setPortalGroupTab] = useState<'all' | 'georgian' | 'remote' | 'ats'>('all');
+  const activeGroupPortals =
+    portalGroupTab === 'all'
+      ? discoveredPortalList
+      : portalGroups.find((g) => g.id === portalGroupTab)?.items || discoveredPortalList;
+  const needsProfileOnboarding = Boolean(requiresProfile) || !profileUploaded;
 
   return (
     <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl space-y-4">
@@ -1077,24 +1146,61 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
           </div>
         )}
 
-        {/* Portal Filter Chips */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-bold uppercase text-slate-300 mr-1">Portals:</span>
-          {portals.map((p) => (
+        {/* Grouped Dynamic Portal Filter Chips (23+ Portals) */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold uppercase text-slate-300 mr-1">
+              {isKa ? `პორტალები (${discoveredPortalList.length}):` : `Portals (${discoveredPortalList.length}):`}
+            </span>
             <button
-              key={p}
               type="button"
-              aria-pressed={selectedPortalFilter === p}
-              onClick={() => onSelectPortalFilter(p)}
-              className={`text-[11px] px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                selectedPortalFilter === p
+              onClick={() => {
+                setPortalGroupTab('all');
+                onSelectPortalFilter('ALL');
+              }}
+              aria-pressed={selectedPortalFilter === 'ALL' && portalGroupTab === 'all'}
+              className={`text-[11px] px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                selectedPortalFilter === 'ALL' && portalGroupTab === 'all'
                   ? 'bg-emerald-700 text-white'
                   : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
               }`}
             >
-              {p}
+              {isKa ? `ყველა (${discoveredPortalList.length})` : `ALL (${discoveredPortalList.length})`}
             </button>
-          ))}
+            {portalGroups.map((grp) => (
+              <button
+                key={grp.id}
+                type="button"
+                aria-pressed={portalGroupTab === grp.id}
+                onClick={() => setPortalGroupTab(grp.id)}
+                className={`text-[10px] px-2.5 py-1 rounded-lg font-semibold border transition-colors ${
+                  portalGroupTab === grp.id
+                    ? 'bg-indigo-700 text-white border-indigo-500'
+                    : 'bg-slate-950 text-slate-300 hover:text-white border-slate-800'
+                }`}
+              >
+                {grp.label} ({grp.items.length})
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeGroupPortals.map((p) => (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={selectedPortalFilter === p}
+                onClick={() => onSelectPortalFilter(selectedPortalFilter === p ? 'ALL' : p)}
+                className={`text-[11px] px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                  selectedPortalFilter === p
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1238,23 +1344,40 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
       )}
 
       {/* Empty State */}
-      {!isLoadingJobs && !jobsError && filteredDbJobs.length === 0 && (
-        <div className="text-xs text-slate-400 text-center py-8 border border-dashed border-slate-700 bg-slate-950/60 rounded-xl space-y-3">
-          {!profileUploaded ? (
+      {!isLoadingJobs && !jobsError && (needsProfileOnboarding || filteredDbJobs.length === 0) && (
+        <div className="text-xs text-slate-400 text-center py-8 px-4 border border-dashed border-slate-700 bg-slate-950/60 rounded-xl space-y-3">
+          {needsProfileOnboarding ? (
             <>
               <h4 className="text-sm font-bold text-white">
-                Upload your skills.md file to scan tailored live vacancies
+                {isKa
+                  ? 'ატვირთეთ თქვენი CV ან შეავსეთ პროფილი'
+                  : 'Upload your CV or complete your profile to unlock personalized vacancies'}
               </h4>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Your discovery feed adapts automatically to any domain. Upload <code className="text-emerald-300">skills.md</code> to discover Direct Matches, Adjacent Transferable Roles, and Public Sector vacancies.
+              <p className="text-xs text-slate-300 max-w-lg mx-auto leading-relaxed">
+                {isKa
+                  ? 'ატვირთეთ თქვენი CV ან შეავსეთ პროფილი, რომ AI-მ მოიძიოს ზუსტად თქვენს პროფესიაზე მორგებული ვაკანსიები (23+ ქართული და საერთაშორისო დისტანციური პორტალიდან).'
+                  : 'Upload your CV (.pdf, .docx, .md) or complete your Profile Vault so AI scans and ranks vacancies tailored strictly to your real profession across 23+ Georgian and international remote portals.'}
               </p>
-              <button
-                onClick={onUploadClick}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-bold shadow-md transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload skills.md Now</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={onUploadClick}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white text-xs font-bold shadow-md transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isKa ? 'CV-ის ატვირთვა (.pdf / .docx / .md)' : 'Upload CV Now'}</span>
+                </button>
+                {onOpenProfileVault && (
+                  <button
+                    type="button"
+                    onClick={onOpenProfileVault}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold transition-colors"
+                  >
+                    <Compass className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    <span>{isKa ? 'პროფილის საცავის გახსნა' : 'Open Profile Vault'}</span>
+                  </button>
+                )}
+              </div>
             </>
           ) : selectedPortalFilter !== 'ALL' ? (
             <div className="space-y-2 max-w-lg mx-auto">
@@ -1353,6 +1476,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
       )}
 
       {/* Cards Grid */}
+      {!needsProfileOnboarding && (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {filteredDbJobs.map((job) => {
           const isStaged = job.status === 'STAGED';
@@ -1453,23 +1577,27 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   </div>
                 )}
 
-                {job.contract_mode && (
+                {(job.geo_eligibility || job.contract_mode) && (
                   <div
                     title={job.eligibility_note || ''}
                     className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
-                      job.contract_mode === 'REMOTE_B2B'
-                        ? 'bg-teal-950/80 text-teal-200 border-teal-700/60'
-                        : job.contract_mode === 'GE_LOCAL'
+                      job.geo_eligibility === 'Georgia Local' || job.contract_mode === 'GE_LOCAL'
                         ? 'bg-emerald-950/80 text-emerald-200 border-emerald-700/60'
+                        : job.geo_eligibility === 'Europe Remote'
+                        ? 'bg-sky-950/80 text-sky-200 border-sky-700/60'
+                        : job.contract_mode === 'REMOTE_B2B' || job.geo_eligibility === 'Global Remote'
+                        ? 'bg-teal-950/80 text-teal-200 border-teal-700/60'
                         : 'bg-amber-950/70 text-amber-200 border-amber-700/60'
                     }`}
                   >
                     <span>
-                      {job.contract_mode === 'REMOTE_B2B'
-                        ? 'Global B2B (1% Tax Eligible)'
-                        : job.contract_mode === 'GE_LOCAL'
-                        ? 'Georgia Market'
-                        : 'Region Check Needed'}
+                      {job.geo_eligibility === 'Georgia Local' || job.contract_mode === 'GE_LOCAL'
+                        ? isKa ? '🇬🇪 საქართველო (ადგილობრივი)' : 'Georgia Local'
+                        : job.geo_eligibility === 'Europe Remote'
+                        ? isKa ? '🇪🇺 ევროპა (დისტანციური B2B)' : 'Europe Remote'
+                        : job.contract_mode === 'REMOTE_B2B' || job.geo_eligibility === 'Global Remote'
+                        ? isKa ? '🌍 გლობალური დისტანციური (1% B2B)' : 'Global Remote (B2B)'
+                        : isKa ? '⚠ რეგიონული შეზღუდვა' : 'Region Check Needed'}
                     </span>
                   </div>
                 )}
@@ -1774,9 +1902,10 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
           );
         })}
       </div>
+      )}
 
       {/* Server-Side Pagination Bar */}
-      {onPageChange && (totalJobs ?? filteredDbJobs.length) > 0 && (
+      {!needsProfileOnboarding && onPageChange && (totalJobs ?? filteredDbJobs.length) > 0 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-3 border-t border-slate-800/80 text-xs">
           <span className="text-slate-400">
             Page <strong className="text-white">{page}</strong> of <strong className="text-white">{totalPages}</strong> &bull;{' '}

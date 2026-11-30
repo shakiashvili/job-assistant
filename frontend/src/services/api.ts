@@ -108,17 +108,81 @@ export async function refreshAccessToken(): Promise<boolean> {
   return inFlightRefresh;
 }
 
-/** Fetch wrapper with automatic Bearer injection and single-flight 401 refresh retry. */
+const DEFAULT_READ_TIMEOUT_MS = 15000;
+const AI_OPERATION_TIMEOUT_MS = 60000;
+const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
+
+function isLongRunningUrl(url: string): boolean {
+  return /\/(audit|prepare-interview|mock-answer|generate-action-plan|optimize-linkedin|ai-optimize|generate-edition|import-preview|translate-ka|scrape|send-digest|generate-answers|generate-outreach|b2b\/proposal)/.test(
+    url
+  );
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+/** Fetch wrapper with automatic Bearer injection, timeout, GET backoff retries, and single-flight 401 refresh retry. */
 export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const withAuth = (token: string | null): Headers => {
     const h = new Headers(init.headers || {});
     if (token) h.set('Authorization', `Bearer ${token}`);
     return h;
   };
-  let res = await fetch(url, { ...init, headers: withAuth(memoryAccessToken) });
+  const method = (init.method || 'GET').toUpperCase();
+  const isIdempotentRead = method === 'GET' || method === 'HEAD';
+  const timeoutMs = isLongRunningUrl(url) || !isIdempotentRead ? AI_OPERATION_TIMEOUT_MS : DEFAULT_READ_TIMEOUT_MS;
+  const maxAttempts = isIdempotentRead ? 3 : 1;
+
+  const executeAttempt = async (token: string | null): Promise<Response> => {
+    const baseDelayMs = import.meta.env.MODE === 'test' ? 10 : 400;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const res = await fetchWithTimeout(url, { ...init, headers: withAuth(token) }, timeoutMs);
+        if (isIdempotentRead && RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, baseDelayMs * Math.pow(2, attempt)));
+          continue;
+        }
+        return res;
+      } catch (err: any) {
+        if (init.signal?.aborted) throw err;
+        lastError = err;
+        if (isIdempotentRead && attempt < maxAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, baseDelayMs * Math.pow(2, attempt)));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastError;
+  };
+
+  let res = await executeAttempt(memoryAccessToken);
   if (res.status === 401 && !url.includes('/auth/refresh') && !url.includes('/auth/login')) {
     if (await refreshAccessToken()) {
-      res = await fetch(url, { ...init, headers: withAuth(memoryAccessToken) });
+      res = await executeAttempt(memoryAccessToken);
     } else {
       logoutUser();
       window.dispatchEvent(new Event('talentflow:auth-expired'));
@@ -425,7 +489,7 @@ export const generateCvEdition = (params: {
   target_company?: string;
   job_description?: string;
   job_url?: string;
-  cv_language?: 'en' | 'ka';
+  cv_language?: 'en' | 'ka' | 'auto';
   include_letters?: boolean;
 }): Promise<{
   status: string;
@@ -765,8 +829,12 @@ export const updateInterviewNotes = (appId: string, roundId: number, notes: stri
 export const fetchActionPlans = (): Promise<SkillActionPlan[]> =>
   apiJson('/action-plans', { errorMessage: 'Failed to load action plans' });
 
-export const generateActionPlans = (): Promise<SkillActionPlan[]> =>
-  apiJson('/profile/generate-action-plan', { method: 'POST', errorMessage: 'Failed to generate action plans' });
+export const generateActionPlans = (language: 'en' | 'ka' = 'en'): Promise<SkillActionPlan[]> =>
+  apiJson('/profile/generate-action-plan', {
+    method: 'POST',
+    body: { language },
+    errorMessage: 'Failed to generate action plans',
+  });
 
 export const addSkillToActionPlan = (
   skillName: string,

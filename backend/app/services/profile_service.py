@@ -51,6 +51,7 @@ class ParsedCandidateProfileSchema(BaseModel):
     target_seniority_label: str = "Entry-Level / Junior"
     seniority_level: str = "JUNIOR"
     target_industry: str = "general_professional"
+    academic_industry: Optional[str] = None
     parsed_skills: ExtractedSkillsTaxonomy = Field(default_factory=ExtractedSkillsTaxonomy)
 
 
@@ -267,6 +268,42 @@ class ProfileService:
         education_entries: List[Dict[str, Any]] = list(md_parsed.get("education") or [])
         projects_entries: List[Dict[str, Any]] = list(md_parsed.get("projects") or [])
         courses_certs: List[str] = list(md_parsed.get("certifications") or [])
+
+        # Detect secondary academic_industry from education/university lines (supports dual-track students like Sales + TSMU Medical/Rehab)
+        edu_text_blob = " ".join(
+            " ".join(
+                str(e.get(k) or "")
+                for k in ("degree", "institution", "faculty", "field_of_study", "focus")
+            )
+            for e in education_entries
+            if isinstance(e, dict)
+        ).lower()
+        # Also scan Georgian university/education lines in raw markdown if education parser didn't structure them
+        for raw_ln in text.splitlines():
+            ln_low = raw_ln.lower()
+            if any(k in ln_low for k in ("თსსუ", "თსუ", "უნივერსიტეტ", "ფაკულტეტ", "ბაკალავრ", "მაგისტრ", "university", "faculty", "bachelor", "master", "რეაბილიტაცი", "ფიზიკური მედიცინ")):
+                edu_text_blob += " " + ln_low
+
+        academic_industry: Optional[str] = None
+        if edu_text_blob.strip():
+            best_ac_score = 0
+            for dom in _DOMAIN_PROFILE_CATALOG:
+                if dom["target_industry"] == target_industry:
+                    continue
+                ac_score = sum(
+                    2 for sig in dom["signals"]
+                    if (bool(re.search(r"\b" + re.escape(sig) + r"\b", edu_text_blob)) if len(sig) <= 2 else (sig in edu_text_blob))
+                )
+                if ac_score > best_ac_score:
+                    best_ac_score = ac_score
+                    academic_industry = dom["target_industry"]
+            if best_ac_score < 2:
+                academic_industry = None
+            elif academic_industry == "healthcare_hospital" and target_industry == "sales_bd":
+                if "Medical / Pharma Representative" not in adjacent_roles:
+                    adjacent_roles = ["Medical / Pharma Representative", *adjacent_roles][:5]
+                if "Rehabilitation / Clinic Intern" not in adjacent_roles:
+                    adjacent_roles.append("Rehabilitation / Clinic Intern")
         spoken_lang_strs: List[str] = [
             f"{l['language']} ({l['proficiency']})" if l.get("proficiency") else l["language"]
             for l in filter_spoken_language_entries(
@@ -430,6 +467,8 @@ CRITICAL INSTRUCTIONS:
                 gem_parsed.verified_skills = list(dict.fromkeys(gem_parsed.verified_skills + gem_parsed.parsed_skills.all_skills))
                 if not gem_parsed.adjacent_roles:
                     gem_parsed.adjacent_roles = adjacent_roles
+                if academic_industry and not gem_parsed.academic_industry:
+                    gem_parsed.academic_industry = academic_industry
                 return gem_parsed
 
         return ParsedCandidateProfileSchema(
@@ -452,6 +491,7 @@ CRITICAL INSTRUCTIONS:
             target_seniority_label=target_seniority_label,
             seniority_level=seniority_level,
             target_industry=target_industry,
+            academic_industry=academic_industry,
             parsed_skills=ExtractedSkillsTaxonomy(
                 qa_automation=taxonomy_dict.get("qa_automation", []),
                 manual_qa=taxonomy_dict.get("manual_qa", []),
@@ -509,6 +549,7 @@ CRITICAL INSTRUCTIONS:
         skills_payload["target_seniority_label"] = extracted.target_seniority_label
         skills_payload["seniority_level"] = extracted.seniority_level
         skills_payload["target_industry"] = extracted.target_industry
+        skills_payload["academic_industry"] = extracted.academic_industry
         skills_payload["detected_industry"] = extracted.detected_industry
         skills_payload["primary_role"] = extracted.primary_role
         skills_payload["adjacent_roles"] = extracted.adjacent_roles
