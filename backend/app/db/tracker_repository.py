@@ -139,12 +139,12 @@ class TrackerRepository:
             rejection_stage=app_tracker.rejection_stage if app_tracker else None,
             rejection_reason=app_tracker.rejection_reason if app_tracker else None,
             offer_details=app_tracker.offer_details if app_tracker else None,
-            cover_letter_text=rec.cover_letter_text or rec.cover_letter or None,
+            cover_letter_text=rec.cover_letter or rec.cover_letter_text or None,
             variant_used="tailored",
             applied_date=rec.applied_at.strftime("%Y-%m-%d") if rec.applied_at else None,
             updated_at=rec.updated_at.isoformat() if rec.updated_at else None,
             outcome=rec.outcome,
-            notes=rec.cover_letter_text or (job.match_rationale if job else ""),
+            notes=rec.interview_notes if rec.interview_notes is not None else (rec.cover_letter_text or (job.match_rationale if job else "")),
         )
 
     def _reconcile_orphaned_trackers(self, session: Session, user_id: int) -> None:
@@ -535,6 +535,7 @@ class TrackerRepository:
 
             submitted_statuses = {"SUBMITTED", "APPLIED", "HR_SCREEN", "TECH_INTERVIEW", "FINAL_INTERVIEW", "OFFER", "REJECTED"}
             applied_ts = utc_now() if db_status in submitted_statuses else None
+            parsed_create_idt = self._parse_interview_dt(item_in.interview_date)
             rec = ApplicationRecord(
                 user_id=user_id,
                 job_id=job.id,
@@ -542,12 +543,14 @@ class TrackerRepository:
                 cv_pdf_path=item_in.cv_pdf_url or "",
                 custom_cv_path=item_in.cv_pdf_url or "",
                 cv_version_id=item_in.cv_version_id,
-                cover_letter=item_in.cover_letter_text or item_in.notes or "",
-                cover_letter_text=item_in.notes or item_in.cover_letter_text or "",
+                cover_letter=item_in.cover_letter_text or "",
+                cover_letter_text=item_in.cover_letter_text or "",
+                interview_notes=item_in.notes if item_in.notes is not None else None,
                 submitted_salary=item_in.salary_expected,
                 salary_offered=item_in.salary_offered,
                 recruiter_name=item_in.recruiter_name,
                 recruiter_email=item_in.recruiter_email,
+                interview_date=parsed_create_idt,
                 follow_up_date=item_in.follow_up_date,
                 outcome=item_in.outcome,
                 submission_status=db_status,
@@ -601,7 +604,8 @@ class TrackerRepository:
                     recruiter_email=item_in.recruiter_email,
                     follow_up_date=item_in.follow_up_date,
                     cv_pdf_path=item_in.cv_pdf_url,
-                    cover_letter_text=item_in.cover_letter_text or item_in.notes,
+                    cv_version_id=item_in.cv_version_id,
+                    cover_letter_text=item_in.cover_letter_text,
                     jd_snapshot={
                         "job_id": job.id,
                         "portal": job.portal,
@@ -628,6 +632,29 @@ class TrackerRepository:
             session.commit()
             session.refresh(rec)
             return self._record_to_item(rec, job, app_t)
+
+    @staticmethod
+    def _parse_interview_dt(raw_val: Optional[str]):
+        if not raw_val:
+            return None
+        raw_idt = str(raw_val).strip()
+        if not raw_idt:
+            return None
+        from datetime import datetime
+
+        parsed_idt = None
+        try:
+            parsed_idt = datetime.fromisoformat(raw_idt.replace("Z", "+00:00"))
+        except ValueError:
+            for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+                try:
+                    parsed_idt = datetime.strptime(raw_idt[:19], fmt)
+                    break
+                except ValueError:
+                    continue
+        if parsed_idt is not None and parsed_idt.tzinfo is None:
+            parsed_idt = parsed_idt.replace(tzinfo=UTC)
+        return parsed_idt
 
     def update(
         self,
@@ -692,7 +719,7 @@ class TrackerRepository:
                 if app_t:
                     app_t.status = rec.submission_status
             if item_update.notes is not None:
-                rec.cover_letter_text = item_update.notes
+                rec.interview_notes = item_update.notes
             if item_update.cover_letter_text is not None:
                 rec.cover_letter_text = item_update.cover_letter_text
                 rec.cover_letter = item_update.cover_letter_text
@@ -714,20 +741,8 @@ class TrackerRepository:
             if item_update.interview_date is not None:
                 raw_idt = str(item_update.interview_date).strip()
                 if raw_idt:
-                    from datetime import datetime
-                    parsed_idt = None
-                    try:
-                        parsed_idt = datetime.fromisoformat(raw_idt.replace("Z", "+00:00"))
-                    except ValueError:
-                        for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
-                            try:
-                                parsed_idt = datetime.strptime(raw_idt[:19], fmt)
-                                break
-                            except ValueError:
-                                continue
+                    parsed_idt = self._parse_interview_dt(raw_idt)
                     if parsed_idt is not None:
-                        if parsed_idt.tzinfo is None:
-                            parsed_idt = parsed_idt.replace(tzinfo=UTC)
                         rec.interview_date = parsed_idt
                 else:
                     rec.interview_date = None

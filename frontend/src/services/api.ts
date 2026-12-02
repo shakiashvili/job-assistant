@@ -1194,13 +1194,19 @@ export const reviewAssessmentDraft = (
 
 export const syncAssessmentCalendar = (
   appId: string,
-  taskId: number
-): Promise<{ message?: string; html_link?: string; google_calendar_template_url?: string }> =>
-  apiJson(`/applications/${encodeURIComponent(appId)}/assessments/${taskId}/calendar-sync`, {
-    method: 'POST',
-    body: {},
-    errorMessage: 'Failed to sync assessment deadline to Google Calendar',
-  });
+  taskId: number,
+  timeZone?: string
+): Promise<{ message?: string; html_link?: string; google_calendar_template_url?: string }> => {
+  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi';
+  return apiJson(
+    `/applications/${encodeURIComponent(appId)}/assessments/${taskId}/calendar-sync?time_zone=${encodeURIComponent(tz)}`,
+    {
+      method: 'POST',
+      body: {},
+      errorMessage: 'Failed to sync assessment deadline to Google Calendar',
+    }
+  );
+};
 
 export const fetchNetworkingContacts = (): Promise<import('../types').NetworkingContactItem[]> =>
   apiJson('/contacts', { fallbackValue: [] });

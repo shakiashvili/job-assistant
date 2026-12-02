@@ -660,6 +660,7 @@ def download_application_calendar_ics(
     app_id: str,
     kind: str = "interview",
     duration_minutes: int = 45,
+    time_zone: str = Query(default="Asia/Tbilisi", max_length=64),
     current_user: User = Depends(get_current_user),
 ):
     """Downloads a universal RFC 5545 .ics calendar invite (Google Calendar / Apple / Outlook) with reminders."""
@@ -694,6 +695,7 @@ def download_application_calendar_ics(
         start_iso=start_iso,
         duration_minutes=dur,
         uid_seed=f"app-{app_id}-{kind}",
+        time_zone=time_zone,
     )
     return Response(
         content=ics_body.encode("utf-8"),
@@ -800,7 +802,11 @@ def scan_gmail_status_suggestions(
     messages = (
         body.messages
         if body.messages is not None
-        else fetch_recent_gmail_messages(current_user.gmail_oauth_token, max_results=body.max_results)
+        else fetch_recent_gmail_messages(
+            current_user.gmail_oauth_token,
+            max_results=body.max_results,
+            user=current_user,
+        )
     )
     suggestions = build_status_suggestions(apps, messages)
     return {

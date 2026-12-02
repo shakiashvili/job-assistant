@@ -30,6 +30,10 @@ from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
 from .scrapers.base_scraper import classify_georgia_b2b_suitability
 from .telegram_service import escape_telegram_html, telegram_service
+from .url_dedup import (
+    canonical_company_title_key as _norm_company_title_key,
+    canonical_job_url_key as _norm_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +73,6 @@ def get_local_digest_date(now_utc: Optional[datetime] = None, tz_name: Optional[
     except ZoneInfoNotFoundError:
         local_dt = base + timedelta(hours=4)
     return local_dt.strftime("%Y-%m-%d")
-
-
-from .url_dedup import (
-    canonical_company_title_key as _norm_company_title_key,
-    canonical_job_url_key as _norm_url,
-)
 
 
 def _job_matches_saved_filter(

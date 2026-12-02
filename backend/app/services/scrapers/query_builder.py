@@ -23,6 +23,7 @@ class SearchQueryPackage(BaseModel):
     justjoin_url: Optional[str] = None
     linkedin_urls: List[str] = Field(default_factory=list)
     linkedin_boolean_queries: List[Dict[str, Any]] = Field(default_factory=list)
+    xray_queries: List[Dict[str, Any]] = Field(default_factory=list)
     domain_keywords: List[str] = Field(default_factory=list)
     adjacent_keywords: List[str] = Field(default_factory=list)
     search_queries_en: List[str] = Field(default_factory=list)
@@ -75,11 +76,14 @@ def build_linkedin_boolean_searches(
         if len(role_candidates) >= 4:
             break
 
-    # For genuine junior QA candidates, explicitly include Junior QA & QA Engineer terms
-    if target_industry == "qa_tech" and cap_exp <= 2.5:
-        for qa_term in ("Junior QA", "QA Engineer", "Junior QA Engineer", "QA Automation"):
-            if qa_term.lower() not in {x.lower() for x in role_candidates}:
-                role_candidates.insert(0, qa_term)
+    # For early-career candidates of ANY profession, include a clean "Junior <role>" variant
+    # without hardcoding any single domain.
+    if cap_exp <= 2.5 and role_candidates:
+        lead_role = role_candidates[0]
+        if not _re.search(r"\b(junior|jr\.?|entry|intern|trainee)\b", lead_role, _re.I):
+            jr_variant = f"Junior {lead_role}"
+            if jr_variant.lower() not in {x.lower() for x in role_candidates}:
+                role_candidates.insert(0, jr_variant)
         role_candidates = role_candidates[:4]
 
     if not role_candidates:
@@ -179,6 +183,74 @@ def build_linkedin_boolean_searches(
             urls.append(search_url)
 
     return queries, urls
+
+
+def build_xray_search_queries(
+    *,
+    primary_role: str,
+    ai_queries_en: List[str],
+    remote_int: List[str],
+    ai_negative_kw: List[str],
+    cap_exp: float,
+) -> List[Dict[str, Any]]:
+    """
+    Constructs Google X-Ray Boolean search queries targeting LinkedIn Jobs and public ATS boards
+    (Greenhouse, Lever, Ashby) for Remote / B2B / Contract / Part-Time roles across ANY profession.
+    """
+    import re as _re
+
+    terms: List[str] = []
+    for raw in list(ai_queries_en or []) + [primary_role] + list(remote_int or []):
+        base = _re.sub(r"\([^)]*\)", "", str(raw or "")).strip(" -–—/|")
+        if base and _re.search(r"[A-Za-z]", base) and base.lower() not in {t.lower() for t in terms}:
+            terms.append(base)
+        if len(terms) >= 3:
+            break
+    if not terms:
+        return []
+
+    role_clause = " OR ".join(q for q in (_quote_bool_term(t) for t in terms) if q)
+    excl_terms: List[str] = []
+    if cap_exp <= 2.5 and not any(w in " ".join(terms).lower() for w in ("senior", "lead", "principal", "director")):
+        excl_terms.extend(["Senior", "Lead", "Principal", "Director"])
+    for nkw in (ai_negative_kw or [])[:3]:
+        clean = str(nkw or "").strip()
+        if clean and _re.search(r"[A-Za-z]", clean) and clean.lower() not in {e.lower() for e in excl_terms}:
+            excl_terms.append(clean)
+    neg_clause = " " + " ".join(f"-{_quote_bool_term(t)}" for t in excl_terms[:5]) if excl_terms else ""
+
+    targets = [
+        (
+            "xray_linkedin_remote_b2b",
+            "X-Ray: LinkedIn Jobs (Remote / B2B / Contractor)",
+            'site:linkedin.com/jobs/view ({roles}) ("remote" OR "EMEA" OR "Europe") ("B2B" OR "contractor" OR "contract" OR "part-time"){neg}',
+        ),
+        (
+            "xray_greenhouse_remote",
+            "X-Ray: Greenhouse ATS Boards (Remote)",
+            'site:boards.greenhouse.io ({roles}) ("remote" OR "EMEA" OR "worldwide"){neg}',
+        ),
+        (
+            "xray_lever_remote",
+            "X-Ray: Lever ATS Boards (Remote)",
+            'site:jobs.lever.co ({roles}) ("remote" OR "EMEA" OR "contractor"){neg}',
+        ),
+        (
+            "xray_ashby_remote",
+            "X-Ray: Ashby ATS Boards (Remote)",
+            'site:jobs.ashbyhq.com ({roles}) ("remote" OR "EMEA" OR "worldwide"){neg}',
+        ),
+    ]
+    out: List[Dict[str, Any]] = []
+    for qid, label, tmpl in targets:
+        q_str = tmpl.format(roles=role_clause, neg=neg_clause).strip()
+        out.append({
+            "id": qid,
+            "label": label,
+            "xray_query": q_str,
+            "search_url": f"https://www.google.com/search?q={quote_plus(q_str)}",
+        })
+    return out
 
 
 _DOMAIN_QUERY_TEMPLATES: Dict[str, Dict[str, Any]] = DOMAIN_QUERY_TEMPLATES
@@ -351,7 +423,7 @@ def build_search_queries(
     djinni_exp_url = None
     if djinni_kw:
         if djinni_kw.startswith("kw:"):
-            djinni_url = f"https://djinni.co/jobs/?keywords={quote_plus(djinni_kw[3:])}&employment=remote"
+            djinni_url = f"https://djinni.co/jobs/?all_keywords={quote_plus(djinni_kw[3:])}&employment=remote"
         else:
             djinni_url = f"https://djinni.co/jobs/?primary_keyword={quote_plus(djinni_kw)}&employment=remote"
         if cap_exp <= 1.2:
@@ -384,6 +456,13 @@ def build_search_queries(
         ai_negative_kw=ai_negative_kw,
         cap_exp=cap_exp,
     )
+    xray_queries = build_xray_search_queries(
+        primary_role=primary_role,
+        ai_queries_en=ai_queries_en,
+        remote_int=remote_int,
+        ai_negative_kw=ai_negative_kw,
+        cap_exp=cap_exp,
+    )
 
     pkg = SearchQueryPackage(
         target_role=primary_role,
@@ -401,6 +480,7 @@ def build_search_queries(
         justjoin_url=justjoin_url,
         linkedin_urls=linkedin_urls,
         linkedin_boolean_queries=linkedin_boolean_queries,
+        xray_queries=xray_queries,
         domain_keywords=domain_kw,
         adjacent_keywords=adjacent_kw,
         search_queries_en=ai_queries_en or remote_int,

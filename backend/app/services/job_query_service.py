@@ -4,7 +4,6 @@ from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from fastapi import Query
 from sqlalchemy import String, case, cast, func
-from sqlalchemy import select as sa_select
 from sqlmodel import Session, and_, col, or_, select
 
 from ..db.database import engine, init_db
@@ -17,6 +16,7 @@ from .matching.gates import build_vacancy_gaps, run_gate_pipeline
 from .salary_service import salary_service
 from .scrapers.base_scraper import classify_georgia_b2b_suitability, sanitize_company_name
 from .scrapers.scraper_orchestrator import scraper_orchestrator
+from .url_dedup import cluster_cross_portal_jobs
 
 _DJINNI_FIRE_RE = re.compile(r"🔥\s*|\s*⚡\s*")
 _DJINNI_RESPONDS_RE = re.compile(r"\bResponds\s+to\s+\d+%.*$", re.I)
@@ -191,13 +191,32 @@ def _add_location_and_scope_conds(conds: List[Any], f: JobFilters, user_id: Opti
     if f.experience_level and f.experience_level.strip().lower() not in ("all", ""):
         conds.append(_or_title_desc(EXPERIENCE_PATTERNS.get(f.experience_level.strip().lower(), [f.experience_level.strip().lower()])))
     if f.employment_type and f.employment_type.strip().lower() not in ("all", ""):
-        conds.append(_or_title_desc(EMPLOYMENT_PATTERNS.get(f.employment_type.strip().lower(), [f.employment_type.strip().lower()])))
+        et_key = f.employment_type.strip().lower()
+        et_col_map = {
+            "full_time": "FULL_TIME",
+            "part_time": "PART_TIME",
+            "contract": "CONTRACT_B2B",
+            "contract_b2b": "CONTRACT_B2B",
+            "b2b": "CONTRACT_B2B",
+            "internship": "INTERNSHIP",
+        }
+        et_patterns = EMPLOYMENT_PATTERNS.get(et_key, [et_key])
+        if et_key in et_col_map:
+            conds.append(or_(col(JobPosting.employment_type) == et_col_map[et_key], _or_title_desc(et_patterns)))
+        else:
+            conds.append(_or_title_desc(et_patterns))
     if f.only_saved and user_id is not None:
         conds.append(col(JobPosting.id).in_(select(SavedJob.job_posting_id).where(col(SavedJob.user_id) == user_id)))
     if f.only_new and user_id is not None:
         conds.append(col(JobPosting.id).not_in(select(ApplicationRecord.job_posting_id).where(col(ApplicationRecord.user_id) == user_id, col(ApplicationRecord.job_posting_id).is_not(None))))
     if f.b2b_only:
-        conds.append(or_(col(JobPosting.portal).in_(B2B_PORTALS), col(JobPosting.market).in_(["GLOBAL_REMOTE", "INT_REMOTE", "EU_REMOTE"])))
+        conds.append(
+            or_(
+                col(JobPosting.portal).in_(B2B_PORTALS),
+                col(JobPosting.market).in_(["GLOBAL_REMOTE", "INT_REMOTE", "EU_REMOTE"]),
+                col(JobPosting.employment_type) == "CONTRACT_B2B",
+            )
+        )
     if f.posted_within_days is not None:
         conds.append(func.coalesce(col(JobPosting.published_at), col(JobPosting.scraped_at)) >= utc_now() - timedelta(days=f.posted_within_days))
 
@@ -548,13 +567,6 @@ def _query_geo_eligible(
     }
 
 
-from .url_dedup import (
-    canonical_job_url_key as _canonical_job_url_key,
-    canonical_company_title_key as _canonical_company_title_key,
-    cluster_cross_portal_jobs,
-)
-
-
 def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_ready_fn: Any) -> Dict[str, Any]:
     """
     Executes user-scoped paginated job discovery with single-pipeline architecture:
@@ -582,7 +594,6 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
         use_um = uid is not None
         score_col: Any = col(UserJobMatch.suitability_score) if use_um else col(JobPosting.suitability_score)
         status_col: Any = col(UserJobMatch.status) if use_um else col(JobPosting.status)
-        tier_col: Any = col(UserJobMatch.match_tier) if use_um else col(JobPosting.match_tier)
         join_cond = and_(col(UserJobMatch.job_posting_id) == col(JobPosting.id), col(UserJobMatch.user_id) == uid)
 
         parsed_skills = _resolve_parsed_skills(profile)

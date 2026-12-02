@@ -131,11 +131,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
     if (mode === 'register') {
       if (password !== confirmPassword) {
-        setError('Passwords do not match. Please verify both password fields.');
+        setError(
+          isKa
+            ? 'პაროლები არ ემთხვევა. გთხოვთ გადაამოწმოთ ორივე ველი.'
+            : 'Passwords do not match. Please verify both password fields.'
+        );
         return;
       }
       if (new TextEncoder().encode(password).length > 72) {
-        setError('Password must not exceed 72 UTF-8 bytes.');
+        setError(
+          isKa
+            ? 'პაროლი არ უნდა აღემატებოდეს 72 UTF-8 ბაიტს.'
+            : 'Password must not exceed 72 UTF-8 bytes.'
+        );
         return;
       }
     }
@@ -234,11 +242,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                   onClick={() => {
                     setMode('login');
                     setError(null);
-                    setInfoMsg('Switched to Sign In. Enter your password or switch to Email OTP.');
+                    setInfoMsg(
+                      isKa
+                        ? 'გადართულია შესვლის რეჟიმზე. შეიყვანეთ პაროლი ან აირჩიეთ ელფოსტის კოდი.'
+                        : 'Switched to Sign In. Enter your password or switch to Email OTP.'
+                    );
                   }}
                   className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-500 text-white font-semibold text-[11px] transition-colors"
                 >
-                  Switch to Sign In &rarr;
+                  {isKa ? 'შესვლაზე გადასვლა' : 'Switch to Sign In'} &rarr;
                 </button>
                 <button
                   type="button"
@@ -249,7 +261,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                   }}
                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px] transition-colors"
                 >
-                  Use Email OTP
+                  {isKa ? 'ელფოსტის კოდით შესვლა' : 'Use Email OTP'}
                 </button>
               </div>
             )}
@@ -264,7 +276,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                   }}
                   className="px-2.5 py-1 rounded-lg bg-emerald-700/20 hover:bg-emerald-700/30 border border-emerald-500/40 text-emerald-300 font-semibold text-[11px] transition-colors"
                 >
-                  New user? Create Account &rarr;
+                  {isKa ? 'ახალი მომხმარებელი? შექმენით ანგარიში' : 'New user? Create Account'} &rarr;
                 </button>
               </div>
             )}
@@ -321,7 +333,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
             <form onSubmit={handleSendOtp} className="space-y-4">
               <div>
                 <label htmlFor="auth-otp-email" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                  Your Email Address
+                  {isKa ? 'თქვენი ელფოსტა' : 'Your Email Address'}
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
@@ -336,7 +348,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                   />
                 </div>
                 <p className="text-[11px] text-slate-300 mt-1.5">
-                  We will send a 6-digit verification code to your inbox. No password needed.
+                  {isKa
+                    ? 'ელფოსტაზე გამოგიგზავნით 6-ნიშნა დამადასტურებელ კოდს. პაროლი არ არის საჭირო.'
+                    : 'We will send a 6-digit verification code to your inbox. No password needed.'}
                 </p>
               </div>
 
@@ -345,7 +359,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                 disabled={loading || !email}
                 className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-400 hover:to-teal-500 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all disabled:opacity-50"
               >
-                <span>{loading ? 'Sending Verification Code...' : 'Send One-Time Code'}</span>
+                <span>
+                  {loading
+                    ? isKa ? 'კოდი იგზავნება...' : 'Sending Verification Code...'
+                    : isKa ? 'ერთჯერადი კოდის გაგზავნა' : 'Send One-Time Code'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -402,14 +420,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label htmlFor="auth-otp-code" className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Enter 6-Digit Code
+                  {isKa ? 'შეიყვანეთ 6-ნიშნა კოდი' : 'Enter 6-Digit Code'}
                 </label>
                 <button
                   type="button"
                   onClick={() => setOtpStep('request')}
                   className="text-[11px] text-emerald-300 hover:underline"
                 >
-                  Change Email
+                  {isKa ? 'ელფოსტის შეცვლა' : 'Change Email'}
                 </button>
               </div>
               <div className="relative">
@@ -426,7 +444,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                 />
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5 text-center">
-                Enter the code sent to <strong className="text-white">{email}</strong> (valid for 10 min)
+                {isKa ? (
+                  <>შეიყვანეთ <strong className="text-white">{email}</strong>-ზე გაგზავნილი კოდი (მოქმედებს 10 წთ)</>
+                ) : (
+                  <>Enter the code sent to <strong className="text-white">{email}</strong> (valid for 10 min)</>
+                )}
               </p>
             </div>
 
@@ -435,7 +457,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
               disabled={loading || otpCode.length !== 6}
               className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-700 hover:to-teal-500 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all mt-4 disabled:opacity-50"
             >
-              <span>{loading ? 'Verifying Code...' : 'Verify & Sign In'}</span>
+              <span>
+                {loading
+                  ? isKa ? 'კოდი მოწმდება...' : 'Verifying Code...'
+                  : isKa ? 'დადასტურება და შესვლა' : 'Verify & Sign In'}
+              </span>
               <CheckCircle2 className="w-4 h-4" />
             </button>
 
@@ -446,7 +472,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                 disabled={loading}
                 className="text-[11px] text-slate-400 hover:text-emerald-300 underline"
               >
-                Resend code
+                {isKa ? 'კოდის ხელახლა გაგზავნა' : 'Resend code'}
               </button>
             </div>
           </form>
@@ -458,7 +484,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
             {mode === 'register' && (
               <div>
                 <label htmlFor="auth-full-name" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                  Full Name
+                  {isKa ? 'სახელი და გვარი' : 'Full Name'}
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
@@ -468,7 +494,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Your Full Name"
+                    placeholder={isKa ? 'თქვენი სახელი და გვარი' : 'Your Full Name'}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400"
                   />
                 </div>
@@ -477,7 +503,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
             <div>
               <label htmlFor="auth-email-input" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                Email Address
+                {isKa ? 'ელფოსტა' : 'Email Address'}
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
@@ -495,7 +521,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
             <div>
               <label htmlFor="auth-password-input" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                Password {mode === 'register' && <span className="text-slate-300 font-normal">(min 8 characters)</span>}
+                {isKa ? 'პაროლი' : 'Password'}{' '}
+                {mode === 'register' && (
+                  <span className="text-slate-300 font-normal">
+                    {isKa ? '(მინ. 8 სიმბოლო)' : '(min 8 characters)'}
+                  </span>
+                )}
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
@@ -515,7 +546,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
             {mode === 'register' && (
               <div>
                 <label htmlFor="auth-confirm-password" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                  Confirm Password
+                  {isKa ? 'გაიმეორეთ პაროლი' : 'Confirm Password'}
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" aria-hidden="true" />
@@ -538,7 +569,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
               disabled={loading}
               className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-400 hover:to-teal-500 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all mt-6 disabled:opacity-50"
             >
-              <span>{loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Account'}</span>
+              <span>
+                {loading
+                  ? isKa ? 'მიმდინარეობს შესვლა...' : 'Authenticating...'
+                  : mode === 'login'
+                  ? isKa ? 'შესვლა' : 'Sign In'
+                  : isKa ? 'ანგარიშის შექმნა' : 'Create Account'}
+              </span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </form>
@@ -546,7 +583,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
         <div className="mt-4 text-center">
           <p className="text-[11px] text-slate-300">
-            Protected with bcrypt hashing, HS256 tokens &amp; rate-limited brute force protection.
+            {isKa
+              ? 'დაცულია bcrypt ჰეშირებით, HS256 ტოკენებით და brute-force შეზღუდვით.'
+              : 'Protected with bcrypt hashing, HS256 tokens & rate-limited brute force protection.'}
           </p>
         </div>
       </div>

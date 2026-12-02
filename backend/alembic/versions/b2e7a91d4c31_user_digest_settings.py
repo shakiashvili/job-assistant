@@ -46,6 +46,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     cols = _existing_columns("users")
-    for col_name in ("digest_language", "digest_min_score", "digest_channels"):
-        if col_name in cols:
-            op.drop_column("users", col_name)
+    to_drop = [col_name for col_name in ("digest_language", "digest_min_score", "digest_channels") if col_name in cols]
+    if to_drop:
+        with op.batch_alter_table("users", schema=None) as batch_op:
+            for col_name in to_drop:
+                batch_op.drop_column(col_name)

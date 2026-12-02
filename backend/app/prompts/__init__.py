@@ -19,6 +19,8 @@ def render_prompt_template(template_name: str, **variables: Any) -> Tuple[str, s
         raise FileNotFoundError(f"Prompt template not found: {tpl_path.name}")
     raw_template = tpl_path.read_text(encoding="utf-8")
     tpl_digest = hashlib.sha256(raw_template.encode("utf-8")).hexdigest()[:8]
+    if template_name == "job_extract" and "summary_language" not in variables:
+        variables["summary_language"] = "English"
     rendered = raw_template.format(**variables)
     version_id = f"{PROMPT_VERSION}:{template_name}:{tpl_digest}"
     return rendered, version_id

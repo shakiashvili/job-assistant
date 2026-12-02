@@ -333,8 +333,8 @@ class ProfileRepository:
                                 session.commit()
                                 session.refresh(prof_by_email)
                             return prof_by_email
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Email direct lookup on encrypted CandidateProfile skipped: %s", exc)
 
                     profiles = session.exec(
                         select(CandidateProfile).order_by(CandidateProfile.updated_at.desc()).limit(50)

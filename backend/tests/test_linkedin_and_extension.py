@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services.gemini_service import gemini_service
 from app.services.scrapers.query_builder import build_search_queries
-from app.services.scrapers.scraper_orchestrator import scraper_orchestrator
 
 client = TestClient(app)
 

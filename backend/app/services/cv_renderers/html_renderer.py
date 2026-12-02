@@ -138,7 +138,7 @@ def build_cv_html(
         else f"{skills_section}\n\n    {exp_section}\n\n    {proj_section}\n\n    {edu_section}"
     )
 
-    role_display = _clean_foreign_script_text(candidate_headline or str(candidate.get("headline") or "Specialist"), cv_language) or "Specialist"
+    role_display = ctx["role_heading"]
     lang_line = languages_line or format_languages_fn(candidate, "", is_ka)
     lang_section = f'<div class="section-title">{lbl["lang"]}</div><div style="font-size:12px; color:#334155;">{_esc(lang_line)}</div>' if lang_line else ""
     font_css = '"Sylfaen", "Segoe UI", sans-serif' if is_ka else '"Calibri", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif'

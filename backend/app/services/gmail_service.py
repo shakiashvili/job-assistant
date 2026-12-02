@@ -642,26 +642,42 @@ class GmailService:
         }
 
     @staticmethod
-    def _parse_interview_window(start_iso: Optional[str], duration_minutes: int = 45):
+    def _parse_interview_window(
+        start_iso: Optional[str],
+        duration_minutes: int = 45,
+        time_zone: str = "Asia/Tbilisi",
+    ):
         from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-        now = datetime.now(UTC)
+        safe_tz = (time_zone or "Asia/Tbilisi").strip() or "Asia/Tbilisi"
+        try:
+            target_tz = ZoneInfo(safe_tz)
+        except ZoneInfoNotFoundError:
+            target_tz = None
+
+        now = datetime.now(target_tz) if target_tz else datetime.now(UTC)
         start_dt = None
         if start_iso:
             raw = str(start_iso).strip()
-            for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"):
-                try:
-                    start_dt = datetime.strptime(raw[:19], fmt)
-                    break
-                except ValueError:
-                    continue
+            # Parse timezone-aware ISO strings first so UTC ('Z') / offset timestamps convert cleanly into target_tz
+            try:
+                parsed_iso = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if parsed_iso.tzinfo is not None and target_tz is not None:
+                    start_dt = parsed_iso.astimezone(target_tz).replace(tzinfo=None)
+                else:
+                    start_dt = parsed_iso.replace(tzinfo=None)
+            except ValueError:
+                start_dt = None
             if start_dt is None:
-                try:
-                    start_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                except ValueError:
-                    start_dt = None
+                for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+                    try:
+                        start_dt = datetime.strptime(raw[:19], fmt)
+                        break
+                    except ValueError:
+                        continue
         if start_dt is None:
-            start_dt = (now + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+            start_dt = (now + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0, tzinfo=None)
         end_dt = start_dt + timedelta(minutes=max(15, int(duration_minutes or 45)))
         return start_dt, end_dt
 
@@ -673,9 +689,11 @@ class GmailService:
         location: str = "",
         start_iso: Optional[str] = None,
         duration_minutes: int = 45,
+        time_zone: str = "Asia/Tbilisi",
     ) -> str:
         """Builds an instant one-click pre-filled Google Calendar event creation URL."""
-        start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes)
+        safe_tz = (time_zone or "Asia/Tbilisi").strip() or "Asia/Tbilisi"
+        start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes, time_zone=safe_tz)
         fmt = "%Y%m%dT%H%M%S"
         start_str = start_dt.strftime(fmt)
         end_str = end_dt.strftime(fmt)
@@ -683,6 +701,7 @@ class GmailService:
             "action": "TEMPLATE",
             "text": summary,
             "dates": f"{start_str}/{end_str}",
+            "ctz": safe_tz,
             "details": description or "Scheduled via TalentFlow AI",
         }
         if location:
@@ -698,8 +717,9 @@ class GmailService:
         start_iso: Optional[str] = None,
         duration_minutes: int = 45,
         uid_seed: str = "talentflow",
+        time_zone: str = "Asia/Tbilisi",
     ) -> str:
-        """Generates a standards-compliant RFC 5545 .ics calendar invite with 60m and 15m reminders."""
+        """Generates a standards-compliant RFC 5545 .ics calendar invite with TZID and 60m/15m reminders."""
         from datetime import datetime
 
         def _ics_escape(val: str) -> str:
@@ -712,7 +732,8 @@ class GmailService:
                 .replace("\n", "\\n")
             )
 
-        start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes)
+        safe_tz = re.sub(r"[^A-Za-z0-9_/+\\-]", "", (time_zone or "Asia/Tbilisi").strip()) or "Asia/Tbilisi"
+        start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes, time_zone=safe_tz)
         dtstamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         dtstart = start_dt.strftime("%Y%m%dT%H%M%S")
         dtend = end_dt.strftime("%Y%m%dT%H%M%S")
@@ -723,11 +744,12 @@ class GmailService:
             "PRODID:-//TalentFlow AI//Career Pipeline//EN",
             "CALSCALE:GREGORIAN",
             "METHOD:PUBLISH",
+            f"X-WR-TIMEZONE:{safe_tz}",
             "BEGIN:VEVENT",
             f"UID:{event_uid}",
             f"DTSTAMP:{dtstamp}",
-            f"DTSTART:{dtstart}",
-            f"DTEND:{dtend}",
+            f"DTSTART;TZID={safe_tz}:{dtstart}",
+            f"DTEND;TZID={safe_tz}:{dtend}",
             f"SUMMARY:{_ics_escape(summary)}",
             f"DESCRIPTION:{_ics_escape(description or 'Scheduled via TalentFlow AI')}",
         ]
@@ -775,7 +797,7 @@ class GmailService:
         from datetime import timedelta
 
         safe_tz = (time_zone or "Asia/Tbilisi").strip() or "Asia/Tbilisi"
-        start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes)
+        start_dt, end_dt = self._parse_interview_window(start_iso, duration_minutes, time_zone=safe_tz)
         local_start_str = start_dt.strftime("%Y-%m-%dT%H:%M:%S")
         local_end_str = end_dt.strftime("%Y-%m-%dT%H:%M:%S")
         template_url = self.build_google_calendar_template_url(
@@ -784,6 +806,7 @@ class GmailService:
             location=location,
             start_iso=local_start_str,
             duration_minutes=duration_minutes,
+            time_zone=safe_tz,
         )
 
         prep_start_dt = start_dt - timedelta(hours=24)

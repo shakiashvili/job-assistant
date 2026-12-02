@@ -22,6 +22,7 @@ _LINKEDIN_HEADERS = {
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.linkedin.com/jobs/search/",
 }
 
 _SENIOR_TITLE_RE = re.compile(
@@ -145,8 +146,8 @@ class LinkedInScraper(BasePortalScraper):
                 "company": company,
                 "url": clean_url,
                 "market": "GLOBAL_REMOTE",
-                "is_remote": True if is_rem else True,
-                "remote_type": "REMOTE",
+                "is_remote": bool(is_rem),
+                "remote_type": "REMOTE" if is_rem else "ONSITE",
                 "employment_type": emp_type,
                 "location": loc_text or region_lbl,
                 "country": region_lbl,
@@ -192,13 +193,20 @@ class LinkedInScraper(BasePortalScraper):
         seen_ids: set[str] = set()
 
         # Fetch up to 6 targeted EU/EMEA Boolean searches (B2B/Contractor, Part-Time, Full-Time)
+        # Break early if LinkedIn guest endpoint returns consecutive empty/rate-limited responses (HTTP 429)
+        consecutive_empty = 0
         for q_meta in query_entries[:6]:
             api_url = str(q_meta.get("guest_api_url") or _to_guest_api_url(q_meta.get("search_url") or "")).strip()
             if not api_url:
                 continue
             html = await self.fetch_html(api_url, timeout=10.0, headers=_LINKEDIN_HEADERS)
-            if not html:
+            if not html or "authwall" in html.lower() or "<meta http-equiv=\"refresh\"" in html.lower():
+                consecutive_empty += 1
+                if consecutive_empty >= 2:
+                    logger.info("[linkedin.com] Guest API rate-limited or blocked; stopping remaining queries cleanly.")
+                    break
                 continue
+            consecutive_empty = 0
             parsed = self.parse_cards_html(
                 html,
                 query_meta=q_meta,

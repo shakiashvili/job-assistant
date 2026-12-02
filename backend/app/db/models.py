@@ -269,7 +269,7 @@ class ApplicationTracker(SQLModel, table=True):
     recruiter_email: Optional[str] = None
     follow_up_date: Optional[str] = None
     cv_pdf_path: Optional[str] = None
-    cv_version_id: Optional[int] = Field(default=None, foreign_key="candidate_documents.id")
+    cv_version_id: Optional[int] = Field(default=None, foreign_key="cv_versions.id")
     calendar_event_id: Optional[str] = Field(default=None)
     prep_calendar_event_id: Optional[str] = Field(default=None)
     rejection_stage: Optional[str] = Field(default=None)
@@ -299,7 +299,7 @@ class ApplicationRecord(SQLModel, table=True):
     job_posting_id: Optional[int] = Field(default=None, foreign_key="job_postings.id", index=True)
     cv_pdf_path: str = Field(default="")
     custom_cv_path: str = Field(default="")
-    cv_version_id: Optional[int] = Field(default=None, foreign_key="candidate_documents.id")
+    cv_version_id: Optional[int] = Field(default=None, foreign_key="cv_versions.id")
     cover_letter: str = Field(default="", sa_column=Column(Text, nullable=False))
     cover_letter_text: str = Field(default="", sa_column=Column(Text, nullable=False))
     submitted_salary: Optional[str] = Field(default=None)
@@ -641,6 +641,8 @@ def _cascade_delete_job_posting_children(mapper, connection, target: JobPosting)
         )
         connection.execute(InterviewRound.__table__.delete().where(InterviewRound.application_id.in_(tracker_ids_subq)))
         connection.execute(ApplicationEvent.__table__.delete().where(ApplicationEvent.application_id.in_(tracker_ids_subq)))
+        connection.execute(NetworkingContact.__table__.delete().where(NetworkingContact.application_id.in_(tracker_ids_subq)))
+        connection.execute(AssessmentTask.__table__.delete().where(AssessmentTask.application_id.in_(tracker_ids_subq)))
         connection.execute(UserJobMatch.__table__.delete().where(UserJobMatch.job_posting_id == target.id))
         connection.execute(SavedJob.__table__.delete().where(SavedJob.job_posting_id == target.id))
         connection.execute(DigestDeliveryLog.__table__.delete().where(DigestDeliveryLog.job_posting_id == target.id))

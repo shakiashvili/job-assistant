@@ -1,17 +1,11 @@
-import json
-import pytest
-from typing import Dict, Any, List
-from unittest.mock import patch, MagicMock
-
 from app.services.matcher_service import matcher_service
 from app.services.scrapers.query_builder import build_search_queries
 from app.services.scrapers.linkedin_scraper import linkedin_scraper
 from app.services.portal_detector import detect_portal, extract_json_ld_job_posting
 from app.services.groundedness_guard import check_groundedness
 from app.services.telegram_service import telegram_service
-from app.services.job_query_service import _assign_effective_display_tier, _serialize_job_row
+from app.services.job_query_service import _assign_effective_display_tier
 from app.services.ai_vacancy_matcher import ai_vacancy_matcher
-from app.services.url_dedup import cluster_cross_portal_jobs, normalize_job_url, canonical_company_title_key
 
 
 # ============================================================================

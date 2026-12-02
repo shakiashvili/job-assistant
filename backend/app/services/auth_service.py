@@ -489,9 +489,10 @@ def rotate_refresh_session(
     immediately revokes the ENTIRE token family and raises HTTP 401.
     """
     _ensure_refresh_session_table()
-    row = session.exec(
-        select(RefreshTokenSession).where(RefreshTokenSession.token_jti == jti)
-    ).first()
+    stmt = select(RefreshTokenSession).where(RefreshTokenSession.token_jti == jti)
+    if not is_sqlite:
+        stmt = stmt.with_for_update()
+    row = session.exec(stmt).first()
     if not row or row.user_id != user_id:
         if family_id:
             revoke_family_sessions(session, family_id)

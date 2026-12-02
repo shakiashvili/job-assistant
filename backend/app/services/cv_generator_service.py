@@ -69,8 +69,9 @@ def _prepare_cv_render_context(
     is_ka = cv_language == "ka"
     raw_cand_name = sanitize_person_name(candidate.get("full_name", "")) or "Candidate"
     full_name = _clean_foreign_script_text(raw_cand_name, cv_language) or raw_cand_name
-    raw_role = re.sub(r"[*_`]+", "", str(candidate_headline or candidate.get("headline") or "Specialist")).strip()
-    role_heading = _clean_foreign_script_text(raw_role, cv_language) or "Specialist"
+    default_role = "სპეციალისტი" if is_ka else "Specialist"
+    raw_role = re.sub(r"[*_`]+", "", str(candidate_headline or candidate.get("headline") or default_role)).strip()
+    role_heading = _clean_foreign_script_text(raw_role, cv_language) or default_role
     email = re.sub(r"[*_`]+", "", str(candidate.get("email") or "")).strip()
     if email == "candidate@example.com":
         email = ""

@@ -713,7 +713,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                     : 'bg-slate-950 text-slate-300 hover:text-teal-200 border border-slate-800'
                 }`}
               >
-                <span>B2B Remote Contracts</span>
+                <span>{isKa ? 'B2B დისტანციური კონტრაქტები' : 'B2B Remote Contracts'}</span>
               </button>
             )}
 
@@ -728,7 +728,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                     : 'bg-slate-950 text-slate-300 hover:text-emerald-200 border border-slate-800'
                 }`}
               >
-                <span>Georgia Eligible</span>
+                <span>{isKa ? 'საქართველოდან ხელმისაწვდომი' : 'Georgia Eligible'}</span>
               </button>
             )}
 
@@ -744,7 +744,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 }`}
               >
                 <Star className={`w-3 h-3 ${onlySavedFilter ? 'fill-amber-400 text-amber-400' : ''}`} aria-hidden="true" />
-                <span>Saved ({savedJobIds ? savedJobIds.size : 0})</span>
+                <span>{isKa ? 'შენახული' : 'Saved'} ({savedJobIds ? savedJobIds.size : 0})</span>
               </button>
             )}
 
@@ -753,10 +753,10 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 type="button"
                 onClick={onSaveSearchAlert}
                 className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg font-semibold bg-slate-950 text-emerald-300 hover:text-white border border-emerald-700/60 transition-colors"
-                title="Save current filter & keywords as a vacancy alert"
+                title={isKa ? 'მიმდინარე ფილტრის შენახვა შეტყობინებად' : 'Save current filter & keywords as a vacancy alert'}
               >
                 <Bookmark className="w-3 h-3" aria-hidden="true" />
-                <span>Save Alert Filter</span>
+                <span>{isKa ? 'ფილტრის შენახვა' : 'Save Alert Filter'}</span>
               </button>
             )}
 
@@ -816,7 +816,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   }`}
                 >
                   <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
-                  <span>Filters{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}</span>
+                  <span>{isKa ? 'ფილტრები' : 'Filters'}{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}</span>
                 </button>
               </>
             )}
@@ -826,9 +826,9 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
         {onAdvancedFiltersChange && showAdvancedFilters && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 p-3 rounded-xl bg-slate-950/85 border border-slate-800 text-xs">
             {([
-              { key: 'country' as const, label: 'Filter by country', placeholder: 'Country (e.g. Georgia, Germany)' },
-              { key: 'city' as const, label: 'Filter by city', placeholder: 'City (e.g. Tbilisi, Berlin)' },
-              { key: 'technology' as const, label: 'Filter by skill or technology', placeholder: 'Skills / Tools (e.g. SQL, Excel, Python)' },
+              { key: 'country' as const, label: 'Filter by country', placeholder: isKa ? 'ქვეყანა (მაგ. საქართველო, გერმანია)' : 'Country (e.g. Georgia, Germany)' },
+              { key: 'city' as const, label: 'Filter by city', placeholder: isKa ? 'ქალაქი (მაგ. თბილისი, ბერლინი)' : 'City (e.g. Tbilisi, Berlin)' },
+              { key: 'technology' as const, label: 'Filter by skill or technology', placeholder: isKa ? 'უნარები / ხელსაწყოები (მაგ. SQL, Excel, Python)' : 'Skills / Tools (e.g. SQL, Excel, Python)' },
             ]).map((f) => (
               <input
                 key={f.key}
@@ -847,13 +847,42 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
               aria-label="Minimum monthly salary"
               value={advancedFilters?.salary_min || ''}
               onChange={(e) => onAdvancedFiltersChange({ salary_min: e.target.value ? Number(e.target.value) : undefined })}
-              placeholder="Min Salary (e.g. 2000)"
+              placeholder={isKa ? 'მინ. ხელფასი (მაგ. 2000)' : 'Min Salary (e.g. 2000)'}
               className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 placeholder-slate-400 focus:outline-none focus:border-emerald-400"
             />
             {([
-              { key: 'language' as const, label: 'Filter by language', options: [['ALL', 'Any Language'], ['English', 'English'], ['Georgian', 'Georgian / ქართული'], ['German', 'German']] },
-              { key: 'experience_level' as const, label: 'Filter by experience level', options: [['ALL', 'Any Experience Level'], ['intern', 'Intern / Trainee'], ['junior', 'Junior / Entry'], ['mid', 'Mid-Level'], ['senior', 'Senior / Lead']] },
-              { key: 'employment_type' as const, label: 'Filter by employment type', options: [['ALL', 'Any Employment Type'], ['full_time', 'Full-Time'], ['part_time', 'Part-Time'], ['contract', 'Contract / B2B'], ['internship', 'Internship']] },
+              {
+                key: 'language' as const,
+                label: 'Filter by language',
+                options: [
+                  ['ALL', isKa ? 'ნებისმიერი ენა' : 'Any Language'],
+                  ['English', isKa ? 'ინგლისური' : 'English'],
+                  ['Georgian', 'Georgian / ქართული'],
+                  ['German', isKa ? 'გერმანული' : 'German'],
+                ],
+              },
+              {
+                key: 'experience_level' as const,
+                label: 'Filter by experience level',
+                options: [
+                  ['ALL', isKa ? 'ნებისმიერი დონე' : 'Any Experience Level'],
+                  ['intern', isKa ? 'სტაჟიორი' : 'Intern / Trainee'],
+                  ['junior', isKa ? 'ჯუნიორი / დამწყები' : 'Junior / Entry'],
+                  ['mid', isKa ? 'საშუალო (Mid)' : 'Mid-Level'],
+                  ['senior', isKa ? 'უფროსი (Senior / Lead)' : 'Senior / Lead'],
+                ],
+              },
+              {
+                key: 'employment_type' as const,
+                label: 'Filter by employment type',
+                options: [
+                  ['ALL', isKa ? 'ნებისმიერი განაკვეთი' : 'Any Employment Type'],
+                  ['full_time', isKa ? 'სრული განაკვეთი' : 'Full-Time'],
+                  ['part_time', isKa ? 'ნახევარი განაკვეთი' : 'Part-Time'],
+                  ['contract', isKa ? 'კონტრაქტი / B2B' : 'Contract / B2B'],
+                  ['internship', isKa ? 'სტაჟირება' : 'Internship'],
+                ],
+              },
             ]).map((s) => (
               <select
                 key={s.key}
@@ -873,11 +902,11 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   onChange={(e) => onAdvancedFiltersChange({ only_new: e.target.checked })}
                   className="rounded border-slate-600 bg-slate-900 text-emerald-500"
                 />
-                <span>Only Unapplied</span>
+                <span>{isKa ? 'მხოლოდ გაუგზავნელი' : 'Only Unapplied'}</span>
               </label>
               {onResetFilters && (
                 <button type="button" onClick={onResetFilters} className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">
-                  Clear All
+                  {isKa ? 'გასუფთავება' : 'Clear All'}
                 </button>
               )}
             </div>
@@ -892,13 +921,17 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 <Send className="w-4 h-4 text-sky-400" aria-hidden="true" />
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-white">Daily Job Digest Alerts (Email &amp; Telegram Bot)</span>
+                    <span className="font-bold text-white">
+                      {isKa ? 'ყოველდღიური ვაკანსიების დაიჯესტი (ელფოსტა და Telegram)' : 'Daily Job Digest Alerts (Email & Telegram Bot)'}
+                    </span>
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-700/60 text-emerald-300">
-                      Auto-sends daily at 09:00 AM (Asia/Tbilisi)
+                      {isKa ? 'ავტომატურად იგზავნება 09:00-ზე (Asia/Tbilisi)' : 'Auto-sends daily at 09:00 AM (Asia/Tbilisi)'}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Sends all NEW vacancies (Direct, Adjacent &amp; Public Sector) with Match %, Mismatch/Gap %, and exact missing skills. Previously sent jobs are never resent (only a short yesterday reminder).
+                    {isKa
+                      ? 'გიგზავნით ახალ ვაკანსიებს (პირდაპირი, მომიჯნავე და საჯარო სექტორი) თავსებადობის %, ხარვეზების და დაკლებული უნარების მითითებით.'
+                      : 'Sends all NEW vacancies (Direct, Adjacent & Public Sector) with Match %, Mismatch/Gap %, and exact missing skills. Previously sent jobs are never resent (only a short yesterday reminder).'}
                   </div>
                 </div>
               </div>
@@ -914,13 +947,17 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
 
             {!digestIncludeAll && savedSearches.length === 0 && onSaveSearchAlert && (
               <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-[11px] text-amber-200">
-                <span>No Saved Search alerts yet. Switch to &ldquo;All Vacancies&rdquo; or save your current filters first.</span>
+                <span>
+                  {isKa
+                    ? 'შენახული ფილტრები ჯერ არ გაქვთ. მონიშნეთ „ყველა ვაკანსია“ ან შეინახეთ მიმდინარე ფილტრი.'
+                    : 'No Saved Search alerts yet. Switch to “All Vacancies” or save your current filters first.'}
+                </span>
                 <button
                   type="button"
                   onClick={onSaveSearchAlert}
                   className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
                 >
-                  + Save Current Filters as Alert
+                  {isKa ? '+ მიმდინარე ფილტრის შენახვა' : '+ Save Current Filters as Alert'}
                 </button>
               </div>
             )}
@@ -933,7 +970,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   onChange={(e) => setDigestIncludeAll(e.target.checked)}
                   className="rounded border-slate-600 bg-slate-900 text-emerald-500"
                 />
-                <span>All Vacancies (Direct + Adjacent + Public)</span>
+                <span>{isKa ? 'ყველა ვაკანსია (პირდაპირი + მომიჯნავე + საჯარო)' : 'All Vacancies (Direct + Adjacent + Public)'}</span>
               </label>
               <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer">
                 <input
@@ -942,7 +979,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   onChange={(e) => setDigestChannels((c) => ({ ...c, in_app: e.target.checked }))}
                   className="rounded border-slate-600 bg-slate-900 text-sky-500"
                 />
-                <span>In-App Alert</span>
+                <span>{isKa ? 'აპლიკაციაში შეტყობინება' : 'In-App Alert'}</span>
               </label>
               <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer">
                 <input
@@ -951,7 +988,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   onChange={(e) => setDigestChannels((c) => ({ ...c, email: e.target.checked }))}
                   className="rounded border-slate-600 bg-slate-900 text-sky-500"
                 />
-                <span>Email Digest (Gmail)</span>
+                <span>{isKa ? 'ელფოსტის დაიჯესტი (Gmail)' : 'Email Digest (Gmail)'}</span>
               </label>
               <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer">
                 <input
@@ -960,7 +997,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   onChange={(e) => setDigestChannels((c) => ({ ...c, telegram: e.target.checked }))}
                   className="rounded border-slate-600 bg-slate-900 text-sky-500"
                 />
-                <span>Telegram Bot</span>
+                <span>{isKa ? 'Telegram ბოტი' : 'Telegram Bot'}</span>
               </label>
 
               <select
@@ -969,12 +1006,12 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 onChange={(e) => setDigestMinScore(Number(e.target.value))}
                 className="text-[11px] px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200"
               >
-                <option value={0}>Min Score: All (0%+)</option>
-                <option value={50}>Min Score: 50%+</option>
-                <option value={55}>Min Score: 55%+</option>
-                <option value={65}>Min Score: 65%+</option>
-                <option value={75}>Min Score: 75%+</option>
-                <option value={85}>Min Score: 85%+</option>
+                <option value={0}>{isKa ? 'მინ. ქულა: ყველა (0%+)' : 'Min Score: All (0%+)'}</option>
+                <option value={50}>{isKa ? 'მინ. ქულა: 50%+' : 'Min Score: 50%+'}</option>
+                <option value={55}>{isKa ? 'მინ. ქულა: 55%+' : 'Min Score: 55%+'}</option>
+                <option value={65}>{isKa ? 'მინ. ქულა: 65%+' : 'Min Score: 65%+'}</option>
+                <option value={75}>{isKa ? 'მინ. ქულა: 75%+' : 'Min Score: 75%+'}</option>
+                <option value={85}>{isKa ? 'მინ. ქულა: 85%+' : 'Min Score: 85%+'}</option>
               </select>
 
               <select
@@ -1024,7 +1061,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 title={isKa ? 'გაგზავნა მხოლოდ Telegram-ზე' : 'Send only to Telegram'}
               >
                 <Send className="w-3 h-3" aria-hidden="true" />
-                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : 'Send to Telegram'}</span>
+                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : (isKa ? 'გაგზავნა Telegram-ზე' : 'Send to Telegram')}</span>
               </button>
               <button
                 type="button"
@@ -1034,7 +1071,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 title={isKa ? 'გაგზავნა მხოლოდ Gmail-ზე' : 'Send only to Gmail'}
               >
                 <Send className="w-3 h-3" aria-hidden="true" />
-                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : 'Send to Gmail'}</span>
+                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : (isKa ? 'გაგზავნა Gmail-ზე' : 'Send to Gmail')}</span>
               </button>
               <button
                 type="button"
