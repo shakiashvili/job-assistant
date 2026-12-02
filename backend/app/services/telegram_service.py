@@ -110,12 +110,44 @@ class TelegramService:
         matched = [escape_telegram_html(s) for s in (job.get("matched_skills") or [])[:5] if str(s).strip()]
         missing = [escape_telegram_html(s) for s in (job.get("missing_skills") or [])[:5] if str(s).strip()]
         gap_sum = escape_telegram_html(job.get("mismatch_gap_summary") or "")
+        inferred_remote = bool(
+            job.get("is_remote")
+            or "remote" in str(job.get("location") or "").lower()
+            or "REMOTE" in str(job.get("geo_eligibility") or "").upper()
+        )
+        rem_raw = str(
+            job.get("remote_type") or job.get("work_mode") or ("REMOTE" if inferred_remote else "ONSITE")
+        ).upper()
+        emp_raw = str(job.get("employment_type") or ("CONTRACT_B2B" if job.get("b2b_ready") else "FULL_TIME")).upper()
+        geo_raw = str(job.get("geo_eligibility") or "").strip()
+        if language == "ka":
+            mode_ka = {"REMOTE": "დისტანციური", "HYBRID": "ჰიბრიდული", "ONSITE": "ოფისი"}.get(rem_raw, rem_raw)
+            emp_ka = {
+                "CONTRACT_B2B": "კონტრაქტორი / B2B",
+                "PART_TIME": "ნახევარი განაკვეთი",
+                "FREELANCE": "ფრილანსი",
+                "INTERNSHIP": "სტაჟირება",
+                "FULL_TIME": "სრული განაკვეთი",
+            }.get(emp_raw, emp_raw)
+            work_badge = escape_telegram_html(" · ".join(p for p in (mode_ka, emp_ka, geo_raw) if p))
+        else:
+            mode_en = {"REMOTE": "Remote", "HYBRID": "Hybrid", "ONSITE": "Onsite"}.get(rem_raw, rem_raw.title())
+            emp_en = {
+                "CONTRACT_B2B": "Contractor / B2B",
+                "PART_TIME": "Part-Time",
+                "FREELANCE": "Freelance",
+                "INTERNSHIP": "Internship",
+                "FULL_TIME": "Full-Time",
+            }.get(emp_raw, emp_raw.title())
+            work_badge = escape_telegram_html(" · ".join(p for p in (mode_en, emp_en, geo_raw) if p))
 
         if language == "ka":
             lines = [
                 f"🎯 <b>ახალი შესაბამისი ვაკანსია</b> — <b>{score}%</b> (ხარვეზი: {gap}%)",
                 f"<b>{title}</b> @ <b>{company}</b> ({portal})",
             ]
+            if work_badge:
+                lines.append(f"🌍 <b>ფორმატი / კონტრაქტი:</b> {work_badge}")
             if matched:
                 lines.append(f"✅ <b>თანხვედრილი უნარები:</b> {', '.join(matched)}")
             if missing:
@@ -132,6 +164,8 @@ class TelegramService:
             f"🎯 <b>High-Match Vacancy Alert</b> — <b>{score}%</b> (Gap: {gap}%)",
             f"<b>{title}</b> @ <b>{company}</b> ({portal})",
         ]
+        if work_badge:
+            lines.append(f"🌍 <b>Mode / Contract:</b> {work_badge}")
         if matched:
             lines.append(f"✅ <b>Matched Skills:</b> {', '.join(matched)}")
         if missing:

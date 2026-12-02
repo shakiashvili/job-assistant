@@ -5,13 +5,13 @@ import json
 import logging
 import re
 import time
-from urllib.parse import parse_qsl, urlencode, urlparse
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import inspect as sa_inspect
 from sqlmodel import Session, select
 from ...db.database import engine, init_db
 from ...db.models import (
     JobPosting,
+    User,
     UserJobMatch,
     SavedSearch,
     Notification,
@@ -24,7 +24,7 @@ from ..matcher_service import matcher_service
 from ..ai_vacancy_matcher import ai_vacancy_matcher
 from ..profile_service import normalize_profile_experience_bounds, profile_service
 from ..link_validator import is_vacancy_deadline_expired, parse_vacancy_deadline, parse_vacancy_published_date
-from .base_scraper import sanitize_company_name
+from .base_scraper import infer_employment_type, infer_remote_type, sanitize_company_name
 from .jobs_ge_scraper import jobs_ge_scraper
 from .hr_ge_scraper import hr_ge_scraper
 from .hr_gov_scraper import hr_gov_scraper
@@ -53,6 +53,7 @@ from .remote_b2b_scrapers import (
     weworkremotely_scraper,
 )
 from .linkedin_scraper import linkedin_scraper
+from ..url_dedup import canonical_company_title_key, normalize_job_url
 
 logger = logging.getLogger(__name__)
 
@@ -74,14 +75,6 @@ def compute_profile_fingerprint(parsed_skills: Optional[Dict[str, Any]]) -> str:
         "edu_cnt": len(ps.get("education") or []),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-
-
-from ..url_dedup import (
-    canonical_company_title_key,
-    canonical_job_url_key,
-    cluster_cross_portal_jobs,
-    normalize_job_url,
-)
 
 
 def canonical_title_company(title: str, company: str) -> Optional[Tuple[str, str]]:
@@ -879,13 +872,20 @@ class ScraperOrchestrator:
                 elif safe_url and safe_url in by_raw_url:
                     existing = by_raw_url[safe_url]
 
+                emp_type = str(item.get("employment_type") or "").strip().upper() or infer_employment_type(
+                    None, title, desc
+                )
+                rem_type = str(item.get("remote_type") or "").strip().upper() or infer_remote_type(
+                    is_rem, str(item.get("location") or ""), desc
+                )
                 job_fields = {
                     "title": title,
                     "company": company,
                     "url": safe_url,
                     "market": market,
                     "is_remote": is_rem,
-                    "remote_type": "REMOTE" if is_rem else "ONSITE",
+                    "remote_type": rem_type,
+                    "employment_type": emp_type,
                     "channel": item.get("channel", "WEB_FORM"),
                     "delivery_channel": item.get("delivery_channel") or item.get("channel", "WEB_FORM"),
                     "target_email": item.get("target_email"),
@@ -980,6 +980,8 @@ class ScraperOrchestrator:
                     "title": jr.title,
                     "company": jr.company,
                     "portal": jr.portal,
+                    "employment_type": jr.employment_type,
+                    "remote_type": jr.remote_type,
                     "description_raw": jr.description_raw,
                     "suitability_score": meta["score"],
                     "match_tier": meta["match_tier"],
@@ -991,12 +993,20 @@ class ScraperOrchestrator:
                 if jr.id is not None and meta["status"] in ("STAGED", "AUDITED")
             ]
             rerank_inputs.sort(key=lambda x: float(x.get("suitability_score") or 0.0), reverse=True)
+            user_lang = "en"
+            if rerank_inputs and resolved_uid is not None:
+                from ..gemini_service import gemini_service as _gs
+                if _gs.is_available:
+                    user_row = session.get(User, resolved_uid)
+                    if user_row and (getattr(user_row, "preferred_language", "") or "").lower().startswith("ka"):
+                        user_lang = "ka"
             ai_matches = ai_vacancy_matcher.batch_evaluate_vacancies(
                 rerank_inputs,
                 parsed_skills,
                 user_id=resolved_uid,
                 max_vacancies=24,
                 chunk_size=6,
+                language=user_lang,
             )
 
             ai_demoted_count = 0

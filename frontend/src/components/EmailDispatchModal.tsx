@@ -10,7 +10,8 @@ import {
   ExternalLink,
   Download,
 } from 'lucide-react';
-import { dispatchApplicationEmail, fetchGoogleLoginUrl, BACKEND_ORIGIN } from '../services/api';
+import { dispatchApplicationEmail, fetchGoogleLoginUrl, fetchIntegrationsStatus, BACKEND_ORIGIN } from '../services/api';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface EmailDispatchModalProps {
   isOpen: boolean;
@@ -23,6 +24,29 @@ interface EmailDispatchModalProps {
   onEmailSent?: () => void;
 }
 
+const buildDefaultEmailDraft = (isKa: boolean, companyName: string, jobTitle: string) => {
+  if (isKa) {
+    return {
+      subject: `განაცხადი: ${jobTitle}`,
+      body:
+        `გამარჯობა ${companyName}-ის გუნდო,\n\n` +
+        `გიგზავნით ჩემს კანდიდატურას ${jobTitle} პოზიციაზე.\n\n` +
+        `ჩემი პრაქტიკული გამოცდილება შეესაბამება ვაკანსიის ძირითად მოთხოვნებს და მზად ვარ აქტიურად ჩავერთო გუნდის მიზნების მიღწევაში.\n\n` +
+        `თან დართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები გასაუბრებაზე დეტალურად განვიხილოთ ჩემი კვალიფიკაცია.\n\n` +
+        `პატივისცემით,`,
+    };
+  }
+  return {
+    subject: `Application: ${jobTitle}`,
+    body:
+      `Dear ${companyName} Hiring Team,\n\n` +
+      `I am writing to express my strong interest in the ${jobTitle} position.\n\n` +
+      `With relevant hands-on experience aligned to your team's key requirements, I am ready to contribute from day one.\n\n` +
+      `Please find attached my tailored CV. I look forward to the opportunity to discuss my qualifications.\n\n` +
+      `Best regards,`,
+  };
+};
+
 export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
   isOpen,
   onClose,
@@ -33,35 +57,36 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
   cvPdfPath,
   onEmailSent,
 }) => {
+  const { lang } = useLanguage();
+  const isKa = lang === 'ka';
+  const initialDraft = buildDefaultEmailDraft(isKa, companyName, jobTitle);
   const [recipient, setRecipient] = useState(defaultEmail || '');
-  const [subject, setSubject] = useState(`Application: ${jobTitle}`);
-  const [body, setBody] = useState(
-    `Dear ${companyName} Hiring Team,\n\n` +
-      `I am writing to express my strong interest in the ${jobTitle} position.\n\n` +
-      `With relevant hands-on experience aligned to your team's key requirements, I am ready to contribute from day one.\n\n` +
-      `Please find attached my tailored CV. I look forward to the opportunity to discuss my qualifications.\n\n` +
-      `Best regards,`
-  );
+  const [subject, setSubject] = useState(initialDraft.subject);
+  const [body, setBody] = useState(initialDraft.body);
   const [mode, setMode] = useState<'draft' | 'send'>('draft');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<{
+    oauth_connected: boolean;
+    smtp_configured: boolean;
+    eml_fallback_ready: boolean;
+    mode: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    const nextDraft = buildDefaultEmailDraft(isKa, companyName, jobTitle);
     setRecipient(defaultEmail || '');
-    setSubject(`Application: ${jobTitle}`);
-    setBody(
-      `Dear ${companyName} Hiring Team,\n\n` +
-        `I am writing to express my strong interest in the ${jobTitle} position.\n\n` +
-        `With relevant hands-on experience aligned to your team's key requirements, I am ready to contribute from day one.\n\n` +
-        `Please find attached my tailored CV. I look forward to the opportunity to discuss my qualifications.\n\n` +
-        `Best regards,`
-    );
+    setSubject(nextDraft.subject);
+    setBody(nextDraft.body);
     setMode('draft');
     setResult(null);
     setError(null);
-  }, [isOpen, appId, companyName, jobTitle, defaultEmail]);
+    fetchIntegrationsStatus()
+      .then((st) => setEmailStatus(st?.email || null))
+      .catch(() => setEmailStatus(null));
+  }, [isOpen, appId, companyName, jobTitle, defaultEmail, isKa]);
 
   useEscapeKey(isOpen, onClose);
 
@@ -113,10 +138,12 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
             </div>
             <div>
               <h2 id="email-dispatch-dialog-title" className="text-base font-bold text-white">
-                Gmail Application Dispatch &amp; Drafts
+                {isKa ? 'Gmail-ით განაცხადის გაგზავნა და მონახაზები' : 'Gmail Application Dispatch & Drafts'}
               </h2>
               <p className="text-xs text-slate-300">
-                Send via configured Gmail SMTP/OAuth or download an RFC 2822 .eml draft with your CV attached
+                {isKa
+                  ? 'გააგზავნეთ Gmail SMTP/OAuth-ით ან ჩამოტვირთეთ .eml მონახაზი დართული CV-ით'
+                  : 'Send via configured Gmail SMTP/OAuth or download an RFC 2822 .eml draft with your CV attached'}
               </p>
             </div>
           </div>
@@ -137,6 +164,21 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
           </div>
         )}
 
+        {emailStatus && !emailStatus.oauth_connected && !emailStatus.smtp_configured && (
+          <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-700/60 text-amber-200 text-[11px] space-y-1">
+            <div className="font-semibold">
+              {isKa
+                ? 'Gmail OAuth / SMTP ჯერ არ არის კონფიგურირებული — ხელმისაწვდომია .eml მონახაზის ჩამოტვირთვა:'
+                : 'Gmail OAuth / SMTP is not configured yet — .eml draft download is ready:'}
+            </div>
+            <div className="text-amber-200/90">
+              {isKa
+                ? 'პირდაპირი გაგზავნისთვის backend/.env-ში დაამატეთ GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (OAuth) ან GMAIL_USER + GMAIL_APP_PASSWORD (SMTP).'
+                : 'To enable direct Gmail Drafts/Send, set GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (OAuth) or GMAIL_USER + GMAIL_APP_PASSWORD (SMTP) in backend/.env.'}
+            </div>
+          </div>
+        )}
+
         {result && (
           <div
             className={`p-4 rounded-xl border text-xs space-y-2.5 ${
@@ -147,10 +189,18 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
           >
             <div className={`flex items-center gap-2 font-bold ${result.status === 'needs_transport' ? 'text-amber-300' : 'text-emerald-300'}`}>
               <CheckCircle className="w-4 h-4" aria-hidden="true" />
-              <span>{result.action || (result.mode === 'send' ? 'Dispatched Successfully!' : 'Draft Saved to Gmail!')}</span>
+              <span>
+                {result.action ||
+                  (result.mode === 'send'
+                    ? isKa ? 'წარმატებით გაიგზავნა!' : 'Dispatched Successfully!'
+                    : isKa ? 'მონახაზი შენახულია Gmail-ში!' : 'Draft Saved to Gmail!')}
+              </span>
             </div>
             <p className="text-[11px] text-slate-200">
-              Recipient: <strong>{result.recipient}</strong> • Attachment: {result.pdf_attached ? 'Tailored CV Included' : 'No attachment'}
+              {isKa ? 'მიმღები' : 'Recipient'}: <strong>{result.recipient}</strong> • {isKa ? 'დანართი' : 'Attachment'}:{' '}
+              {result.pdf_attached
+                ? isKa ? 'მორგებული CV დართულია' : 'Tailored CV Included'
+                : isKa ? 'დანართის გარეშე' : 'No attachment'}
             </p>
             {result.eml_url && (
               <div className="pt-1">
@@ -160,7 +210,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-500 text-white font-semibold"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Download Ready .eml (Open in Mail / Gmail)</span>
+                  <span>{isKa ? 'ჩამოტვირთეთ მზა .eml (გახსენით Mail / Gmail-ში)' : 'Download Ready .eml (Open in Mail / Gmail)'}</span>
                 </a>
               </div>
             )}
@@ -182,7 +232,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              📝 Save as Draft in Gmail
+              {isKa ? '📝 შენახვა მონახაზად Gmail-ში' : '📝 Save as Draft in Gmail'}
             </button>
             <button
               type="button"
@@ -193,13 +243,13 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              🚀 Send Application Directly
+              {isKa ? '🚀 განაცხადის პირდაპირ გაგზავნა' : '🚀 Send Application Directly'}
             </button>
           </div>
 
           <div>
             <label htmlFor="email-recipient-input" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-              Recipient HR Email
+              {isKa ? 'მიმღების HR ელფოსტა' : 'Recipient HR Email'}
             </label>
             <input
               id="email-recipient-input"
@@ -213,7 +263,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
 
           <div>
             <label htmlFor="email-subject-input" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-              Subject Line
+              {isKa ? 'თემა (Subject)' : 'Subject Line'}
             </label>
             <input
               id="email-subject-input"
@@ -227,7 +277,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
 
           <div>
             <label htmlFor="email-body-textarea" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
-              Cover Letter &amp; Message Body
+              {isKa ? 'სამოტივაციო წერილი და შეტყობინების ტექსტი' : 'Cover Letter & Message Body'}
             </label>
             <textarea
               id="email-body-textarea"
@@ -243,9 +293,11 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-slate-300">
               <FileText className="w-4 h-4 text-rose-400" aria-hidden="true" />
-              <span>Tailored Resume Attached:</span>
+              <span>{isKa ? 'დართული რეზიუმე:' : 'Tailored Resume Attached:'}</span>
               <span className="font-mono text-emerald-300 text-[11px]">
-                {cvPdfPath ? cvPdfPath.split('/').pop() : 'No CV attached yet — generate one in CV Studio'}
+                {cvPdfPath
+                  ? cvPdfPath.split('/').pop()
+                  : isKa ? 'CV ჯერ არ არის დართული — დააგენერირეთ CV სტუდიაში' : 'No CV attached yet — generate one in CV Studio'}
               </span>
             </div>
             <span className="text-[10px] text-slate-300 font-medium">application/pdf</span>
@@ -257,7 +309,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
               onClick={handleConnectGoogle}
               className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
             >
-              <span>Connect / Re-auth Gmail OAuth</span>
+              <span>{isKa ? 'Gmail OAuth-ის დაკავშირება / განახლება' : 'Connect / Re-auth Gmail OAuth'}</span>
               <ExternalLink className="w-3 h-3" />
             </button>
 
@@ -267,7 +319,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
                 onClick={onClose}
                 className="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white"
               >
-                Cancel
+                {isKa ? 'გაუქმება' : 'Cancel'}
               </button>
               <button
                 type="submit"
@@ -275,7 +327,13 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-400 hover:to-teal-500 text-white font-semibold text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/25 disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>{loading ? 'Processing...' : mode === 'draft' ? 'Create Gmail Draft' : 'Send Application'}</span>
+                <span>
+                  {loading
+                    ? isKa ? 'მუშავდება...' : 'Processing...'
+                    : mode === 'draft'
+                    ? isKa ? 'Gmail მონახაზის შექმნა' : 'Create Gmail Draft'
+                    : isKa ? 'განაცხადის გაგზავნა' : 'Send Application'}
+                </span>
               </button>
             </div>
           </div>

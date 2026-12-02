@@ -545,6 +545,7 @@ def compute_profile_intelligence(
     """Computes completeness, duplicate skill groups, experience/education timeline warnings, and provenance."""
     ps = parsed_skills if isinstance(parsed_skills, dict) else (gt_data.get("parsed_skills_taxonomy") or {})
     completeness_score, missing_fields = cv_parser_service.compute_missing_fields(gt_data)
+    missing_field_items = cv_parser_service.compute_detailed_missing_fields(gt_data)
 
     core_skills = [str(s).strip() for s in ((gt_data.get("skills") or {}).get("core") or []) if str(s).strip()]
     canonical_buckets: Dict[str, List[str]] = {}
@@ -637,6 +638,7 @@ def compute_profile_intelligence(
     return {
         "completeness_score": completeness_score,
         "missing_fields": missing_fields,
+        "missing_field_items": missing_field_items,
         "recommendations": recommendations,
         "duplicate_skills": duplicate_skills,
         "timeline_warnings": timeline_warnings,

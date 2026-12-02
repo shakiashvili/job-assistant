@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services.gemini_service import gemini_service
 from app.services.scrapers.query_builder import build_search_queries
-from app.services.scrapers.scraper_orchestrator import scraper_orchestrator
 
 client = TestClient(app)
 
@@ -26,9 +25,10 @@ def test_linkedin_server_side_scraping_removed_extension_only():
     # LinkedIn Boolean Search generates EU/EMEA remote queries (Contractor/B2B, Part-Time, Full-Time)
     # filtered by the candidate's experience band with zero hardcoded QA defaults for non-QA users.
     pkg = build_search_queries({"target_industry": "qa_tech", "primary_role": "Junior QA Engineer", "years_of_experience": 1.5})
-    assert "linkedin_boolean_queries" in pkg and len(pkg["linkedin_boolean_queries"]) >= 4
-    assert all("f_WT=2" in q["search_url"] for q in pkg["linkedin_boolean_queries"])
-    assert {"European Union", "EMEA"} <= {q["region"] for q in pkg["linkedin_boolean_queries"]}
+    assert "linkedin_boolean_queries" in pkg and len(pkg["linkedin_boolean_queries"]) >= 6
+    remote_queries = [q for q in pkg["linkedin_boolean_queries"] if q.get("strategy") != "georgia_local"]
+    assert remote_queries and all("f_WT=2" in q["search_url"] for q in remote_queries)
+    assert {"European Union", "EMEA", "Tbilisi, Georgia"} <= {q["region"] for q in pkg["linkedin_boolean_queries"]}
 
 
 def test_extension_prepare_and_log_application_with_jwt_and_seniority_guard():

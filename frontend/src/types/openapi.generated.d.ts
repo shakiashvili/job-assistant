@@ -7,6 +7,7 @@ export type ApiEndpointPath =
   | '/api/action-plans'
   | '/api/action-plans/add-skill'
   | '/api/action-plans/{plan_id}'
+  | '/api/action-plans/{plan_id}/complete-and-verify'
   | '/api/action-plans/{plan_id}/milestones/{milestone_index}'
   | '/api/admin/ai-metrics'
   | '/api/admin/backup'
@@ -22,17 +23,29 @@ export type ApiEndpointPath =
   | '/api/applications/export'
   | '/api/applications/gmail/sync-suggestions'
   | '/api/applications/integrations/status'
+  | '/api/applications/offer-compare'
+  | '/api/applications/prepare-interview-from-jd'
+  | '/api/applications/weekly-os'
+  | '/api/applications/weekly-os/goals'
   | '/api/applications/{app_id}'
   | '/api/applications/{app_id}/apply-status-suggestion'
+  | '/api/applications/{app_id}/assessments'
+  | '/api/applications/{app_id}/assessments/{task_id}'
+  | '/api/applications/{app_id}/assessments/{task_id}/calendar-sync'
+  | '/api/applications/{app_id}/assessments/{task_id}/review'
   | '/api/applications/{app_id}/calendar-event'
   | '/api/applications/{app_id}/calendar.ics'
+  | '/api/applications/{app_id}/contacts'
   | '/api/applications/{app_id}/events'
   | '/api/applications/{app_id}/follow-up-draft'
+  | '/api/applications/{app_id}/interview-cheat-sheet.pdf'
   | '/api/applications/{app_id}/interviews'
   | '/api/applications/{app_id}/interviews/{round_id}'
   | '/api/applications/{app_id}/interviews/{round_id}/mock-answer'
   | '/api/applications/{app_id}/interviews/{round_id}/notes'
+  | '/api/applications/{app_id}/offer-counter-draft'
   | '/api/applications/{app_id}/prepare-interview'
+  | '/api/applications/{app_id}/rejection-feedback-draft'
   | '/api/applications/{app_id}/send-email'
   | '/api/audit-job'
   | '/api/auth/configure-smtp'
@@ -53,10 +66,16 @@ export type ApiEndpointPath =
   | '/api/b2b/proposal'
   | '/api/b2b/tax-calculator'
   | '/api/b2b/timezone-matrix'
+  | '/api/contacts'
+  | '/api/contacts/generate-outreach'
+  | '/api/contacts/{contact_id}'
   | '/api/cv-versions'
+  | '/api/cv-versions/analytics/ab'
   | '/api/cv-versions/{version_id}'
+  | '/api/cv-versions/{version_id}/ai-optimize'
   | '/api/cv-versions/{version_id}/ats-check'
   | '/api/cv-versions/{version_id}/duplicate'
+  | '/api/cv-versions/{version_id}/match-score'
   | '/api/extension/check-url'
   | '/api/extension/download-cv/{filename}'
   | '/api/extension/log-application'
@@ -70,6 +89,7 @@ export type ApiEndpointPath =
   | '/api/health/live'
   | '/api/health/ready'
   | '/api/jobs'
+  | '/api/jobs/linkedin-boolean-queries'
   | '/api/jobs/saved'
   | '/api/jobs/scrape/async'
   | '/api/jobs/scrape/status/{task_id}'
@@ -79,13 +99,21 @@ export type ApiEndpointPath =
   | '/api/jobs/{job_id}/save'
   | '/api/metrics'
   | '/api/notifications'
+  | '/api/notifications/telegram/connect'
+  | '/api/notifications/telegram/status'
+  | '/api/notifications/telegram/test'
+  | '/api/notifications/telegram/webhook'
   | '/api/notifications/{notif_id}/read'
   | '/api/profile'
   | '/api/profile/generate-action-plan'
   | '/api/profile/import-apply'
   | '/api/profile/import-preview'
   | '/api/profile/intelligence'
+  | '/api/profile/optimize-linkedin'
+  | '/api/profile/optimize-linkedin/export'
+  | '/api/profile/translate-ka'
   | '/api/profile/upload-skills'
+  | '/api/resumes/export-letter'
   | '/api/resumes/generate-edition'
   | '/api/resumes/generated'
   | '/api/resumes/generated/{filename}'
@@ -96,7 +124,11 @@ export type ApiEndpointPath =
   | '/api/resumes/{filename}'
   | '/api/salary/estimate'
   | '/api/saved-searches'
+  | '/api/saved-searches/digest-schedule'
+  | '/api/saved-searches/digest-settings'
   | '/api/saved-searches/send-digest'
+  | '/api/saved-searches/send-digest/email'
+  | '/api/saved-searches/send-digest/telegram'
   | '/api/saved-searches/{search_id}'
   | '/api/skills-md'
   | '/api/skills-md/preset/{preset_id}'
@@ -117,6 +149,7 @@ export interface ActionPlanOut {
   milestones: Array<Record<string, unknown>>;
   is_completed: boolean;
   progress_percent?: number;
+  generation_mode?: string;
 }
 
 export interface AddSkillPlanRequest {
@@ -160,6 +193,11 @@ export interface ApplicationCreate {
   company_reviews?: number | null;
   cv_pdf_url?: string | null;
   cv_version_id?: number | null;
+  calendar_event_id?: string | null;
+  prep_calendar_event_id?: string | null;
+  rejection_stage?: string | null;
+  rejection_reason?: string | null;
+  offer_details?: Record<string, unknown> | null;
   cover_letter_text?: string | null;
   variant_used?: string | null;
   applied_date?: string | null;
@@ -189,9 +227,15 @@ export interface ApplicationItem {
   jd_snapshot?: Record<string, unknown> | null;
   cv_pdf_url?: string | null;
   cv_version_id?: number | null;
+  calendar_event_id?: string | null;
+  prep_calendar_event_id?: string | null;
+  rejection_stage?: string | null;
+  rejection_reason?: string | null;
+  offer_details?: Record<string, unknown> | null;
   cover_letter_text?: string | null;
   variant_used?: string | null;
   applied_date?: string | null;
+  updated_at?: string | null;
   outcome?: string | null;
   notes?: string | null;
 }
@@ -213,6 +257,11 @@ export interface ApplicationUpdate {
   recruiter_name?: string | null;
   recruiter_email?: string | null;
   company_reviews?: number | null;
+  calendar_event_id?: string | null;
+  prep_calendar_event_id?: string | null;
+  rejection_stage?: string | null;
+  rejection_reason?: string | null;
+  offer_details?: Record<string, unknown> | null;
   cv_pdf_url?: string | null;
   cv_version_id?: number | null;
   cover_letter_text?: string | null;
@@ -225,6 +274,27 @@ export interface ApplicationUpdate {
 export interface ApplyStatusSuggestionRequest {
   suggested_status: string;
   reason?: string | null;
+}
+
+export interface AssessmentCreateRequest {
+  title: string;
+  brief_text?: string;
+  deadline_at?: string | null;
+  language?: string;
+}
+
+export interface AssessmentReviewRequest {
+  draft_notes: string;
+  language?: string;
+}
+
+export interface AssessmentUpdateRequest {
+  title?: string | null;
+  brief_text?: string | null;
+  deadline_at?: string | null;
+  checklist_json?: Array<Record<string, unknown>> | null;
+  submission_notes?: string | null;
+  status?: string | null;
 }
 
 export interface AuthResponse {
@@ -281,6 +351,21 @@ export interface Body_upload_skills_profile_api_profile_upload_skills_post {
   run_live_scrape?: boolean;
 }
 
+export interface CVMatchScoreRequest {
+  job_id?: number | null;
+  job_title?: string | null;
+  job_description?: string | null;
+  structured_json?: Record<string, unknown> | null;
+}
+
+export interface CVVersionAIOptimizeRequest {
+  target_role?: string | null;
+  target_company?: string | null;
+  job_description?: string | null;
+  language?: string | null;
+  structured_json?: Record<string, unknown> | null;
+}
+
 export interface CVVersionCreateRequest {
   title: string;
   target_company?: string;
@@ -312,6 +397,10 @@ export interface CalendarEventRequest {
   description?: string | null;
   location?: string | null;
   attendee_email?: string | null;
+  invite_recruiter?: boolean;
+  time_zone?: string;
+  create_prep_reminder?: boolean;
+  prep_topics?: Array<string> | null;
 }
 
 export interface CompanyValidation {
@@ -336,6 +425,32 @@ export interface ConfigureSmtpRequest {
   gmail_app_password: string;
 }
 
+export interface ContactCreateRequest {
+  name: string;
+  role_title?: string;
+  company?: string;
+  contact_type?: string;
+  linkedin_url?: string | null;
+  email?: string | null;
+  status?: string;
+  next_followup_at?: string | null;
+  notes?: string | null;
+  application_id?: number | null;
+}
+
+export interface ContactUpdateRequest {
+  name?: string | null;
+  role_title?: string | null;
+  company?: string | null;
+  contact_type?: string | null;
+  linkedin_url?: string | null;
+  email?: string | null;
+  status?: string | null;
+  last_contacted_at?: string | null;
+  next_followup_at?: string | null;
+  notes?: string | null;
+}
+
 export interface CreateInterviewReflectionRequest {
   note_type?: string;
   content?: string;
@@ -345,6 +460,24 @@ export interface CreateInterviewReflectionRequest {
   what_went_well?: string;
   what_to_improve?: string;
   follow_up_items?: string;
+}
+
+export interface DigestSettingsUpdateRequest {
+  telegram_chat_id?: string | null;
+  digest_channels?: Array<string> | null;
+  channels?: Array<string> | null;
+  digest_min_score?: number | null;
+  min_score?: number | null;
+  digest_language?: string | null;
+  language?: string | null;
+}
+
+export interface ExportLetterRequest {
+  letter_text: string;
+  title?: string;
+  company?: string;
+  format?: string;
+  cv_language?: string;
 }
 
 export interface FieldAnswerItem {
@@ -406,6 +539,11 @@ export interface GenerateEditionRequest {
   job_description?: string | null;
   job_url?: string | null;
   cv_language?: string;
+  include_letters?: boolean | null;
+}
+
+export interface GeneratePlansRequest {
+  language?: string | null;
 }
 
 export interface GmailSyncRequest {
@@ -420,6 +558,8 @@ export interface HTTPValidationError {
 export interface JobAuditRequest {
   raw_text?: string | null;
   job_url?: string | null;
+  job_title?: string | null;
+  company?: string | null;
   variant?: string | null;
   cv_language?: string | null;
   skills_md_override?: string | null;
@@ -468,6 +608,16 @@ export interface JobFeedbackRequest {
   note?: string | null;
 }
 
+export interface LinkedInExportRequest {
+  format?: string;
+  optimization: Record<string, unknown>;
+}
+
+export interface LinkedInOptimizeRequest {
+  target_role?: string | null;
+  language?: string | null;
+}
+
 export interface LogApplicationRequest {
   company_name: string;
   job_title: string;
@@ -487,6 +637,7 @@ export interface LoginRequest {
 export interface MockInterviewAnswerRequest {
   question_id: number;
   answer_text: string;
+  language?: string;
 }
 
 export interface NotificationOut {
@@ -499,6 +650,38 @@ export interface NotificationOut {
   notification_type: string;
   is_read: boolean;
   created_at: string;
+}
+
+export interface OfferCompareRequest {
+  offers: Array<OfferOptionInput>;
+}
+
+export interface OfferCounterRequest {
+  offered_salary?: string;
+  target_salary?: string;
+  rationale?: string;
+  language?: string;
+}
+
+export interface OfferOptionInput {
+  label: string;
+  company?: string;
+  contract_type?: string;
+  monthly_gross: number;
+  currency?: string;
+  pto_days?: number;
+  health_insurance_gel_monthly?: number;
+  annual_bonus_gel?: number;
+  remote_mode?: string;
+}
+
+export interface OutreachGenerateRequest {
+  contact_name: string;
+  contact_role?: string;
+  company: string;
+  target_role?: string;
+  message_type?: string;
+  language?: string;
 }
 
 export interface PlatformMetricsOut {
@@ -539,6 +722,7 @@ export interface PrepareApplicationRequest {
   raw_page_text?: string | null;
   cv_language?: string | null;
   fields?: Array<FormFieldSchema>;
+  force_regenerate?: boolean;
 }
 
 export interface PrepareApplicationResponse {
@@ -547,12 +731,15 @@ export interface PrepareApplicationResponse {
   job_title: string;
   company_name: string;
   extraction_failed?: boolean;
+  already_applied?: boolean;
+  existing_application?: Record<string, unknown> | null;
   match_score: number;
   match_tier: string;
   seniority_warning?: string | null;
   seniority_blocked?: boolean;
   matched_skills?: Array<string>;
   missing_skills?: Array<string>;
+  gaps?: Array<Record<string, unknown>>;
   match_explanation?: Array<Record<string, unknown>>;
   salary_info: Record<string, unknown>;
   company_intel: Record<string, unknown>;
@@ -576,8 +763,20 @@ export interface PrepareGmailDraftRequest {
   mark_applied?: boolean;
 }
 
+export interface PrepareInterviewFromJdRequest {
+  company: string;
+  role: string;
+  job_description?: string;
+  job_url?: string | null;
+  portal?: string;
+  round_type?: string;
+  language?: string;
+}
+
 export interface PrepareInterviewRequest {
   round_type?: string;
+  language?: string;
+  force_refresh?: boolean;
 }
 
 export interface ProfileImportApplyRequest {
@@ -596,6 +795,13 @@ export interface RegisterRequest {
   full_name?: string;
 }
 
+export interface RejectionFeedbackRequest {
+  stage?: string;
+  reason?: string;
+  language?: string;
+  push_gap_skills?: Array<string>;
+}
+
 export interface SalaryEstimateRequest {
   title: string;
   description: string;
@@ -610,9 +816,11 @@ export interface SavedSearchCreate {
 }
 
 export interface SavedSearchDigestRequest {
-  channels?: Array<string>;
+  channels?: Array<string> | null;
   telegram_chat_id?: string | null;
   min_score?: number | null;
+  include_all_vacancies?: boolean;
+  language?: string | null;
   dry_run?: boolean;
 }
 
@@ -696,6 +904,9 @@ export interface TailoredCVResult {
   version_number?: number;
   bullet_diffs?: Array<Record<string, unknown>>;
   ats_parse_report?: Record<string, unknown>;
+  generation_mode?: string;
+  fallback_reason?: string | null;
+  language_purity_warnings?: Array<string>;
 }
 
 export interface TaxCalculatorRequest {
@@ -707,6 +918,12 @@ export interface TaxCalculatorRequest {
   include_pension_for_labor?: boolean;
   transfer_fee_pct?: number;
   ytd_revenue_gel?: number;
+}
+
+export interface TelegramConnectRequest {
+  telegram_chat_id: string;
+  telegram_min_score?: number;
+  preferred_language?: string;
 }
 
 export interface TrackerAnalyticsResponse {
@@ -752,4 +969,11 @@ export interface ValidationError {
 export interface VerifyOTPRequest {
   email: string;
   otp_code: string;
+}
+
+export interface WeeklyGoalsUpdateRequest {
+  tailored_applications?: number;
+  recruiter_outreaches?: number;
+  mock_answers?: number;
+  skill_milestones?: number;
 }

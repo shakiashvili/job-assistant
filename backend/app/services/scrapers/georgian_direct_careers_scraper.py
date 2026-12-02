@@ -18,9 +18,7 @@ logger = logging.getLogger(__name__)
 
 GEORGIAN_DIRECT_CAREER_PAGES: List[Dict[str, str]] = [
     {"company": "TBC Bank", "url": "https://careers.tbcbank.ge/vacancies", "city": "Tbilisi"},
-    {"company": "Bank of Georgia", "url": "https://jobs.bog.ge/vacancies", "city": "Tbilisi"},
-    {"company": "Space International", "url": "https://careers.spaceinternational.ge/vacancies", "city": "Tbilisi"},
-    {"company": "Credo Bank", "url": "https://credobank.ge/careers/", "city": "Tbilisi"},
+    {"company": "Bank of Georgia", "url": "https://bankofgeorgia.ge/en/about/careers", "city": "Tbilisi"},
     {"company": "MagtiCom", "url": "https://www.magticom.ge/en/about-company/career", "city": "Tbilisi"},
     {"company": "Silknet", "url": "https://silknet.com/en/about-us/career", "city": "Tbilisi"},
     {"company": "Adjara Group", "url": "https://adjaragroup.com/careers", "city": "Tbilisi"},

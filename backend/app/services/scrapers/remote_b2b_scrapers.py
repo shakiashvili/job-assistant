@@ -1,12 +1,17 @@
+import asyncio
 import hashlib
 import logging
 import re
+import warnings
 from typing import Dict, Any, List, Optional
-from bs4 import BeautifulSoup
+from urllib.parse import quote_plus
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
 from .base_scraper import (
     BasePortalScraper,
     evaluate_remote_and_language_gate,
+    infer_employment_type,
+    infer_remote_type,
     matches_domain_keywords,
     parse_portal_published_at,
     sanitize_company_name,
@@ -15,6 +20,18 @@ from .base_scraper import (
 
 logger = logging.getLogger(__name__)
 _FEED_HEADERS = {"User-Agent": "TalentFlowAI/2.0 (Remote Job Discovery)"}
+_ASCII_SEARCH_RE = re.compile(r"^[A-Za-z0-9 +#&./-]{2,32}$")
+
+
+def _extract_search_terms(domain_keywords: Optional[List[str]], limit: int = 2) -> List[str]:
+    terms: List[str] = []
+    for raw in (domain_keywords or []):
+        t = str(raw or "").strip()
+        if t and _ASCII_SEARCH_RE.match(t) and t.lower() not in {x.lower() for x in terms}:
+            terms.append(t)
+        if len(terms) >= limit:
+            break
+    return terms
 
 
 def _strip_html(raw_html: str) -> str:
@@ -49,12 +66,28 @@ class RemotiveScraper(BasePortalScraper):
     ) -> List[Dict[str, Any]]:
         if not allow_network:
             return []
-        payload = await self.fetch_json(self.API_URL, timeout=10.0, headers=_FEED_HEADERS)
-        if not isinstance(payload, dict):
-            return []
+        urls = [self.API_URL]
+        for term in _extract_search_terms(domain_keywords, limit=2):
+            urls.append(f"https://remotive.com/api/remote-jobs?search={quote_plus(term)}&limit=40")
+        payloads = await asyncio.gather(
+            *(self.fetch_json(u, timeout=10.0, headers=_FEED_HEADERS) for u in urls),
+            return_exceptions=True,
+        )
+        raw_jobs: List[Dict[str, Any]] = []
+        seen_raw_ids: set[str] = set()
+        for payload in payloads:
+            if not isinstance(payload, dict):
+                continue
+            for job in (payload.get("jobs") or [])[:100]:
+                jid = str(job.get("id") or "")
+                if jid and jid in seen_raw_ids:
+                    continue
+                if jid:
+                    seen_raw_ids.add(jid)
+                raw_jobs.append(job)
 
         results: List[Dict[str, Any]] = []
-        for job in (payload.get("jobs") or [])[:100]:
+        for job in raw_jobs:
             title = str(job.get("title") or "").strip()
             company = sanitize_company_name(job.get("company_name"), fallback="Remotive Employer")
             req_loc = str(job.get("candidate_required_location") or "Worldwide").strip()
@@ -64,7 +97,8 @@ class RemotiveScraper(BasePortalScraper):
             if not title or not _matches_domain(title, cat_tags, domain_keywords):
                 continue
 
-            combined_desc = f"Location: {req_loc} | Contract: {job.get('job_type') or 'Remote'} | {sal_raw}\n{raw_desc}".strip()
+            raw_job_type = str(job.get("job_type") or "").strip()
+            combined_desc = f"Location: {req_loc} | Contract: {raw_job_type or 'Remote'} | {sal_raw}\n{raw_desc}".strip()
             is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
                 title=title, description=combined_desc, location_text=req_loc,
                 portal=self.portal_name, candidate_languages=candidate_languages,
@@ -72,6 +106,8 @@ class RemotiveScraper(BasePortalScraper):
             if gate_status == "FILTERED_OUT":
                 continue
 
+            emp_type = infer_employment_type(raw_job_type, title, combined_desc)
+            rem_type = infer_remote_type(is_rem, req_loc, combined_desc, explicit_workplace="remote")
             pub_dt, pub_str = parse_portal_published_at(job.get("publication_date"))
             results.append({
                 "portal": self.portal_name,
@@ -81,6 +117,8 @@ class RemotiveScraper(BasePortalScraper):
                 "url": str(job.get("url") or "").strip(),
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": rem_type,
+                "employment_type": emp_type,
                 "location": req_loc,
                 "channel": "WEB_FORM",
                 "detected_languages": langs,
@@ -107,12 +145,28 @@ class HimalayasScraper(BasePortalScraper):
     ) -> List[Dict[str, Any]]:
         if not allow_network:
             return []
-        payload = await self.fetch_json(self.API_URL, timeout=10.0, headers=_FEED_HEADERS)
-        if not isinstance(payload, dict):
-            return []
+        urls = [self.API_URL]
+        for term in _extract_search_terms(domain_keywords, limit=2):
+            urls.append(f"https://himalayas.app/jobs/api/search?q={quote_plus(term)}")
+        payloads = await asyncio.gather(
+            *(self.fetch_json(u, timeout=10.0, headers=_FEED_HEADERS) for u in urls),
+            return_exceptions=True,
+        )
+        raw_jobs: List[Dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for payload in payloads:
+            if not isinstance(payload, dict):
+                continue
+            for job in (payload.get("jobs") or [])[:50]:
+                u_key = str(job.get("guid") or job.get("applicationLink") or "").split("?")[0].strip()
+                if u_key and u_key in seen_urls:
+                    continue
+                if u_key:
+                    seen_urls.add(u_key)
+                raw_jobs.append(job)
 
         results: List[Dict[str, Any]] = []
-        for job in (payload.get("jobs") or [])[:50]:
+        for job in raw_jobs:
             title = str(job.get("title") or "").strip()
             company = sanitize_company_name(job.get("companyName"), fallback="Himalayas Employer")
             locs = job.get("locationRestrictions") or []
@@ -139,6 +193,8 @@ class HimalayasScraper(BasePortalScraper):
             if not url or not url.startswith(("https://", "http://")):
                 continue
 
+            emp_type = infer_employment_type(str(job.get("employmentType") or ""), title, combined_desc)
+            rem_type = infer_remote_type(is_rem, loc_str, combined_desc, explicit_workplace="remote")
             url_digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
             pub_dt, pub_str = parse_portal_published_at(job.get("pubDate") or job.get("createdAt"))
             results.append({
@@ -149,6 +205,8 @@ class HimalayasScraper(BasePortalScraper):
                 "url": url,
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": rem_type,
+                "employment_type": emp_type,
                 "location": loc_str,
                 "channel": "WEB_FORM",
                 "detected_languages": langs,
@@ -208,6 +266,8 @@ class RemoteOkScraper(BasePortalScraper):
             if not url:
                 continue
 
+            emp_type = infer_employment_type(tags, title, combined_desc)
+            rem_type = infer_remote_type(is_rem, req_loc, combined_desc, explicit_workplace="remote")
             pub_dt, pub_str = parse_portal_published_at(job.get("date") or job.get("epoch"))
             results.append({
                 "portal": self.portal_name,
@@ -217,6 +277,8 @@ class RemoteOkScraper(BasePortalScraper):
                 "url": url,
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": rem_type,
+                "employment_type": emp_type,
                 "location": req_loc,
                 "channel": "WEB_FORM",
                 "detected_languages": langs,
@@ -238,7 +300,9 @@ class WeWorkRemotelyScraper(BasePortalScraper):
     def _parse_rss(
         self, xml_text: str, domain_keywords: Optional[List[str]], candidate_languages: Optional[List[str]]
     ) -> List[Dict[str, Any]]:
-        soup = BeautifulSoup(xml_text, "html.parser")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)
+            soup = BeautifulSoup(xml_text, "html.parser")
         results: List[Dict[str, Any]] = []
         for item in soup.find_all("item")[:80]:
             raw_title = item.find("title").get_text(" ", strip=True) if item.find("title") else ""
@@ -259,12 +323,16 @@ class WeWorkRemotelyScraper(BasePortalScraper):
                 continue
             desc_el = item.find("description")
             raw_desc = _strip_html(desc_el.get_text(" ", strip=True) if desc_el else "")
+            type_el = item.find("type")
+            raw_type = type_el.get_text(" ", strip=True) if type_el else ""
             is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
                 title=title, description=f"Region: {region}\n{raw_desc}", location_text=region,
                 portal=self.portal_name, candidate_languages=candidate_languages,
             )
             if gate_status == "FILTERED_OUT":
                 continue
+            emp_type = infer_employment_type(raw_type, title, raw_desc)
+            rem_type = infer_remote_type(is_rem, region, raw_desc, explicit_workplace="remote")
             pub_el = item.find("pubdate")
             pub_dt, pub_str = parse_portal_published_at(pub_el.get_text(strip=True) if pub_el else None)
             digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
@@ -276,6 +344,8 @@ class WeWorkRemotelyScraper(BasePortalScraper):
                 "url": url,
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": rem_type,
+                "employment_type": emp_type,
                 "location": region,
                 "channel": "WEB_FORM",
                 "detected_languages": langs,
@@ -316,7 +386,14 @@ class WellfoundOttaScraper(BasePortalScraper):
         for a in soup.select("a[href*='/jobs/'], a[href*='/l/']")[:80]:
             href = str(a.get("href") or "").strip()
             title = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
-            if len(title) < 4 or not _matches_domain(title, "", domain_keywords):
+            title_low = title.lower()
+            # Filter out category/navigation chrome links (e.g. "View all finance / legal jobs", "See all ...")
+            if (
+                len(title) < 4
+                or title_low.startswith(("view all", "see all", "browse ", "explore ", "find ", "all "))
+                or re.search(r"/(?:role|location|categories?|collections?|salaries)(?:/|$)", href.lower())
+                or not _matches_domain(title, "", domain_keywords)
+            ):
                 continue
             url = href if href.startswith("http") else f"https://wellfound.com{href}"
             if url in seen:
@@ -329,6 +406,8 @@ class WellfoundOttaScraper(BasePortalScraper):
             )
             if gate_status == "FILTERED_OUT":
                 continue
+            emp_type = infer_employment_type("", title, parent_text)
+            rem_type = infer_remote_type(is_rem, "Remote", parent_text, explicit_workplace="remote")
             digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
             results.append({
                 "portal": self.portal_name,
@@ -338,6 +417,8 @@ class WellfoundOttaScraper(BasePortalScraper):
                 "url": url,
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": rem_type,
+                "employment_type": emp_type,
                 "location": "Remote",
                 "channel": "WEB_FORM",
                 "detected_languages": langs,

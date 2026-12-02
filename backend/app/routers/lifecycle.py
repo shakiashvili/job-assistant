@@ -1,18 +1,21 @@
 """Lifecycle Copilot routes: Assessments, Networking CRM, Offer Comparator, Weekly OS, and Telegram Alerts."""
 
 import logging
+import os
 import re
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
-from ..config import FRONTEND_URL
+from ..config import FRONTEND_URL, IS_PRODUCTION
 from ..db.database import get_session
 from ..db.models import (
     ApplicationRecord,
+    ApplicationTracker,
     AssessmentTask,
     InterviewRound,
     NetworkingContact,
@@ -271,9 +274,15 @@ def create_global_contact(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
+    validated_app_id: Optional[int] = None
+    if req.application_id is not None:
+        owned_app = session.get(ApplicationTracker, req.application_id)
+        if not owned_app or owned_app.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Forbidden: linked application belongs to another user or does not exist.")
+        validated_app_id = owned_app.id
     contact = NetworkingContact(
         user_id=current_user.id or 1,
-        application_id=req.application_id,
+        application_id=validated_app_id,
         name=req.name.strip(),
         role_title=req.role_title.strip(),
         company=req.company.strip(),
@@ -746,9 +755,20 @@ def send_telegram_test_alert(
 @router.post("/notifications/telegram/webhook")
 def handle_telegram_webhook(
     payload: Dict[str, Any],
+    x_telegram_bot_api_secret_token: Optional[str] = Header(default=None),
     session: Session = Depends(get_session),
 ):
-    """Lightweight Telegram Bot webhook handling /start, /today, /interviews, and /help."""
+    """Lightweight Telegram Bot webhook handling /start, /today, /interviews, and /help with secret-token validation."""
+    expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip()
+    if expected_secret:
+        provided = (x_telegram_bot_api_secret_token or "").strip()
+        if not provided or not secrets.compare_digest(provided, expected_secret):
+            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token.")
+    elif IS_PRODUCTION:
+        raise HTTPException(
+            status_code=503,
+            detail="TELEGRAM_WEBHOOK_SECRET must be configured in production before enabling the Telegram webhook.",
+        )
     msg = payload.get("message") or payload.get("edited_message") or {}
     chat_id = str((msg.get("chat") or {}).get("id") or payload.get("chat_id") or "").strip()
     text = str(msg.get("text") or payload.get("text") or "/help").strip()

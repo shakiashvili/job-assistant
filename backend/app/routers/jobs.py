@@ -22,6 +22,7 @@ from ..db.models import (
 )
 from ..db.profile_repository import ground_truth_store
 from ..services.auth_service import get_current_user, get_current_admin
+from ..services.profile_service import profile_service
 from ..services.scrapers.scraper_orchestrator import scraper_orchestrator
 from ..services.scrapers.base_scraper import classify_georgia_b2b_suitability
 from ..services.job_query_service import JobFilters, query_jobs_paginated
@@ -347,16 +348,27 @@ def get_linkedin_boolean_queries(current_user: User = Depends(get_current_user))
             "requires_profile": True,
             "target_role": "",
             "queries": [],
-            "message": "Upload your CV or complete your profile to generate personalized EU/EMEA LinkedIn Boolean searches.",
+            "xray_queries": [],
+            "georgian_portal_urls": [],
+            "message": "Upload your CV or complete your profile to generate personalized Georgia & Global Remote Boolean/X-Ray searches.",
         }
     parsed_skills = dict(profile.parsed_skills) if isinstance(profile.parsed_skills, dict) else {}
     headline = str(parsed_skills.get("headline") or parsed_skills.get("primary_role") or "").strip()
     search_cfg = profile_service.get_search_queries_for_profile(parsed_skills, headline=headline)
+    ge_links = [
+        {"portal": "jobs.ge", "url": u} for u in (search_cfg.get("jobs_ge_urls") or [])[:2]
+    ] + [
+        {"portal": "hr.ge", "url": u} for u in (search_cfg.get("hr_ge_urls") or [])[:2]
+    ] + [
+        {"portal": "headhunter.ge", "url": u} for u in (search_cfg.get("headhunter_urls") or [])[:1]
+    ]
     return {
         "requires_profile": False,
         "target_role": search_cfg.get("target_role") or headline,
         "detected_industry": search_cfg.get("detected_industry") or "",
         "queries": search_cfg.get("linkedin_boolean_queries") or [],
+        "xray_queries": search_cfg.get("xray_queries") or [],
+        "georgian_portal_urls": ge_links,
     }
 
 

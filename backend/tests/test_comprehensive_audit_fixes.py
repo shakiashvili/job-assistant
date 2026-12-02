@@ -1,17 +1,11 @@
-import json
-import pytest
-from typing import Dict, Any, List
-from unittest.mock import patch, MagicMock
-
 from app.services.matcher_service import matcher_service
 from app.services.scrapers.query_builder import build_search_queries
 from app.services.scrapers.linkedin_scraper import linkedin_scraper
 from app.services.portal_detector import detect_portal, extract_json_ld_job_posting
 from app.services.groundedness_guard import check_groundedness
 from app.services.telegram_service import telegram_service
-from app.services.job_query_service import _assign_effective_display_tier, _serialize_job_row
+from app.services.job_query_service import _assign_effective_display_tier
 from app.services.ai_vacancy_matcher import ai_vacancy_matcher
-from app.services.url_dedup import cluster_cross_portal_jobs, normalize_job_url, canonical_company_title_key
 
 
 # ============================================================================
@@ -423,19 +417,23 @@ def test_linkedin_boolean_search_eu_emea_contract_pt_ft_and_experience():
     }
     qa_pkg = build_search_queries(qa_profile)
     li_qa = qa_pkg.get("linkedin_boolean_queries") or []
-    assert len(li_qa) == 6, f"Expected 6 EU/EMEA LinkedIn Boolean queries (2 regions x 3 employment variants), got {len(li_qa)}"
+    assert len(li_qa) >= 8, f"Expected >= 8 LinkedIn Boolean queries across all 4 market strategies, got {len(li_qa)}"
 
     regions = {q["region"] for q in li_qa}
-    assert regions == {"European Union", "EMEA"}
+    assert {"European Union", "EMEA", "Tbilisi, Georgia"} <= regions
     f_jts = {q["f_jt"] for q in li_qa}
     assert "C" in f_jts and "P" in f_jts and "F,C,P" in f_jts
 
     for q in li_qa:
-        assert "f_WT=2" in q["search_url"], "Must enforce LinkedIn Remote filter (f_WT=2)"
+        if q.get("strategy") == "georgia_local":
+            assert "geoId=106315325" in q["search_url"], "Georgia local strategy must target Tbilisi/Georgia geoId"
+        else:
+            assert "f_WT=2" in q["search_url"], "Remote strategies must enforce LinkedIn Remote filter (f_WT=2)"
         assert q["experience_filter"] in ("1,2", "2,3"), f"Junior QA must filter experience: {q}"
         assert "NOT (" in q["boolean_query"] and "Senior" in q["boolean_query"]
         assert "Junior QA" in q["boolean_query"] or "QA Engineer" in q["boolean_query"]
-        assert "B2B" in q["boolean_query"] or "contractor" in q["boolean_query"] or "part-time" in q["boolean_query"]
+        if q.get("strategy") != "georgia_local":
+            assert "B2B" in q["boolean_query"] or "contractor" in q["boolean_query"].lower() or "part-time" in q["boolean_query"].lower()
 
     # Case B: Non-QA profession (Customer Service) -> B2B/Contractor + PT + FT across EU & EMEA with ZERO QA terms
     cs_profile = {
@@ -447,7 +445,7 @@ def test_linkedin_boolean_search_eu_emea_contract_pt_ft_and_experience():
     }
     cs_pkg = build_search_queries(cs_profile)
     li_cs = cs_pkg.get("linkedin_boolean_queries") or []
-    assert len(li_cs) == 6
+    assert len(li_cs) >= 8
     for q in li_cs:
         # Must target Customer Support, and QA Engineer must ONLY appear in NOT (...) clause
         before_not = q["boolean_query"].split("NOT (")[0]

@@ -34,10 +34,13 @@ class ExtractedSkillsTaxonomy(BaseModel):
 class ParsedCandidateProfileSchema(BaseModel):
     full_name: str = ""
     headline: str = ""
+    summary: str = ""
     primary_role: str = ""
+    target_roles: List[str] = Field(default_factory=list)
     detected_industry: str = ""
     adjacent_roles: List[str] = Field(default_factory=list)
     verified_skills: List[str] = Field(default_factory=list)
+    soft_skills: List[str] = Field(default_factory=list)
     eligible_internships: bool = True
     internship_tracks: List[str] = Field(default_factory=list)
     email: str = ""
@@ -45,6 +48,7 @@ class ParsedCandidateProfileSchema(BaseModel):
     location: str = ""
     github_url: str = ""
     linkedin_url: str = ""
+    portfolio_url: str = ""
     experience_years: Optional[float] = None
     experience_status: str = "unknown"  # confirmed, internship_or_project, unknown
     max_allowed_years: Optional[float] = None
@@ -193,6 +197,9 @@ class ProfileService:
         location = re.sub(r"[*_`]+", "", str(md_parsed.get("location") or "")).strip()
         github_url = str(md_parsed.get("github_url") or "")
         linkedin_url = str(md_parsed.get("linkedin_url") or "")
+        portfolio_url = str(md_parsed.get("portfolio_url") or "")
+        summary_text = str(md_parsed.get("summary") or "").strip()
+        soft_skills_det = [str(s).strip() for s in (md_parsed.get("soft_skills") or []) if str(s).strip()]
 
         # 2. Universal Weighted-Evidence Domain, Primary Role & Adjacent Role Detection
         # Score by header/headline (+12), verified skills (+4), and body (+1) so mentioning
@@ -445,6 +452,14 @@ CRITICAL INSTRUCTIONS:
                     gem_parsed.github_url = github_url
                 if not (gem_parsed.linkedin_url or "").strip() and linkedin_url:
                     gem_parsed.linkedin_url = linkedin_url
+                if not (gem_parsed.portfolio_url or "").strip() and portfolio_url:
+                    gem_parsed.portfolio_url = portfolio_url
+                if not (gem_parsed.summary or "").strip() and summary_text:
+                    gem_parsed.summary = summary_text
+                if soft_skills_det:
+                    gem_parsed.soft_skills = list(dict.fromkeys(list(gem_parsed.soft_skills or []) + soft_skills_det))
+                if not gem_parsed.target_roles:
+                    gem_parsed.target_roles = list(dict.fromkeys([r for r in [gem_parsed.primary_role or primary_role, *(gem_parsed.adjacent_roles or [])[:3]] if r]))
                 if not (gem_parsed.headline or "").strip() and headline:
                     gem_parsed.headline = headline
                 if gem_parsed.experience_years is None and exp_years is not None:
@@ -502,10 +517,13 @@ CRITICAL INSTRUCTIONS:
         return ParsedCandidateProfileSchema(
             full_name=full_name,
             headline=headline,
+            summary=summary_text,
             primary_role=primary_role,
+            target_roles=list(dict.fromkeys([r for r in [primary_role, *adjacent_roles[:3]] if r])),
             detected_industry=detected_industry,
             adjacent_roles=adjacent_roles,
             verified_skills=verified_skills,
+            soft_skills=soft_skills_det,
             eligible_internships=eligible_internships,
             internship_tracks=internship_tracks,
             email=email,
@@ -513,6 +531,7 @@ CRITICAL INSTRUCTIONS:
             location=location,
             github_url=github_url,
             linkedin_url=linkedin_url,
+            portfolio_url=portfolio_url,
             experience_years=exp_years,
             experience_status=exp_status,
             max_allowed_years=max_allowed_years,
@@ -588,6 +607,12 @@ CRITICAL INSTRUCTIONS:
         skills_payload["eligible_internships"] = extracted.eligible_internships
         skills_payload["internship_tracks"] = extracted.internship_tracks
         skills_payload["headline"] = extracted.headline
+        if extracted.summary:
+            skills_payload["summary"] = extracted.summary
+        if extracted.portfolio_url:
+            skills_payload["portfolio_url"] = extracted.portfolio_url
+        skills_payload["soft_skills"] = extracted.soft_skills
+        skills_payload["target_roles"] = extracted.target_roles
         skills_payload["search_queries_en"] = extracted.search_queries_en
         skills_payload["search_queries_ka"] = extracted.search_queries_ka
         skills_payload["negative_keywords"] = extracted.negative_keywords

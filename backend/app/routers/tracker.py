@@ -373,6 +373,59 @@ def send_or_draft_application_email(
     return result
 
 
+class PrepareInterviewFromJdRequest(BaseModel):
+    company: str = Field(..., min_length=1, max_length=160)
+    role: str = Field(..., min_length=1, max_length=160)
+    job_description: str = Field(default="", max_length=12000)
+    job_url: Optional[str] = Field(default=None, max_length=512)
+    portal: str = Field(default="custom", max_length=64)
+    round_type: str = Field(default="HR_SCREEN", max_length=40)
+    language: str = Field(default="auto", pattern="^(auto|en|ka)$")
+
+
+@router.post("/prepare-interview-from-jd")
+def prepare_interview_from_pasted_jd(
+    req: PrepareInterviewFromJdRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Creates/links a tracked application from a pasted JD and immediately prepares a persisted Interview Prep pack."""
+    created_item = tracker_store.create(
+        ApplicationCreate(
+            company=req.company.strip(),
+            role=req.role.strip(),
+            portal=req.portal.strip() or "custom",
+            url=(req.job_url or "").strip() or None,
+            status="HR Screening",
+            notes=req.job_description.strip()[:4000] if req.job_description else None,
+        ),
+        user_id=current_user.id,
+    )
+    app_tracker = get_or_create_app_tracker(created_item.id, session, current_user=current_user)
+    if req.job_description and req.job_description.strip():
+        snap = dict(app_tracker.jd_snapshot or {})
+        snap["description_raw"] = req.job_description.strip()
+        snap["title"] = req.role.strip()
+        snap["company"] = req.company.strip()
+        app_tracker.jd_snapshot = snap
+        session.add(app_tracker)
+        session.commit()
+    brief = interview_service.prepare_interview(
+        application=app_tracker,
+        round_type=req.round_type,
+        session=session,
+        user=current_user,
+        language=req.language,
+        force_refresh=True,
+    )
+    return {
+        "application_id": created_item.id,
+        "company": created_item.company,
+        "role": created_item.role,
+        **brief,
+    }
+
+
 @router.post("/{app_id}/prepare-interview")
 def prepare_for_interview(
     app_id: str,
@@ -660,6 +713,7 @@ def download_application_calendar_ics(
     app_id: str,
     kind: str = "interview",
     duration_minutes: int = 45,
+    time_zone: str = Query(default="Asia/Tbilisi", max_length=64),
     current_user: User = Depends(get_current_user),
 ):
     """Downloads a universal RFC 5545 .ics calendar invite (Google Calendar / Apple / Outlook) with reminders."""
@@ -694,6 +748,7 @@ def download_application_calendar_ics(
         start_iso=start_iso,
         duration_minutes=dur,
         uid_seed=f"app-{app_id}-{kind}",
+        time_zone=time_zone,
     )
     return Response(
         content=ics_body.encode("utf-8"),
@@ -800,7 +855,11 @@ def scan_gmail_status_suggestions(
     messages = (
         body.messages
         if body.messages is not None
-        else fetch_recent_gmail_messages(current_user.gmail_oauth_token, max_results=body.max_results)
+        else fetch_recent_gmail_messages(
+            current_user.gmail_oauth_token,
+            max_results=body.max_results,
+            user=current_user,
+        )
     )
     suggestions = build_status_suggestions(apps, messages)
     return {

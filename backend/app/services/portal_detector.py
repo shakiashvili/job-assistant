@@ -1,7 +1,10 @@
+import logging
 import re
 from typing import Any, Tuple, Optional
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
 
 HOSTNAME_PORTAL_MAP = {
     "jobs.dou.ua": "dou.ua",
@@ -135,7 +138,8 @@ def _extract_json_ld_job_posting(soup: BeautifulSoup) -> dict:
                             "valid_through": item.get("validThrough"),
                             "employment_type": item.get("employmentType"),
                         }
-        except Exception:
+        except Exception as exc:
+            logger.debug("Ignoring malformed JSON-LD script block: %s", exc)
             continue
     return {}
 
@@ -149,6 +153,28 @@ def extract_json_ld_job_posting(html_or_soup: Any) -> dict:
 
 
 detect_portal = detect_portal_from_url
+
+_DOM_FORM_PORTAL_MARKERS = (
+    ("dou-apply-form", "dou.ua"),
+    ("djinni-apply-form", "djinni.co"),
+    ("jobsge-apply-form", "jobs.ge"),
+    ("justjoin-apply-form", "justjoin.it"),
+)
+
+
+def _detect_portal_from_dom_markers(soup: BeautifulSoup) -> str:
+    board_el = soup.find(True, attrs={"data-board": True})
+    board_val = str(board_el.get("data-board", "")).strip().lower() if board_el else ""
+    if board_val in KNOWN_PORTALS:
+        return board_val
+    if soup.find("input", attrs={"name": re.compile(r"^job_application\[", re.I)}):
+        return "greenhouse"
+    if soup.find("input", attrs={"name": "urls[LinkedIn]"}):
+        return "lever"
+    for form_id, portal_name in _DOM_FORM_PORTAL_MARKERS:
+        if soup.find("form", id=form_id):
+            return portal_name
+    return "custom"
 
 
 def detect_portal_from_html(html: str, url: Optional[str] = None) -> Tuple[str, dict]:
@@ -165,22 +191,7 @@ def detect_portal_from_html(html: str, url: Optional[str] = None) -> Tuple[str, 
     json_ld = _extract_json_ld_job_posting(soup)
 
     if portal_type == "custom" and hostname is None:
-        board_el = soup.find(True, attrs={"data-board": True})
-        board_val = str(board_el.get("data-board", "")).strip().lower() if board_el else ""
-        if board_val in KNOWN_PORTALS:
-            portal_type = board_val
-        elif soup.find("input", attrs={"name": re.compile(r"^job_application\[", re.I)}):
-            portal_type = "greenhouse"
-        elif soup.find("input", attrs={"name": "urls[LinkedIn]"}):
-            portal_type = "lever"
-        elif soup.find("form", id="dou-apply-form"):
-            portal_type = "dou.ua"
-        elif soup.find("form", id="djinni-apply-form"):
-            portal_type = "djinni.co"
-        elif soup.find("form", id="jobsge-apply-form"):
-            portal_type = "jobs.ge"
-        elif soup.find("form", id="justjoin-apply-form"):
-            portal_type = "justjoin.it"
+        portal_type = _detect_portal_from_dom_markers(soup)
 
     # Extract Title via JSON-LD > semantic headings / OpenGraph metadata
     title = json_ld.get("title") or ""
@@ -221,11 +232,8 @@ def detect_portal_from_html(html: str, url: Optional[str] = None) -> Tuple[str, 
         "company": company,
         "description_text": desc_text[:15000],
     }
-    if json_ld.get("date_posted"):
-        result_meta["date_posted"] = json_ld["date_posted"]
-    if json_ld.get("valid_through"):
-        result_meta["valid_through"] = json_ld["valid_through"]
-    if json_ld.get("employment_type"):
-        result_meta["employment_type"] = json_ld["employment_type"]
+    for key in ("date_posted", "valid_through", "employment_type"):
+        if json_ld.get(key):
+            result_meta[key] = json_ld[key]
 
     return portal_type, result_meta

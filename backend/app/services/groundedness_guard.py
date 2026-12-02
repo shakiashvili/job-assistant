@@ -1,5 +1,6 @@
 """Runtime zero-fabrication groundedness, anti-cliché, and sign-off validation gate for generated CVs and letters."""
 
+import contextlib
 import json
 import re
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set
@@ -115,6 +116,81 @@ _HIGH_SIGNAL_TOOLS_TO_VERIFY = (
 _FIRST_PERSON_RE = re.compile(r"\b(?:i|my|me|mine|myself)\b", re.IGNORECASE)
 
 
+_EXP_YEARS_CLAIM_RE = re.compile(
+    r"\b(\d+(?:\.\d+)?)\+?\s*(?:years?|წ(?:ელი|ლის|ლიანი))\s*(?:of\s+experience|გამოცდილებ)?\b"
+)
+_HEADCOUNT_RE = re.compile(
+    r"\b(?:led|managed|supervised|directed|headed|oversaw|mentored|მართავდა|ხელმძღვანელობდა|უძღვებოდა)\s+"
+    r"(?:(?:and\s+)?(?:managed|led|supervised|directed)\s+)?"
+    r"(?:a\s+)?(?:(?:cross-functional|global|remote|support|engineering|sales)\s+)?"
+    r"(?:team|group|squad|staff|department|გუნდ\w*)\s+(?:of\s+)?(\d{1,4})\b|"
+    r"\b(?:led|managed|supervised|directed|headed|მართავდა|ხელმძღვანელობდა|უძღვებოდა)\s+"
+    r"(?:over\s+)?(\d{1,4})\+?\s+(?:\w+\s+){0,2}(?:engineers|specialists|developers|agents|representatives|analysts|members|people|reports|თანამშრომ|ადამიან|წევრ)"
+)
+_CURRENCY_RE = re.compile(
+    r"(?:[\$€£₾]|usd|eur|gel)\s*(\d+(?:[.,]\d+)?\s*[kmb]?)|\b(\d+(?:[.,]\d+)?\s*[kmb]?)\s*(?:dollars|euros|lari|ლარი|დოლარი|ევრო)\b"
+)
+_MULTIPLIER_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*x\b")
+_HIGH_STAKES_CERTIFICATIONS = (
+    "istqb", "aws certified", "pmp", "cfa", "cpa", "acca", "psm", "cissp", "cisa",
+)
+
+
+def _check_experience_inflation(text_low: str, profile: Dict[str, Any]) -> List[str]:
+    raw_prof_yrs = (
+        profile.get("experience_years")
+        or profile.get("years_of_experience")
+        or profile.get("years_experience")
+    )
+    raw_prof_max = profile.get("max_allowed_years")
+    prof_cap_yrs: Optional[float] = None
+    if raw_prof_max is not None:
+        with contextlib.suppress(ValueError, TypeError):
+            prof_cap_yrs = float(raw_prof_max)
+    elif raw_prof_yrs is not None:
+        with contextlib.suppress(ValueError, TypeError):
+            prof_cap_yrs = float(raw_prof_yrs) + 0.5
+
+    if prof_cap_yrs is None or prof_cap_yrs >= 15.0:
+        return []
+
+    violations: List[str] = []
+    for m in _EXP_YEARS_CLAIM_RE.finditer(text_low):
+        with contextlib.suppress(ValueError, TypeError):
+            claimed_yrs = float(m.group(1))
+            if claimed_yrs > prof_cap_yrs:
+                violations.append(
+                    f"Experience-year inflation: claimed {claimed_yrs:g} years exceeds verified ceiling ({prof_cap_yrs:g} years)"
+                )
+    return violations
+
+
+def _check_fabricated_metrics_and_certs(text_low: str, allowed_blob: str) -> List[str]:
+    violations: List[str] = []
+    for m in _HEADCOUNT_RE.finditer(text_low):
+        hc = m.group(1) or m.group(2) or ""
+        if hc and hc not in allowed_blob:
+            violations.append(f"Fabricated leadership headcount metric: '{m.group(0)}' absent from verified profile")
+
+    compact_allowed = allowed_blob.replace(",", "").replace(".", "")
+    for m in _CURRENCY_RE.finditer(text_low):
+        val = m.group(0).strip()
+        num_part_clean = (m.group(1) or m.group(2) or "").replace(",", "").replace(".", "").strip()
+        if len(num_part_clean) >= 2 and num_part_clean not in compact_allowed:
+            violations.append(f"Fabricated currency metric: '{val}' absent from verified profile")
+
+    for m in _MULTIPLIER_RE.finditer(text_low):
+        val = m.group(0).strip()
+        if val not in allowed_blob:
+            violations.append(f"Fabricated multiplier metric: '{val}' absent from verified profile")
+
+    for cert in _HIGH_STAKES_CERTIFICATIONS:
+        if re.search(rf"\b{re.escape(cert)}\b", text_low) and cert not in allowed_blob:
+            violations.append(f"Unverified certification claimed: '{cert.upper()}' absent from verified profile")
+
+    return violations
+
+
 def check_groundedness(generated_text: str, profile: Dict[str, Any], company: str = "") -> List[str]:
     """
     Verifies a generated CV summary, bullet, or cover letter contains zero fabricated claims:
@@ -139,76 +215,12 @@ def check_groundedness(generated_text: str, profile: Dict[str, Any], company: st
         if pct not in allowed_percents:
             violations.append(f"Unverified percentage metric: '{pct}%'")
 
-    # Verify high-signal specialized tools/frameworks claimed in generated text exist in profile/education
     for tool in _HIGH_SIGNAL_TOOLS_TO_VERIFY:
         if re.search(rf"\b{re.escape(tool)}\b", text_low) and tool not in allowed_blob:
             violations.append(f"Unverified specialized skill/tool claimed: '{tool}'")
 
-    # 1. Experience-year inflation check relative to verified candidate profile
-    raw_prof_yrs = (
-        profile.get("experience_years")
-        or profile.get("years_of_experience")
-        or profile.get("years_experience")
-    )
-    raw_prof_max = profile.get("max_allowed_years")
-    prof_cap_yrs: Optional[float] = None
-    if raw_prof_max is not None:
-        try:
-            prof_cap_yrs = float(raw_prof_max)
-        except (ValueError, TypeError):
-            pass
-    elif raw_prof_yrs is not None:
-        try:
-            prof_cap_yrs = float(raw_prof_yrs) + 0.5
-        except (ValueError, TypeError):
-            pass
-
-    if prof_cap_yrs is not None and prof_cap_yrs < 15.0:
-        for m in re.finditer(r"\b(\d+(?:\.\d+)?)\+?\s*(?:years?|წ(?:ელი|ლის|ლიანი))\s*(?:of\s+experience|გამოცდილებ)?\b", text_low):
-            try:
-                claimed_yrs = float(m.group(1))
-                if claimed_yrs > prof_cap_yrs:
-                    violations.append(
-                        f"Experience-year inflation: claimed {claimed_yrs:g} years exceeds verified ceiling ({prof_cap_yrs:g} years)"
-                    )
-            except (ValueError, TypeError):
-                continue
-
-    # 2. Fabricated leadership/team headcount metrics
-    for m in re.finditer(
-        r"\b(?:led|managed|supervised|directed|headed|oversaw|mentored|მართავდა|ხელმძღვანელობდა|უძღვებოდა)\s+"
-        r"(?:(?:and\s+)?(?:managed|led|supervised|directed)\s+)?"
-        r"(?:a\s+)?(?:(?:cross-functional|global|remote|support|engineering|sales)\s+)?"
-        r"(?:team|group|squad|staff|department|გუნდ\w*)\s+(?:of\s+)?(\d{1,4})\b|"
-        r"\b(?:led|managed|supervised|directed|headed|მართავდა|ხელმძღვანელობდა|უძღვებოდა)\s+"
-        r"(?:over\s+)?(\d{1,4})\+?\s+(?:\w+\s+){0,2}(?:engineers|specialists|developers|agents|representatives|analysts|members|people|reports|თანამშრომ|ადამიან|წევრ)",
-        text_low,
-    ):
-        hc = m.group(1) or m.group(2) or ""
-        if hc and hc not in allowed_blob:
-            violations.append(f"Fabricated leadership headcount metric: '{m.group(0)}' absent from verified profile")
-
-    # 3. Fabricated currency and multiplier metrics ($2M, 10x)
-    for m in re.finditer(r"(?:[\$€£₾]|usd|eur|gel)\s*(\d+(?:[.,]\d+)?\s*[kmb]?)|\b(\d+(?:[.,]\d+)?\s*[kmb]?)\s*(?:dollars|euros|lari|ლარი|დოლარი|ევრო)\b", text_low):
-        val = m.group(0).strip()
-        num_part = m.group(1) or m.group(2) or ""
-        num_part_clean = num_part.replace(",", "").replace(".", "").strip()
-        if len(num_part_clean) >= 2 and num_part_clean not in allowed_blob.replace(",", "").replace(".", ""):
-            violations.append(f"Fabricated currency metric: '{val}' absent from verified profile")
-
-    for m in re.finditer(r"\b(\d+(?:\.\d+)?)\s*x\b", text_low):
-        val = m.group(0).strip()
-        if val not in allowed_blob:
-            violations.append(f"Fabricated multiplier metric: '{val}' absent from verified profile")
-
-    # 4. Unverified professional certifications
-    _HIGH_STAKES_CERTIFICATIONS = (
-        "istqb", "aws certified", "pmp", "cfa", "cpa", "acca", "psm", "cissp", "cisa"
-    )
-    for cert in _HIGH_STAKES_CERTIFICATIONS:
-        if re.search(rf"\b{re.escape(cert)}\b", text_low) and cert not in allowed_blob:
-            violations.append(f"Unverified certification claimed: '{cert.upper()}' absent from verified profile")
-
+    violations.extend(_check_experience_inflation(text_low, profile))
+    violations.extend(_check_fabricated_metrics_and_certs(text_low, allowed_blob))
     return violations
 
 

@@ -41,6 +41,7 @@ import {
   createFollowUpDraft,
   downloadAuthorizedFile,
   generateCvEdition,
+  prepareInterviewFromJd,
 } from '../services/api';
 import { ApplicationItem, GoogleCalendarEventResponse, GoogleCalendarStatus } from '../types';
 import { InterviewPrepModal } from './InterviewPrepModal';
@@ -88,6 +89,13 @@ export const ApplicationTracker: React.FC = () => {
 
   // Modal states for Copilot, Assessments, Rejection, Offers, Email & Inline Delete Confirm
   const [prepModalApp, setPrepModalApp] = useState<ApplicationItem | null>(null);
+  const [quickJdPrepOpen, setQuickJdPrepOpen] = useState(false);
+  const [quickJdCompany, setQuickJdCompany] = useState('');
+  const [quickJdRole, setQuickJdRole] = useState('');
+  const [quickJdText, setQuickJdText] = useState('');
+  const [quickJdRound, setQuickJdRound] = useState('HR_SCREEN');
+  const [quickJdBusy, setQuickJdBusy] = useState(false);
+  const [quickJdErr, setQuickJdErr] = useState<string | null>(null);
   const [assessmentApp, setAssessmentApp] = useState<ApplicationItem | null>(null);
   const [rejectionApp, setRejectionApp] = useState<ApplicationItem | null>(null);
   const [offerApp, setOfferApp] = useState<ApplicationItem | null>(null);
@@ -95,11 +103,23 @@ export const ApplicationTracker: React.FC = () => {
   const [emailModalApp, setEmailModalApp] = useState<ApplicationItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Interview Notes & Google Calendar Modal State
+  // Interview Notes, Full Card Editor & Google Calendar Modal State
   const [editingApp, setEditingApp] = useState<ApplicationItem | null>(null);
+  const [modalCompany, setModalCompany] = useState('');
+  const [modalRole, setModalRole] = useState('');
+  const [modalStatus, setModalStatus] = useState<KanbanStage>('Discovered');
+  const [modalSalaryExpected, setModalSalaryExpected] = useState('');
+  const [modalSalaryOffered, setModalSalaryOffered] = useState('');
+  const [modalRecruiterName, setModalRecruiterName] = useState('');
+  const [modalRecruiterEmail, setModalRecruiterEmail] = useState('');
+  const [modalFollowUpDate, setModalFollowUpDate] = useState('');
   const [modalInterviewDate, setModalInterviewDate] = useState('');
   const [modalDurationMins, setModalDurationMins] = useState(45);
   const [modalNotes, setModalNotes] = useState('');
+  const [modalSaveBusy, setModalSaveBusy] = useState(false);
+  const [modalSaveErr, setModalSaveErr] = useState('');
+  const [createErr, setCreateErr] = useState('');
+  const [createBusy, setCreateBusy] = useState(false);
   const [createPrepBlock, setCreatePrepBlock] = useState(true);
   const [calendarPrompted, setCalendarPrompted] = useState(false);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
@@ -238,9 +258,18 @@ export const ApplicationTracker: React.FC = () => {
 
   const openInterviewModal = (app: ApplicationItem, suggestedFromStageMove = false) => {
     setEditingApp(app);
+    setModalCompany(app.company || '');
+    setModalRole(app.role || '');
+    setModalStatus(normalizeStage(app.status));
+    setModalSalaryExpected(app.salary_expected || app.salary_estimate || '');
+    setModalSalaryOffered(app.salary_offered || '');
+    setModalRecruiterName(app.recruiter_name || '');
+    setModalRecruiterEmail(app.recruiter_email || '');
+    setModalFollowUpDate(app.follow_up_date || '');
     const formatted = toDateTimeLocalValue(app.interview_date) || (suggestedFromStageMove ? getDefaultTomorrowDateTimeLocal() : '');
     setModalInterviewDate(formatted);
     setModalNotes(app.notes || '');
+    setModalSaveErr('');
     setCalendarPrompted(suggestedFromStageMove);
     setCalendarResult(null);
     setCalendarErr('');
@@ -260,12 +289,21 @@ export const ApplicationTracker: React.FC = () => {
     try {
       const updated = await updateApplication(appId, { status: targetStage });
       setApplications((prev) => prev.map((a) => (a.id === appId ? updated : a)));
+      setSyncNotice(
+        lang === 'ka'
+          ? `შენახულია: ${updated.company} → ${t(`stage.${targetStage}`, targetStage)}`
+          : `Saved: ${updated.company} moved to ${targetStage}`
+      );
       if (INTERVIEW_STAGES.has(targetStage) && !INTERVIEW_STAGES.has(prevStage)) {
         openInterviewModal(updated, true);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
       setApplications(prevSnapshot);
+      setSyncNotice(
+        err?.message ||
+          (lang === 'ka' ? 'ეტაპის შენახვა ვერ მოხერხდა — სცადეთ თავიდან.' : 'Failed to save stage change — reverted.')
+      );
     }
   };
 
@@ -309,23 +347,43 @@ export const ApplicationTracker: React.FC = () => {
     setConfirmDeleteId(null);
     try {
       await deleteApplication(appId);
-      setApplications(applications.filter((a) => a.id !== appId));
-    } catch (err) {
+      setApplications((prev) => prev.filter((a) => a.id !== appId));
+      setSyncNotice(lang === 'ka' ? 'აპლიკაცია წაიშალა დაფაზე.' : 'Application removed from Kanban board.');
+    } catch (err: any) {
       console.error(err);
+      setSyncNotice(err?.message || (lang === 'ka' ? 'წაშლა ვერ მოხერხდა.' : 'Failed to delete application.'));
     }
   };
 
   const handleSaveInterviewModal = async () => {
     if (!editingApp) return;
+    setModalSaveBusy(true);
+    setModalSaveErr('');
     try {
       const updated = await updateApplication(editingApp.id, {
+        company: modalCompany.trim() || editingApp.company,
+        role: modalRole.trim() || editingApp.role,
+        status: modalStatus,
+        salary_expected: modalSalaryExpected.trim(),
+        salary_offered: modalSalaryOffered.trim(),
+        recruiter_name: modalRecruiterName.trim(),
+        recruiter_email: modalRecruiterEmail.trim(),
+        follow_up_date: modalFollowUpDate.trim(),
         interview_date: modalInterviewDate,
         notes: modalNotes,
       });
       setApplications((prev) => prev.map((a) => (a.id === editingApp.id ? updated : a)));
+      setSyncNotice(
+        lang === 'ka'
+          ? `ცვლილებები შენახულია (${updated.company} — ${updated.role}).`
+          : `Saved all changes for ${updated.company} — ${updated.role}.`
+      );
       setEditingApp(null);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      setModalSaveErr(err?.message || (lang === 'ka' ? 'მონაცემების შენახვა ვერ მოხერხდა.' : 'Failed to save card changes.'));
+    } finally {
+      setModalSaveBusy(false);
     }
   };
 
@@ -442,30 +500,41 @@ export const ApplicationTracker: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCompany || !newRole) return;
-
+    if (!newCompany.trim() || !newRole.trim()) return;
+    setCreateBusy(true);
+    setCreateErr('');
     try {
+      const cleanSalary = newSalary.trim() || undefined;
       const created = await createApplication({
-        company: newCompany,
-        role: newRole,
-        url: newUrl || 'https://jobs.ge',
+        company: newCompany.trim(),
+        role: newRole.trim(),
+        url: newUrl.trim() || 'https://jobs.ge',
         portal: newPortal,
         status: newStatus,
         match_score: newScore,
-        salary_estimate: newSalary || undefined,
-        notes: newNotes,
+        salary_estimate: cleanSalary,
+        salary_expected: cleanSalary,
+        notes: newNotes.trim(),
         applied_date: newStatus === 'Applied' ? new Date().toISOString().split('T')[0] : null,
       });
 
-      setApplications([created, ...applications]);
+      setApplications((prev) => [created, ...prev]);
       setIsAddModalOpen(false);
       setNewCompany('');
       setNewRole('');
       setNewUrl('');
       setNewSalary('');
       setNewNotes('');
-    } catch (err) {
+      setSyncNotice(
+        lang === 'ka'
+          ? `აპლიკაცია დაემატა დაფაზე: ${created.company} — ${created.role}`
+          : `Saved to Kanban board: ${created.company} — ${created.role}`
+      );
+    } catch (err: any) {
       console.error(err);
+      setCreateErr(err?.message || (lang === 'ka' ? 'აპლიკაციის შენახვა ვერ მოხერხდა.' : 'Could not save application.'));
+    } finally {
+      setCreateBusy(false);
     }
   };
 
@@ -526,6 +595,17 @@ export const ApplicationTracker: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setQuickJdErr(null);
+              setQuickJdPrepOpen(true);
+            }}
+            className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-200 bg-indigo-950/70 hover:bg-indigo-900/70 border border-indigo-700/60 transition-all"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+            <span>{lang === 'ka' ? 'ინტერვიუს მომზადება (JD)' : 'Interview Prep (Paste JD)'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setCompareOffersOpen(true)}
@@ -757,7 +837,7 @@ export const ApplicationTracker: React.FC = () => {
                           </div>
                         </div>
 
-                        {app.match_score !== undefined && (
+                        {app.match_score != null && (
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex-shrink-0 ${
                               app.match_score >= 80
@@ -783,11 +863,25 @@ export const ApplicationTracker: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Interview Date badge if present */}
+                      {/* Interview Date & Recruiter/Follow-up badges if present */}
                       {app.interview_date && (
                         <div className="flex items-center gap-1.5 text-[10px] text-purple-300 bg-purple-950/40 border border-purple-800/50 px-2 py-1 rounded-lg">
                           <Clock className="w-3 h-3 text-purple-400 flex-shrink-0" />
                           <span className="truncate">Interview: {app.interview_date}</span>
+                        </div>
+                      )}
+                      {(app.recruiter_name || app.follow_up_date) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                          {app.recruiter_name && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 truncate max-w-[140px]">
+                              HR: {app.recruiter_name}
+                            </span>
+                          )}
+                          {app.follow_up_date && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-800/50 text-amber-300">
+                              Follow-up: {app.follow_up_date}
+                            </span>
+                          )}
                         </div>
                       )}
 
@@ -1049,15 +1143,17 @@ export const ApplicationTracker: React.FC = () => {
       {editingApp && (
         <div
           data-testid="interview-calendar-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in overflow-y-auto"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-6 space-y-4 shadow-2xl my-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-white">Interview Details &amp; Google Calendar</h3>
-                <span className="text-xs text-slate-400">{editingApp.role} • {editingApp.company}</span>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'ka' ? 'აპლიკაციის რედაქტირება, შენიშვნები და კალენდარი' : 'Edit Application, Notes & Google Calendar'}
+                </h3>
+                <span className="text-xs text-slate-400">{modalRole || editingApp.role} • {modalCompany || editingApp.company}</span>
               </div>
-              <button onClick={() => setEditingApp(null)} className="text-slate-400 hover:text-white">
+              <button type="button" onClick={() => setEditingApp(null)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1075,6 +1171,94 @@ export const ApplicationTracker: React.FC = () => {
             )}
 
             <div className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'კომპანია' : 'Company'}</label>
+                  <input
+                    type="text"
+                    value={modalCompany}
+                    onChange={(e) => setModalCompany(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'პოზიცია' : 'Role'}</label>
+                  <input
+                    type="text"
+                    value={modalRole}
+                    onChange={(e) => setModalRole(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'ეტაპი' : 'Stage'}</label>
+                  <select
+                    value={modalStatus}
+                    onChange={(e) => setModalStatus(e.target.value as KanbanStage)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  >
+                    {KANBAN_STAGES.map((st) => (
+                      <option key={st} value={st}>{t(`stage.${st}`, st)}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'სასურველი ხელფასი' : 'Expected Salary'}</label>
+                  <input
+                    type="text"
+                    value={modalSalaryExpected}
+                    onChange={(e) => setModalSalaryExpected(e.target.value)}
+                    placeholder="e.g. $3,500 B2B"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'შემოთავაზებული' : 'Offered Salary'}</label>
+                  <input
+                    type="text"
+                    value={modalSalaryOffered}
+                    onChange={(e) => setModalSalaryOffered(e.target.value)}
+                    placeholder="e.g. €4,000/mo"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'რეკრუტერი' : 'Recruiter Name'}</label>
+                  <input
+                    type="text"
+                    value={modalRecruiterName}
+                    onChange={(e) => setModalRecruiterName(e.target.value)}
+                    placeholder="e.g. Nino HR"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'რეკრუტერის ელფოსტა' : 'Recruiter Email'}</label>
+                  <input
+                    type="email"
+                    value={modalRecruiterEmail}
+                    onChange={(e) => setModalRecruiterEmail(e.target.value)}
+                    placeholder="hr@company.com"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 uppercase font-semibold mb-1">{lang === 'ka' ? 'Follow-up თარიღი' : 'Follow-Up Date'}</label>
+                  <input
+                    type="date"
+                    value={modalFollowUpDate}
+                    onChange={(e) => setModalFollowUpDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-2">
                   <label className="block text-slate-400 uppercase font-semibold mb-1">Interview Date &amp; Time</label>
@@ -1110,6 +1294,12 @@ export const ApplicationTracker: React.FC = () => {
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 focus:outline-none focus:border-emerald-500"
                 />
               </div>
+
+              {modalSaveErr && (
+                <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-800 text-rose-300 text-[11px]">
+                  {modalSaveErr}
+                </div>
+              )}
 
               {/* Google Calendar Integration Bar */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
@@ -1205,10 +1395,13 @@ export const ApplicationTracker: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={modalSaveBusy}
                     onClick={handleSaveInterviewModal}
-                    className="px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-700 hover:to-teal-500 text-white font-semibold"
+                    className="px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-700 hover:to-teal-500 text-white font-semibold disabled:opacity-50"
                   >
-                    Save Notes
+                    {modalSaveBusy
+                      ? lang === 'ka' ? 'ინახება...' : 'Saving...'
+                      : lang === 'ka' ? 'ცვლილებების შენახვა' : 'Save Changes'}
                   </button>
                 </div>
               </div>
@@ -1276,9 +1469,129 @@ export const ApplicationTracker: React.FC = () => {
                 <textarea rows={2} value={newNotes} onChange={(e) => setNewNotes(e.target.value)} placeholder="Notes, hiring manager name, or referral..." className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 focus:outline-none" />
               </div>
 
+              {createErr && (
+                <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-800 text-rose-300 text-[11px]">
+                  {createErr}
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setIsAddModalOpen(false)} className="px-4 py-2 rounded-lg text-slate-400 hover:text-white">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-500 text-white font-semibold">Save to Pipeline</button>
+                <button type="submit" disabled={createBusy} className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-500 text-white font-semibold disabled:opacity-50">
+                  {createBusy ? (lang === 'ka' ? 'ინახება...' : 'Saving...') : 'Save to Pipeline'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Interview Prep from Pasted JD Modal */}
+      {quickJdPrepOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-indigo-700/60 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-400" />
+                <span>{lang === 'ka' ? 'ინტერვიუს მომზადება ვაკანსიის ტექსტიდან' : 'Launch Interview Prep & Mock Coach from Pasted JD'}</span>
+              </h3>
+              <button type="button" onClick={() => setQuickJdPrepOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {quickJdErr && (
+              <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-800 text-rose-200">{quickJdErr}</div>
+            )}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!quickJdCompany.trim() || !quickJdRole.trim()) return;
+                setQuickJdBusy(true);
+                setQuickJdErr(null);
+                try {
+                  const res = await prepareInterviewFromJd({
+                    company: quickJdCompany.trim(),
+                    role: quickJdRole.trim(),
+                    job_description: quickJdText.trim(),
+                    round_type: quickJdRound,
+                    language: lang,
+                  });
+                  await loadApps();
+                  setQuickJdPrepOpen(false);
+                  setPrepModalApp({
+                    id: String(res.application_id),
+                    company: res.company,
+                    role: res.role,
+                    portal: 'custom',
+                    url: '',
+                    status: 'HR Screening',
+                  });
+                  setQuickJdCompany('');
+                  setQuickJdRole('');
+                  setQuickJdText('');
+                } catch (err: any) {
+                  setQuickJdErr(err?.message || 'Failed to prepare interview pack');
+                } finally {
+                  setQuickJdBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'კომპანია' : 'Company'}</label>
+                  <input
+                    required
+                    value={quickJdCompany}
+                    onChange={(e) => setQuickJdCompany(e.target.value)}
+                    placeholder="e.g. CloudPay EU / TBC Bank"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'პოზიცია' : 'Target Role'}</label>
+                  <input
+                    required
+                    value={quickJdRole}
+                    onChange={(e) => setQuickJdRole(e.target.value)}
+                    placeholder="e.g. Backend Python Engineer"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'ინტერვიუს ეტაპი' : 'Interview Round'}</label>
+                <select
+                  value={quickJdRound}
+                  onChange={(e) => setQuickJdRound(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                >
+                  <option value="HR_SCREEN">{lang === 'ka' ? 'HR გასაუბრება (B2B / Remote / ანაზღაურება)' : 'HR Screening (Georgia Remote / B2B / Rates)'}</option>
+                  <option value="TECH_INTERVIEW">{lang === 'ka' ? 'ტექნიკური / პროფილური ინტერვიუ' : 'Technical / Domain Interview'}</option>
+                  <option value="ASSESSMENT_CASE">{lang === 'ka' ? 'დავალება / ქეის-ინტერვიუ' : 'Assessment / Case Study'}</option>
+                  <option value="CULTURAL_FIT">{lang === 'ka' ? 'გუნდთან შეხვედრა (STAR)' : 'Behavioral / Cultural Fit (STAR)'}</option>
+                  <option value="FINAL_ROUND">{lang === 'ka' ? 'ფინალური რაუნდი' : 'Final / Hiring Manager Round'}</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'ვაკანსიის აღწერა (JD)' : 'Job Description (Paste full JD)'}</label>
+                <textarea
+                  rows={5}
+                  value={quickJdText}
+                  onChange={(e) => setQuickJdText(e.target.value)}
+                  placeholder={lang === 'ka' ? 'ჩასვით ვაკანსიის მოთხოვნები და პასუხისმგებლობები...' : 'Paste requirements, stack, remote/B2B expectations...'}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setQuickJdPrepOpen(false)} className="px-4 py-2 rounded-lg text-slate-400 hover:text-white">
+                  {lang === 'ka' ? 'გაუქმება' : 'Cancel'}
+                </button>
+                <button type="submit" disabled={quickJdBusy} className="px-5 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white font-semibold disabled:opacity-50">
+                  {quickJdBusy
+                    ? lang === 'ka' ? 'მზადდება...' : 'Preparing...'
+                    : lang === 'ka' ? 'ინტერვიუს პაკეტის შექმნა' : 'Generate Prep Pack & Coach'}
+                </button>
               </div>
             </form>
           </div>

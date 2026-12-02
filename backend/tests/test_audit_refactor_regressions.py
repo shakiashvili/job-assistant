@@ -477,8 +477,14 @@ def test_multi_industry_query_builder_covers_all_jobs_ge_categories_and_portals(
         cfg = build_search_queries({"target_industry": ind, "primary_role": role, "years_of_experience": 1.5}, headline=role)
         assert any(expected_cid in u for u in cfg["jobs_ge_urls"]), f"{ind} missing {expected_cid}"
         assert any("area=28" in u and "order_by=publication_time" in u for u in cfg["headhunter_urls"])
-        assert len(cfg.get("linkedin_boolean_queries") or []) >= 4
-        assert all("f_WT=2" in u for u in (cfg.get("linkedin_urls") or []))
+        assert len(cfg.get("linkedin_boolean_queries") or []) >= 6
+        remote_li_urls = [
+            q["search_url"]
+            for q in (cfg.get("linkedin_boolean_queries") or [])
+            if q.get("strategy") != "georgia_local"
+        ]
+        assert remote_li_urls and all("f_WT=2" in u for u in remote_li_urls)
+        assert any(q.get("strategy") == "georgia_local" and "geoId=106315325" in q["search_url"] for q in (cfg.get("linkedin_boolean_queries") or []))
         if expected_djinni:
             assert expected_djinni in (cfg["djinni_url"] or "")
 
@@ -949,7 +955,7 @@ def test_fresh_database_alembic_upgrade_head_clean(tmp_path):
         assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
         rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
         assert rev == expected_head
-        assert rev == "b2e7a91d4c31"
+        assert rev == "c3f8b12e5d40"
     eng.dispose()
 
 

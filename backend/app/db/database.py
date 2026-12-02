@@ -81,7 +81,7 @@ _SQLITE_REQUIRED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("digest_channels", "VARCHAR(64) DEFAULT 'in_app,email,telegram'"),
         ("digest_min_score", "FLOAT DEFAULT 55.0"),
         ("digest_language", "VARCHAR(8) DEFAULT 'en'"),
-        ("weekly_goals", "JSON"),
+        ("weekly_goals_json", "JSON"),
     ],
     "application_tracker": _APP_TRACKER_COLS,
     "applicationtracker": _APP_TRACKER_COLS,

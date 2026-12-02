@@ -21,13 +21,17 @@ import {
   generateB2BInvoice,
   fetchGroundTruth,
   fetchLinkedInBooleanQueries,
+  auditJob,
+  createApplication,
   LinkedInBooleanQueryItem,
+  XRayQueryItem,
 } from '../services/api';
 import {
   B2BTaxCalculatorResponse,
   TimezoneMatrixResponse,
   B2BProposalResponse,
   B2BInvoiceResponse,
+  JobAuditResponse,
 } from '../types';
 
 const CHECKLIST_STORAGE_KEY = 'talentflow_b2b_readiness_v1';
@@ -100,11 +104,19 @@ export const B2BMarketHub: React.FC = () => {
   const [propLoading, setPropLoading] = useState<boolean>(false);
   const [copiedProp, setCopiedProp] = useState<boolean>(false);
 
-  // LinkedIn Boolean Search (EU / EMEA — B2B / Contractor, Part-Time, Full-Time)
+  // LinkedIn Boolean & Google X-Ray Search (Georgia + EU/EMEA + US/Global B2B + Part-Time)
   const [linkedinQueries, setLinkedinQueries] = useState<LinkedInBooleanQueryItem[]>([]);
+  const [xrayQueries, setXrayQueries] = useState<XRayQueryItem[]>([]);
+  const [georgianPortalUrls, setGeorgianPortalUrls] = useState<Array<{ portal: string; url: string }>>([]);
+  const [searchStrategyFilter, setSearchStrategyFilter] = useState<string>('ALL');
   const [linkedinTargetRole, setLinkedinTargetRole] = useState<string>('');
   const [linkedinRequiresProfile, setLinkedinRequiresProfile] = useState<boolean>(false);
   const [copiedLiId, setCopiedLiId] = useState<string | null>(null);
+  const [quickImportUrl, setQuickImportUrl] = useState<string>('');
+  const [quickImportBusy, setQuickImportBusy] = useState<boolean>(false);
+  const [quickImportError, setQuickImportError] = useState<string | null>(null);
+  const [quickImportResult, setQuickImportResult] = useState<JobAuditResponse | null>(null);
+  const [quickImportTracked, setQuickImportTracked] = useState<boolean>(false);
 
   // B2B Contractor Monthly Invoice State
   const [invClient, setInvClient] = useState<string>('Acme Remote Inc.');
@@ -166,6 +178,8 @@ export const B2BMarketHub: React.FC = () => {
         setLinkedinRequiresProfile(Boolean(res.requires_profile));
         setLinkedinTargetRole(res.target_role || '');
         setLinkedinQueries(res.queries || []);
+        setXrayQueries(res.xray_queries || []);
+        setGeorgianPortalUrls(res.georgian_portal_urls || []);
       })
       .catch(() => {});
   }, []);
@@ -763,22 +777,22 @@ export const B2BMarketHub: React.FC = () => {
         )}
       </div>
 
-      {/* LinkedIn Boolean Remote Search Engine (EU & EMEA — Contractor / B2B, Part-Time, Full-Time) */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+      {/* LinkedIn Boolean & Google X-Ray Search Hub (4 Strategies + Quick Import URL) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Search className="w-4 h-4 text-sky-400" />
               <span>
                 {isKa
-                  ? 'LinkedIn Boolean ძიება — EU და EMEA (B2B კონტრაქტორი, ნახევარი/სრული განაკვეთი)'
-                  : 'LinkedIn Boolean Search — European Union & EMEA (Contractor / B2B, Part-Time, Full-Time)'}
+                  ? 'LinkedIn Boolean და Google X-Ray ძიების ჰაბი (საქართველო + EU/EMEA + US B2B + ნახევარი განაკვეთი)'
+                  : 'LinkedIn Boolean & Google X-Ray Search Hub (Georgia + EU/EMEA + US/Global B2B + Part-Time)'}
               </span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
               {isKa
-                ? 'ავტომატურად მორგებულია თქვენი პროფილის პროფესიასა და გამოცდილების წლებზე (უფროსი პოზიციების გამორიცხვით დამწყებთათვის).'
-                : 'Dynamically built from your uploaded profile role & experience band across European Union and EMEA remote roles.'}
+                ? '4 სამიზნე სტრატეგია თქვენი ატვირთული CV-დან: თბილისი/საქართველო, დისტანციური EU/EMEA, US/Global B2B კონტრაქტები და ნახევარი განაკვეთი.'
+                : 'Generated directly from your parsed CV across 4 market strategies: Tbilisi/Georgia, Remote EU/EMEA, Remote US/Global B2B & EOR, and Part-Time/Freelance.'}
             </p>
           </div>
           {linkedinTargetRole && (
@@ -788,68 +802,270 @@ export const B2BMarketHub: React.FC = () => {
           )}
         </div>
 
-        {linkedinRequiresProfile || linkedinQueries.length === 0 ? (
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
+        {/* Quick Import Vacancy URL Bar */}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const clean = quickImportUrl.trim();
+            if (!clean) return;
+            setQuickImportBusy(true);
+            setQuickImportError(null);
+            setQuickImportResult(null);
+            setQuickImportTracked(false);
+            try {
+              const audited = await auditJob({ job_url: clean, cv_language: lang });
+              setQuickImportResult(audited);
+            } catch (err: any) {
+              setQuickImportError(err?.message || (isKa ? 'ვაკანსიის URL-ის შემოწმება ვერ მოხერხდა' : 'Failed to import and score vacancy URL'));
+            } finally {
+              setQuickImportBusy(false);
+            }
+          }}
+          className="p-3.5 rounded-xl bg-slate-950/90 border border-emerald-800/50 space-y-2.5"
+        >
+          <div className="text-xs font-semibold text-emerald-300">
             {isKa
-              ? 'ატვირთეთ თქვენი CV ან შეავსეთ პროფილი (Profile Vault), რათა სისტემამ შექმნას პერსონალიზებული EU/EMEA LinkedIn Boolean ძიებები.'
-              : 'Upload your CV or complete your Profile Vault first to generate personalized EU/EMEA LinkedIn Boolean searches for your profession.'}
+              ? 'იპოვეთ ვაკანსია LinkedIn-ზე ან ATS-ზე? ჩასვით ბმული AI შეფასებისა და Tracker-ში დამატებისთვის:'
+              : 'Found a job via LinkedIn or Google X-Ray? Paste the URL to AI-score against your CV & save to Tracker:'}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {linkedinQueries.map((q) => (
-              <div
-                key={q.id}
-                className="p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-sky-700/60 transition-colors flex flex-col justify-between gap-3"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-white">{q.label}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-700/50 text-emerald-300 font-semibold">
-                      {q.experience_label}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-sky-300 font-medium">
-                      {q.region}
-                    </span>
-                    {q.employment_types.map((et) => (
-                      <span
-                        key={et}
-                        className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-medium"
-                      >
-                        {et === 'CONTRACT_B2B' ? 'B2B / Contractor' : et === 'PART_TIME' ? 'Part-Time' : 'Full-Time'}
-                      </span>
-                    ))}
-                  </div>
-                  <code className="block text-[10px] text-slate-400 bg-slate-900/90 border border-slate-800 rounded-lg p-2 break-words font-mono">
-                    {q.boolean_query}
-                  </code>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              required
+              value={quickImportUrl}
+              onChange={(e) => setQuickImportUrl(e.target.value)}
+              placeholder="https://www.linkedin.com/jobs/view/... or https://boards.greenhouse.io/..."
+              className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400 font-mono"
+            />
+            <button
+              type="submit"
+              disabled={quickImportBusy}
+              className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+            >
+              {quickImportBusy
+                ? isKa ? 'მოწმდება...' : 'Scoring...'
+                : isKa ? 'URL-ის იმპორტი და შეფასება' : 'Import & AI Score'}
+            </button>
+          </div>
+          {quickImportError && <div className="text-[11px] text-rose-300">{quickImportError}</div>}
+          {quickImportResult && (
+            <div className="p-3 rounded-lg bg-slate-900 border border-slate-700 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-white">{quickImportResult.job_details?.title || 'Imported Role'}</span>
+                  <span className="text-slate-400"> @ {quickImportResult.job_details?.company || 'Company'}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <a
-                    href={q.search_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{isKa ? 'LinkedIn-ზე გახსნა' : 'Open on LinkedIn'}</span>
-                  </a>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">
+                    {Math.round(quickImportResult.match_score || 0)}% Match
+                  </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(q.boolean_query);
-                      setCopiedLiId(q.id);
-                      setTimeout(() => setCopiedLiId(null), 2000);
+                    disabled={quickImportTracked}
+                    onClick={async () => {
+                      try {
+                        await createApplication({
+                          company: quickImportResult.job_details?.company || 'Company',
+                          role: quickImportResult.job_details?.title || linkedinTargetRole || 'Role',
+                          portal: quickImportResult.job_details?.portal || 'linkedin',
+                          url: quickImportUrl.trim(),
+                          status: 'Discovered',
+                          match_score: Math.round(quickImportResult.match_score || 0),
+                          notes: quickImportResult.recommendation_notes || '',
+                        });
+                        setQuickImportTracked(true);
+                      } catch (err: any) {
+                        setQuickImportError(err?.message || 'Failed to save to tracker');
+                      }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700"
+                    className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-semibold disabled:opacity-60"
                   >
-                    {copiedLiId === q.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedLiId === q.id ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'Boolean კოპირება' : 'Copy Boolean')}</span>
+                    {quickImportTracked ? (isKa ? '✓ Tracker-შია' : '✓ Saved to Tracker') : (isKa ? '+ Tracker-ში შენახვა' : '+ Save to Tracker')}
                   </button>
                 </div>
               </div>
+              {quickImportResult.recommendation_notes && (
+                <p className="text-[11px] text-slate-300 leading-relaxed">{quickImportResult.recommendation_notes}</p>
+              )}
+            </div>
+          )}
+        </form>
+
+        {/* 4-Strategy Filter Tabs */}
+        {!linkedinRequiresProfile && (linkedinQueries.length > 0 || xrayQueries.length > 0) && (
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              { id: 'ALL', labelEn: 'All 4 Strategies', labelKa: 'ყველა (4 სტრატეგია)' },
+              { id: 'georgia_local', labelEn: '1. Tbilisi / Georgia', labelKa: '1. თბილისი / საქართველო' },
+              { id: 'eu_emea_remote', labelEn: '2. Remote EU / EMEA', labelKa: '2. დისტანციური EU / EMEA' },
+              { id: 'us_global_b2b', labelEn: '3. Remote US / Global B2B', labelKa: '3. US / Global B2B' },
+              { id: 'part_time_freelance', labelEn: '4. Part-Time / Freelance', labelKa: '4. ნახევარი განაკვეთი / Freelance' },
+            ]).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                aria-pressed={searchStrategyFilter === st.id}
+                onClick={() => setSearchStrategyFilter(st.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  searchStrategyFilter === st.id
+                    ? 'bg-sky-700 border-sky-500 text-white'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                }`}
+              >
+                {isKa ? st.labelKa : st.labelEn}
+              </button>
             ))}
+          </div>
+        )}
+
+        {linkedinRequiresProfile || (linkedinQueries.length === 0 && xrayQueries.length === 0) ? (
+          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
+            {isKa
+              ? 'ატვირთეთ თქვენი CV ან შეავსეთ პროფილი (Profile Vault), რათა სისტემამ შექმნას პერსონალიზებული საქართველოს და გლობალური Boolean / X-Ray ძიებები.'
+              : 'Upload your CV or complete your Profile Vault first to generate personalized Georgia, EU/EMEA, US B2B, and Part-Time Boolean & X-Ray searches.'}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Direct Georgian Portal Links (Strategy 1) */}
+            {(searchStrategyFilter === 'ALL' || searchStrategyFilter === 'georgia_local') && georgianPortalUrls.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/50 text-xs">
+                <span className="font-semibold text-emerald-300">
+                  {isKa ? '🇬🇪 ქართული პორტალების პირდაპირი ძიება:' : '🇬🇪 Georgian Portals Direct Search:'}
+                </span>
+                {georgianPortalUrls.map((gp, idx) => (
+                  <a
+                    key={`${gp.portal}-${idx}`}
+                    href={gp.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-700/50 text-emerald-200 font-semibold"
+                  >
+                    <span>{gp.portal}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {/* LinkedIn Boolean Queries */}
+            <div className="space-y-2.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                {isKa ? 'LinkedIn Boolean ძიებები' : 'LinkedIn Boolean Searches'}
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {linkedinQueries
+                  .filter((q) => searchStrategyFilter === 'ALL' || q.strategy === searchStrategyFilter)
+                  .map((q) => (
+                    <div
+                      key={q.id}
+                      className="p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-sky-700/60 transition-colors flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-white">{q.label}</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-700/50 text-emerald-300 font-semibold">
+                            {q.experience_label}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px]">
+                          <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-sky-300 font-medium">
+                            {q.region}
+                          </span>
+                          {q.employment_types.map((et) => (
+                            <span
+                              key={et}
+                              className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-medium"
+                            >
+                              {et === 'CONTRACT_B2B'
+                                ? 'B2B / Contractor'
+                                : et === 'PART_TIME'
+                                ? 'Part-Time'
+                                : et === 'FREELANCE'
+                                ? 'Freelance'
+                                : 'Full-Time'}
+                            </span>
+                          ))}
+                        </div>
+                        <code className="block text-[10px] text-slate-400 bg-slate-900/90 border border-slate-800 rounded-lg p-2 break-words font-mono">
+                          {q.boolean_query}
+                        </code>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={q.search_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>{isKa ? 'LinkedIn-ზე გახსნა' : 'Open on LinkedIn'}</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(q.boolean_query);
+                            setCopiedLiId(q.id);
+                            setTimeout(() => setCopiedLiId(null), 2000);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700"
+                        >
+                          {copiedLiId === q.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedLiId === q.id ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'კოპირება' : 'Copy Query')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+
+            {/* Google X-Ray Queries (LinkedIn + Greenhouse + Lever + Ashby) */}
+            {xrayQueries.filter((x) => searchStrategyFilter === 'ALL' || x.strategy === searchStrategyFilter).length > 0 && (
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                  {isKa ? 'Google X-Ray ძიებები (LinkedIn, Greenhouse, Lever, Ashby)' : 'Google X-Ray Searches (LinkedIn, Greenhouse, Lever & Ashby ATS)'}
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {xrayQueries
+                    .filter((x) => searchStrategyFilter === 'ALL' || x.strategy === searchStrategyFilter)
+                    .map((x) => (
+                      <div
+                        key={x.id}
+                        className="p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-600/60 transition-colors flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1.5">
+                          <span className="text-xs font-bold text-white block">{x.label}</span>
+                          <code className="block text-[10px] text-amber-200/90 bg-slate-900/90 border border-slate-800 rounded-lg p-2 break-words font-mono">
+                            {x.xray_query}
+                          </code>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={x.search_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-white text-xs font-semibold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>{isKa ? 'Google X-Ray-ში გახსნა' : 'Open in Google X-Ray'}</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(x.xray_query);
+                              setCopiedLiId(x.id);
+                              setTimeout(() => setCopiedLiId(null), 2000);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700"
+                          >
+                            {copiedLiId === x.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            <span>{copiedLiId === x.id ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'კოპირება' : 'Copy Query')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1344,13 +1344,17 @@ Markdown:
                 score = 76.0 if is_entry else 64.0
             elif tier_hint == "ADJACENT":
                 score = 72.0
-            elif any(w in title_lower for w in ["ავტომატიზაცი", "automation", "sdet"]) and has_automation_stack:
-                score = 84.0
-                matched = ["QA Automation"]
-            elif any(w in title_lower for w in ["software qa", "qa engineer", "ტესტერ"]) and "report" not in title_lower and "რეპორტ" not in title_lower:
-                score = 68.0 if any(w in desc_lower for w in ["სტაჟირების პროგრამა", "კურსი უკვე გაიარა"]) else 80.0
+            elif tier_hint == "DIRECT":
+                # Role-agnostic direct scoring: reward explicit skill/title alignment across any profession
+                if any(w in desc_lower for w in ["სტაჟირების პროგრამა", "კურსი უკვე გაიარა"]):
+                    score = 68.0
+                elif target_ind == "qa_tech" and any(w in title_lower for w in ["ავტომატიზაცი", "automation", "sdet"]) and has_automation_stack:
+                    score = 84.0
+                    matched = ["QA Automation"]
+                else:
+                    score = 82.0
             else:
-                score = 82.0 if tier_hint == "DIRECT" else 55.0
+                score = 55.0
 
         MIN_SUITABILITY_SCORE = 60.0
         overlap_pct = int(round((len(matched) / len(required_skills)) * 100)) if required_skills else int(round(score))

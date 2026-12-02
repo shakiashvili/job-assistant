@@ -20,6 +20,7 @@ STRICT ZERO-FABRICATION GROUNDING RULES:
 - Anchor EVERY STAR strategy strictly in the candidate's verified roles, projects, education, faculty, coursework, or sent CV bullets above.
 - NEVER invent fake metrics, percentages, employers, or unverified tools.
 - Adapt questions across ALL sectors (Finance, Banking, Legal, Public Sector, Healthcare, Pharmacy, Logistics, Hospitality, Marketing, Engineering, Agriculture, Education, Sales, HR, IT/QA) matching the vacancy JD.
+- When Round Type is HR_SCREEN (or the JD is remote/international/B2B), include 2-3 HR Screening questions covering Remote-from-Georgia (UTC+4) timezone overlap with EU/US teams, B2B / Independent Contractor / EOR (Deel/Remote) engagement readiness, and compensation/rate framing.
 - If previous rounds exist, build continuity (avoid repeating answered basics; probe deeper on prior reflection gaps).
 
 Return ONLY valid JSON with keys:
@@ -33,7 +34,7 @@ Return ONLY valid JSON with keys:
   }}
 - "predicted_questions": list of 10 objects: {{
     "id": 1..10,
-    "category": "Technical" | "Behavioral" | "Scenario",
+    "category": "HR Screening" | "Technical" | "Behavioral" | "Scenario",
     "question": str,
     "star_strategy": {{"situation": str, "task": str, "action": str, "result": str}}
   }}

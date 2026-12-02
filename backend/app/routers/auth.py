@@ -1,9 +1,10 @@
 import logging
+import os
 import re
 import secrets
 from datetime import timedelta, UTC
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
@@ -99,6 +100,15 @@ _REFRESH_COOKIE_NAME = "talentflow_refresh_token"
 _REFRESH_COOKIE_MAX_AGE = 14 * 24 * 3600
 
 
+def _resolve_cookie_samesite() -> Literal["lax", "strict", "none"]:
+    raw = (os.getenv("COOKIE_SAMESITE") or ("none" if IS_PRODUCTION else "lax")).strip().lower()
+    if raw == "strict":
+        return "strict"
+    if raw == "none" and IS_PRODUCTION:
+        return "none"
+    return "lax"
+
+
 def _set_refresh_cookie(response: Response, refresh_token: Optional[str]) -> None:
     if not refresh_token:
         return
@@ -107,7 +117,7 @@ def _set_refresh_cookie(response: Response, refresh_token: Optional[str]) -> Non
         value=refresh_token,
         httponly=True,
         secure=IS_PRODUCTION,
-        samesite="lax",
+        samesite=_resolve_cookie_samesite(),
         path="/api/auth",
         max_age=_REFRESH_COOKIE_MAX_AGE,
     )
@@ -118,7 +128,7 @@ def _clear_refresh_cookie(response: Response) -> None:
         key=_REFRESH_COOKIE_NAME,
         httponly=True,
         secure=IS_PRODUCTION,
-        samesite="lax",
+        samesite=_resolve_cookie_samesite(),
         path="/api/auth",
     )
 
@@ -182,28 +192,49 @@ def sanitize_email(email: str) -> str:
     return clean
 
 
-def _sync_profile_owner_on_auth(session: Session, clean_email: str, force_reset: bool = False) -> None:
-    """Preserves each user's uploaded skills.md profile and shared job catalog across logins/registrations."""
-    all_profiles = session.exec(select(CandidateProfile)).all()
-    user_has_profile = any(
-        str((p.parsed_skills or {}).get("owner_email") or "").strip().lower() == clean_email
-        for p in all_profiles
-    )
-    if force_reset and not user_has_profile:
-        for prof in all_profiles:
-            skills_copy = dict(prof.parsed_skills or {})
-            row_owner = str(skills_copy.get("owner_email") or "").strip().lower()
-            if not row_owner:
-                skills_copy["user_uploaded"] = False
-                prof.parsed_skills = skills_copy
-                session.add(prof)
-    session.commit()
+def _sync_profile_owner_on_auth(
+    session: Session,
+    clean_email: str,
+    force_reset: bool = False,
+    *,
+    user_id: Optional[int] = None,
+) -> None:
+    """Preserves each user's uploaded skills.md profile without decrypting other tenants' rows."""
+    if not force_reset:
+        return
+    if user_id is not None:
+        own_profile = session.exec(
+            select(CandidateProfile).where(CandidateProfile.user_id == user_id)
+        ).first()
+        if own_profile and (own_profile.parsed_skills or {}).get("user_uploaded"):
+            return
+    orphan_profiles = session.exec(
+        select(CandidateProfile).where(col(CandidateProfile.user_id).is_(None))
+    ).all()
+    changed = False
+    for prof in orphan_profiles:
+        skills_copy = dict(prof.parsed_skills or {})
+        row_owner = str(skills_copy.get("owner_email") or "").strip().lower()
+        if not row_owner and skills_copy.get("user_uploaded"):
+            skills_copy["user_uploaded"] = False
+            prof.parsed_skills = skills_copy
+            session.add(prof)
+            changed = True
+    if changed:
+        session.commit()
 
 
 @router.post("/register", response_model=AuthResponse, response_model_exclude_none=True, status_code=status.HTTP_201_CREATED)
 def register_user(req: RegisterRequest, request: Request, response: Response, session: Session = Depends(get_session)):
     from ..db.profile_repository import profile_repository
     clean_email = sanitize_email(req.email)
+    client_ip = extract_client_ip(request)
+    if client_ip not in ("unknown", "testclient"):
+        consume_rate_limit(
+            f"register_ip:{client_ip}",
+            max_attempts=MAX_IP_AUTH_ATTEMPTS,
+            error_detail="Too many registration attempts from this network. Please wait {remaining} seconds before retrying.",
+        )
 
     existing = get_user_by_email(session, clean_email)
     if existing:
@@ -246,7 +277,7 @@ def register_user(req: RegisterRequest, request: Request, response: Response, se
     session.commit()
     session.refresh(user)
 
-    _sync_profile_owner_on_auth(session, clean_email, force_reset=True)
+    _sync_profile_owner_on_auth(session, clean_email, force_reset=True, user_id=user.id)
     return _build_auth_response(user, response=response, request=request, session=session)
 
 

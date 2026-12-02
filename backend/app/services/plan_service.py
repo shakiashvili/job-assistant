@@ -514,20 +514,59 @@ class PlanService:
 
         edu_summary = "; ".join(
             f"{e.get('degree', '')} — {e.get('institution', '')} ({e.get('faculty', '')})".strip(" —()")
-            for e in education_entries[:2]
+            for e in education_entries[:3]
             if isinstance(e, dict)
         ) or "Not specified"
+        certs = [str(c).strip() for c in (gt.get("certifications") or []) if str(c).strip()][:5]
+        if certs:
+            edu_summary = f"{edu_summary} | Certifications: {', '.join(certs)}"
+
+        prefs = gt.get("preferences") if isinstance(gt.get("preferences"), dict) else {}
+        sen_lbl = str(prefs.get("seniority_level") or gt_tax.get("seniority_level") or "").strip()
+        exp_yrs = prefs.get("years_of_experience")
+        if exp_yrs is None and candidate_prof is not None:
+            exp_yrs = candidate_prof.experience_years
+        seniority_summary = " / ".join(
+            p for p in (sen_lbl or "Specialist", f"{exp_yrs:g} yrs experience" if exp_yrs is not None else "") if p
+        )
+        t_markets = [str(m) for m in (prefs.get("target_markets") or []) if str(m).strip()]
+        t_emp = [str(e) for e in (prefs.get("employment_types") or []) if str(e).strip()]
+        markets_summary = ", ".join(t_markets + t_emp) or "Georgia Local + EU/US Remote B2B"
+
+        wh_lines: List[str] = []
+        for w in list(gt.get("work_history") or [])[:4]:
+            if isinstance(w, dict):
+                bullets_s = " | ".join(str(b).strip()[:140] for b in (w.get("highlights") or [])[:2] if str(b).strip())
+                wh_lines.append(
+                    f"- {w.get('role', '')} @ {w.get('company', '')} ({w.get('start_date', '')}–{w.get('end_date', '')}): {bullets_s}"
+                )
+        for p in list(gt.get("projects") or [])[:3]:
+            if isinstance(p, dict):
+                wh_lines.append(f"- Project: {p.get('title') or p.get('name', '')} — {str(p.get('description') or '')[:140]}")
+        work_and_projects_summary = "\n".join(wh_lines) or "No commercial work history recorded yet."
+        raw_cv_excerpt = (
+            str(candidate_prof.raw_markdown or "").strip()[:2200]
+            if candidate_prof is not None and candidate_prof.raw_markdown
+            else str(cand_gt.get("summary") or "").strip()[:1200]
+        ) or "Use structured fields above."
+
+        soft_skills = [str(s) for s in ((gt.get("skills") or {}).get("soft") or []) if str(s).strip()]
+        combined_existing = list(dict.fromkeys(list(existing_skills) + soft_skills))
 
         plans_data: List[Dict[str, Any]] = []
         generation_mode = "deterministic_fallback"
         if gemini_service.is_available:
             try:
                 plans_data = self._generate_with_gemini(
-                    existing_skills=list(existing_skills),
-                    top_gaps=top_gaps[:3],
+                    existing_skills=combined_existing,
+                    top_gaps=top_gaps[:8],
                     primary_role=primary_role,
                     target_industry=target_industry or sector,
                     education_summary=edu_summary,
+                    seniority_summary=seniority_summary,
+                    markets_summary=markets_summary,
+                    work_and_projects_summary=work_and_projects_summary,
+                    cv_excerpt=raw_cv_excerpt,
                     language=lang,
                     user_id=user.id,
                 )
@@ -542,10 +581,13 @@ class PlanService:
         for pd in plans_data[:3]:
             milestones = pd.get("milestones", [])
             skill_lbl = str(pd.get("skill_name") or top_gaps[0])
-            for m in milestones:
+            why_demanded = str(pd.get("why_demanded") or "").strip()
+            for idx_m, m in enumerate(milestones):
                 if isinstance(m, dict):
                     m["generation_mode"] = generation_mode
                     m["language"] = lang
+                    if idx_m == 0 and why_demanded:
+                        m["why_demanded"] = why_demanded
                     m.setdefault("resource_url", _default_docs_url(skill_lbl, role=primary_role))
                     if not m.get("youtube_videos"):
                         m["youtube_videos"] = [
@@ -594,6 +636,10 @@ class PlanService:
         primary_role: str = "Specialist",
         target_industry: str = "general_professional",
         education_summary: str = "Not specified",
+        seniority_summary: str = "Specialist",
+        markets_summary: str = "Georgia Local + EU/US Remote B2B",
+        work_and_projects_summary: str = "Not specified",
+        cv_excerpt: str = "Not specified",
         language: str = "en",
         user_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
@@ -602,9 +648,9 @@ class PlanService:
         lang = "ka" if str(language or "en").lower().startswith("ka") else "en"
         lang_name = "Georgian (ქართული)" if lang == "ka" else "English"
         lang_dir = (
-            "Write ALL task descriptions and titles in natural professional Georgian (ქართული)."
+            "Write ALL task descriptions, rationales, and titles in natural professional Georgian (ქართული)."
             if lang == "ka"
-            else "Write ALL task descriptions and titles in concise, actionable English."
+            else "Write ALL task descriptions, rationales, and titles in concise, actionable English."
         )
         prompt, _ver = render_prompt_template(
             "action_plan",
@@ -612,8 +658,12 @@ class PlanService:
             language_name=lang_name,
             primary_role=primary_role,
             target_industry=target_industry,
+            seniority_summary=seniority_summary,
+            markets_summary=markets_summary,
             education_summary=education_summary,
-            existing_skills_json=json.dumps(existing_skills[:25], ensure_ascii=False),
+            work_and_projects_summary=work_and_projects_summary,
+            cv_excerpt=cv_excerpt,
+            existing_skills_json=json.dumps(existing_skills[:35], ensure_ascii=False),
             top_gaps_json=json.dumps(top_gaps, ensure_ascii=False),
         )
         parsed = gemini_service.generate_json(

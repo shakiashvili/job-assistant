@@ -861,6 +861,55 @@ def classify_georgia_b2b_suitability(
     }
 
 
+def infer_employment_type(
+    raw_type: Optional[str] = None,
+    title: str = "",
+    description: str = "",
+) -> str:
+    """Normalizes portal employment/contract fields into FULL_TIME, CONTRACT_B2B, PART_TIME, or INTERNSHIP."""
+    raw = str(raw_type or "").strip().lower()
+    blob = f"{raw} {title} {description[:500]}".lower()
+    if any(tok in raw for tok in ("intern", "trainee", "apprentice")) or re.search(
+        r"\b(intern|internship|trainee|სტაჟირ|სტაჟიორ)\b", title.lower()
+    ):
+        return "INTERNSHIP"
+    if any(tok in raw for tok in ("contract", "b2b", "freelance", "consultant", "temporary")) or re.search(
+        r"\b(b2b|contractor|contract\s+role|freelance|independent\s+contractor)\b", blob
+    ):
+        return "CONTRACT_B2B"
+    if any(tok in raw for tok in ("part_time", "part-time", "part time")) or re.search(
+        r"\b(part[\s-]time|half[\s-]time|ნახევარ\s+განაკვეთ)\b", blob
+    ):
+        return "PART_TIME"
+    return "FULL_TIME"
+
+
+def infer_remote_type(
+    is_remote: bool,
+    location_text: str = "",
+    description: str = "",
+    explicit_workplace: Optional[str] = None,
+) -> str:
+    """Classifies workplace mode cleanly into REMOTE, HYBRID, or ONSITE."""
+    wp = str(explicit_workplace or "").strip().lower()
+    if wp in ("hybrid", "partially_remote"):
+        return "HYBRID"
+    if wp in ("onsite", "on-site", "in_office"):
+        return "ONSITE"
+    cleaned_blob = _TECH_HYBRID_PATTERN.sub("", f"{location_text} {description[:400]}".lower())
+    has_hybrid = bool(
+        re.search(r"ჰიბრიდ[ა-ჰ]*", cleaned_blob)
+        or any(re.search(p, cleaned_blob) for p in HYBRID_WORK_PATTERNS)
+    )
+    if wp == "remote" or is_remote:
+        if has_hybrid:
+            return "HYBRID"
+        return "REMOTE"
+    if has_hybrid:
+        return "HYBRID"
+    return "ONSITE"
+
+
 class BasePortalScraper:
     portal_name: str = "custom"
     market: str = "GLOBAL_REMOTE"
@@ -948,9 +997,14 @@ class BasePortalScraper:
                 logger.debug("[%s] Network fetch attempt %d failed for %s: %s", self.portal_name, attempt, url, e)
         return None
 
-    async def fetch_html(self, url: str, timeout: float = 4.0) -> Optional[str]:
+    async def fetch_html(
+        self,
+        url: str,
+        timeout: float = 4.0,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Optional[str]:
         """Fetches HTML from a URL with per-host concurrency limiting and bounded 429/503 backoff."""
-        resp = await self._request_with_backoff(url, timeout=timeout)
+        resp = await self._request_with_backoff(url, timeout=timeout, headers=headers)
         return resp.text if (resp is not None and resp.text) else None
 
     async def fetch_json(

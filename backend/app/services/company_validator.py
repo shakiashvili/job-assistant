@@ -126,6 +126,9 @@ KNOWN_COMPANIES_DB: Dict[str, Dict[str, Any]] = {
 }
 
 
+MAX_ACTIVE_JOB_AGE_DAYS = 30
+
+
 class CompanyValidatorService:
     """
     Validates company reputation without synthetic MD5 fabrication.
@@ -236,9 +239,9 @@ class CompanyValidatorService:
         if portal in ("hr.gov.ge", "ge_direct_careers", "greenhouse.io", "lever.co", "ashbyhq.com"):
             score += 10
 
-        # 3. Posting age / Ghost-job staleness check
+        # 3. Posting age / Ghost-job staleness check (>30 days = likely already hired)
         age_days: int | None = None
-        raw_dt = job.get("published_at") or job.get("posting_date")
+        raw_dt = job.get("published_at") or job.get("posting_date") or job.get("scraped_at")
         if raw_dt:
             try:
                 if isinstance(raw_dt, datetime):
@@ -249,13 +252,14 @@ class CompanyValidatorService:
                 age_days = max(0, (datetime.now(UTC) - dt).days)
             except Exception:
                 age_days = None
+        is_stale_over_30d = bool(age_days is not None and age_days > MAX_ACTIVE_JOB_AGE_DAYS)
         if age_days is not None:
             if age_days >= 60:
                 score -= 28
-                flags.append(f"Open for {age_days}+ days — elevated ghost-job risk")
-            elif age_days >= 35:
-                score -= 14
-                flags.append(f"Posted {age_days} days ago — verify role is still actively hiring")
+                flags.append(f"Open for {age_days}+ days — elevated ghost-job risk (likely filled)")
+            elif age_days > MAX_ACTIVE_JOB_AGE_DAYS:
+                score -= 20
+                flags.append(f"Active for {age_days} days (>30 days) — likely already hired / stale")
             elif age_days <= 7:
                 score += 6
 
@@ -305,9 +309,12 @@ class CompanyValidatorService:
         if market.startswith("GE") or portal.endswith(".ge") or portal == "ge_direct_careers":
             verify_links["ge_registry"] = "https://enreg.reestri.gov.ge/"
 
+        is_ghosted = bool(badge == "GHOST_RISK" or is_stale_over_30d)
         return {
             "trust_score": final_score,
             "trust_badge": badge,
+            "is_ghosted": is_ghosted,
+            "is_stale_over_30d": is_stale_over_30d,
             "ghost_job_flags": flags,
             "posting_age_days": age_days,
             "verify_links": verify_links,

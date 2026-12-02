@@ -1,5 +1,6 @@
 """Single consolidated deterministic fallback builder for CV summaries, email pitches, cover letters, and motivational letters."""
 
+import re
 from typing import Dict, List, Optional, Tuple
 from .domain_taxonomy import DOMAIN_LETTER_FOCUS, detect_domain_short_code, normalize_domain_key
 from .georgian_utils import (
@@ -10,6 +11,48 @@ from .georgian_utils import (
     localize_skill_ka,
     shorten_org_name_ka,
 )
+
+_INTL_REMOTE_PORTALS = {
+    "remotive.com", "himalayas.app", "remoteok.com", "weworkremotely.com", "wellfound.com",
+    "djinni.co", "dou.ua", "justjoin.it", "greenhouse.io", "lever.co", "ashbyhq.com",
+    "workable.com", "smartrecruiters.com", "recruitee.com", "bamboohr.com", "linkedin.com",
+}
+_LOCAL_GE_PORTALS = {"jobs.ge", "hr.ge", "hr.gov.ge", "headhunter.ge", "studentjob.ge", "jobs.ss.ge", "myjobs.ge", "ge_direct_careers"}
+_INTL_REMOTE_CUE_RE = re.compile(
+    r"\b(?:remote|eu|emea|europe|european|us|usa|united\s+states|uk|united\s+kingdom|worldwide|global|international|b2b|contractor|deel|remote\.com|eor|cet|est|pst|gmt)\b",
+    re.I,
+)
+_GE_LOCAL_CUE_RE = re.compile(r"(?:\b(?:tbilisi|batumi|kutaisi|georgia|sakartvelo)\b|თბილისი|ბათუმი|საქართველო)", re.I)
+
+
+def is_remote_outside_georgia(
+    *,
+    title: str = "",
+    description: str = "",
+    portal: str = "",
+    market: str = "",
+    location: str = "",
+) -> bool:
+    """Returns True when the target vacancy is a remote / international role outside Georgia (EU, EMEA, US, Global)."""
+    p_low = (portal or "").strip().lower()
+    m_up = (market or "").strip().upper()
+    blob = f"{title} {location} {description[:1200]}"
+    blob_low = blob.lower()
+    if m_up in ("GE", "GE_DOMESTIC", "GE_LOCAL") or p_low in _LOCAL_GE_PORTALS:
+        # Only treat as non-Georgia remote if explicitly mentioning EU/US/global remote B2B
+        return bool(
+            re.search(r"\b(?:remote\s+(?:eu|emea|us|global|worldwide)|international\s+remote|b2b\s+contractor|eor|deel)\b", blob_low)
+        )
+    if m_up in ("GLOBAL_REMOTE", "INT_REMOTE", "EU_REMOTE", "UA_REMOTE"):
+        return True
+    has_remote = "remote" in blob_low or "b2b" in blob_low or "contractor" in blob_low or "distributed" in blob_low
+    if p_low in _INTL_REMOTE_PORTALS and has_remote:
+        return True
+    ge_only_loc = bool(
+        _GE_LOCAL_CUE_RE.search(f"{title} {location}")
+        and not re.search(r"\b(?:eu|emea|us|usa|uk|global|worldwide|europe)\b", f"{title} {location}", re.I)
+    )
+    return bool(has_remote and _INTL_REMOTE_CUE_RE.search(blob) and not ge_only_loc)
 
 
 def build_quick_email_pitch(
@@ -153,6 +196,7 @@ def _build_ka_pack(
     is_non_tech: bool,
     is_bank_or_fin_target: bool,
     ka_tuple: Tuple[str, str, str],
+    is_remote_outside_georgia: bool = False,
 ) -> Dict[str, str]:
     skills_ka_list = [localize_skill_ka(s) for s in top_matched if str(s).strip()]
     skills_ka = ", ".join(skills_ka_list) or top_skills_en
@@ -245,10 +289,21 @@ def _build_ka_pack(
     gap_ka = f" დამატებითი ინსტრუმენტების ({', '.join(miss_list[:2])}) სწრაფად ათვისებას უზრუნველყოფს ჩემი არსებული პრაქტიკული ბაზა." if (miss_list and not is_non_tech) else ""
     third_para = f"{edu_para}{gap_ka}".strip()
 
+    b2b_ka_para = (
+        "ვმუშაობ დისტანციურად თბილისიდან (UTC+4), ევროპისა და აშშ-ის გუნდებთან კომფორტული სამუშაო საათების თანხვედრით. "
+        "თანამშრომლობა შემიძლია B2B / დამოუკიდებელი კონტრაქტორის ხელშეკრულებით (ინდ. მეწარმე) ან EOR პლატფორმით (Deel / Remote.com) — "
+        "ხელსაყრელია თუ არა თქვენი გუნდისთვის B2B კონტრაქტის ფორმატი?"
+        if is_remote_outside_georgia
+        else ""
+    )
+    if b2b_ka_para:
+        summary = f"{summary} ხელმისაწვდომია დისტანციური B2B / EOR თანამშრომლობისთვის საქართველოდან (UTC+4)."
+
     email_body = "\n\n".join([
         salutation,
         f"გიგზავნით განაცხადს {opening_target}. ჩემი პრაქტიკული გამოცდილება {ka_area} პირდაპირ შეესაბამება პოზიციის ამოცანებს.",
         proof_para,
+        *([b2b_ka_para] if b2b_ka_para else []),
         "თანდართულია ჩემი რეზიუმე (CV) — სიამოვნებით განვიხილავ დეტალებს გასაუბრებაზე.",
         sig,
     ])
@@ -256,19 +311,18 @@ def _build_ka_pack(
         salutation,
         f"გიგზავნით განაცხადს {opening_target}. ჩემი გამოცდილება {ka_area} და სისტემური მიდგომა პირდაპირ ემთხვევა პოზიციის მოთხოვნებს.",
         proof_para,
+        *([third_para] if third_para else []),
+        *([b2b_ka_para] if b2b_ka_para else []),
+        f"თანდართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები წვლილი შევიტანო {repeat_org_gen} მუშაობაში ({ka_goal}) და გასაუბრებაზე განვიხილო დეტალები.",
+        sig,
     ]
-    if third_para:
-        cov_paras.append(third_para)
-    cov_paras.append(
-        f"თანდართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები წვლილი შევიტანო {repeat_org_gen} მუშაობაში ({ka_goal}) და გასაუბრებაზე განვიხილო დეტალები."
-    )
-    cov_paras.append(sig)
 
     motiv_paras = [
         salutation,
         f"დიდი ინტერესით გიგზავნით სამოტივაციო წერილს {opening_target}. ჩემთვის მნიშვნელოვანია იმ გარემოში მუშაობა, სადაც სიზუსტე, ხარისხი და პასუხისმგებლობა მთავარი პრიორიტეტია.",
         proof_para,
         *([third_para] if third_para else []),
+        *([b2b_ka_para] if b2b_ka_para else []),
         f"დარწმუნებული ვარ, ჩემი პრაქტიკული ბაზა და სწრაფი ადაპტაციის უნარი რეალურ ღირებულებას შეუქმნის {repeat_org_gen} გუნდს ({ka_goal}). თანდართულია ჩემი რეზიუმე და მოხარული ვიქნები გასაუბრებაზე შეხვედრით.",
         sig,
     ]
@@ -299,6 +353,7 @@ def _build_en_pack(
     is_non_tech: bool,
     is_bank_or_fin_target: bool,
     en_tuple: Tuple[str, str, str],
+    is_remote_outside_georgia: bool = False,
 ) -> Dict[str, str]:
     en_area, en_action, en_goal = en_tuple
     exp_ctx_sum = f" with hands-on experience at {companies_phrase}" if companies_phrase else ""
@@ -336,6 +391,14 @@ def _build_en_pack(
         )
     value_para = " ".join(value_parts)
 
+    b2b_en_para = (
+        "Based in Tbilisi, Georgia (UTC+4), I maintain smooth daily overlap with European, UK, and US East teams and operate via a straightforward B2B / Independent Contractor agreement (or EOR such as Deel/Remote.com) with zero visa friction. Would a B2B contractor or EOR setup work well for your team?"
+        if is_remote_outside_georgia
+        else ""
+    )
+    if b2b_en_para:
+        summary = f"{summary} Based in Georgia (UTC+4), ready for international remote B2B / Independent Contractor or EOR collaboration."
+
     first_proof = ""
     if proof_list:
         p_comp, p_txt = proof_list[0]
@@ -344,6 +407,7 @@ def _build_en_pack(
     email_body = "\n\n".join([
         salutation,
         f"Your {cur_title} role {target_phrase} matches the work I do daily around {req_bridge}. {exp_intro}, I have applied {top_skills_en} directly in production and test workflows.{first_proof}",
+        *([b2b_en_para] if b2b_en_para else []),
         f"I have attached my tailored CV for review and would welcome a brief call to discuss how I can support {cta_team} work on {en_goal}.",
         sig,
     ])
@@ -353,6 +417,7 @@ def _build_en_pack(
         f"Your {cur_title} opening {target_phrase} caught my attention because {req_bridge} aligns closely with my practical background. {exp_intro}, I bring structured execution in {en_area}.",
         proof_para,
         *([value_para] if value_para else []),
+        *([b2b_en_para] if b2b_en_para else []),
         f"My tailored CV is attached, and I would be glad to speak with {cta_team} team about contributing directly to {en_goal}.",
         sig,
     ]
@@ -361,6 +426,7 @@ def _build_en_pack(
         f"What draws me to the {cur_title} role {target_phrase} is the chance to apply my verified background in {en_area} where precision, clarity, and dependable execution directly matter.",
         proof_para,
         *([value_para] if value_para else []),
+        *([b2b_en_para] if b2b_en_para else []),
         f"With my tailored CV attached, I would welcome a conversation with {cta_team} hiring team to explore how I can help strengthen {en_goal}.",
         sig,
     ]
@@ -390,6 +456,7 @@ def build_deterministic_narrative_pack(
     exp_years: Optional[float] = None,
     is_bank_or_fin_target: bool = False,
     detected_industry_label: str = "General Professional",
+    is_remote_outside_georgia: bool = False,
 ) -> Dict[str, str]:
     """
     Single source of truth for deterministic zero-fabrication narratives across Gemini fallback,
@@ -432,6 +499,7 @@ def build_deterministic_narrative_pack(
             is_non_tech=is_non_tech,
             is_bank_or_fin_target=is_bank_or_fin_target,
             ka_tuple=ka_tuple,
+            is_remote_outside_georgia=is_remote_outside_georgia,
         )
 
     return _build_en_pack(
@@ -450,4 +518,5 @@ def build_deterministic_narrative_pack(
         is_non_tech=is_non_tech,
         is_bank_or_fin_target=is_bank_or_fin_target,
         en_tuple=en_tuple,
+        is_remote_outside_georgia=is_remote_outside_georgia,
     )

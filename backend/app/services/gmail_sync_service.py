@@ -160,11 +160,64 @@ def _message_matches_application(msg: Dict[str, Any], app: ApplicationItem) -> b
     return any(tok in sender or tok in subject for tok in tokens)
 
 
-def fetch_recent_gmail_messages(oauth_token: Optional[Dict[str, Any]], max_results: int = 20) -> List[Dict[str, Any]]:
-    """Fetches recent Gmail inbox message headers & snippets using an existing OAuth access token."""
+def _refresh_google_access_token(
+    oauth_token: Dict[str, Any],
+    user: Optional[User] = None,
+) -> Optional[str]:
+    """Refreshes an expired Google OAuth access token via refresh_token and persists it to DB."""
+    from ..config import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+
+    refresh_tok = str(oauth_token.get("refresh_token") or "").strip()
+    if not refresh_tok or not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        return None
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": GOOGLE_CLIENT_ID,
+                    "client_secret": GOOGLE_CLIENT_SECRET,
+                    "refresh_token": refresh_tok,
+                    "grant_type": "refresh_token",
+                },
+            )
+            if resp.status_code != 200:
+                return None
+            refreshed = resp.json()
+            new_access = str(refreshed.get("access_token") or "").strip()
+            if not new_access:
+                return None
+            oauth_token["access_token"] = new_access
+            if user is not None and user.id is not None:
+                from sqlmodel import Session
+                from ..db.database import engine
+
+                updated = dict(user.gmail_oauth_token or {})
+                updated["access_token"] = new_access
+                user.gmail_oauth_token = updated
+                with Session(engine) as db:
+                    db_u = db.get(User, user.id)
+                    if db_u:
+                        db_u.gmail_oauth_token = updated
+                        db.add(db_u)
+                        db.commit()
+            return new_access
+    except Exception as exc:
+        logger.debug("Google OAuth access token refresh skipped: %s", exc)
+        return None
+
+
+def fetch_recent_gmail_messages(
+    oauth_token: Optional[Dict[str, Any]],
+    max_results: int = 20,
+    *,
+    user: Optional[User] = None,
+) -> List[Dict[str, Any]]:
+    """Fetches recent Gmail inbox message headers & snippets, automatically refreshing expired OAuth tokens."""
     if not isinstance(oauth_token, dict) or not oauth_token.get("access_token"):
         return []
-    access_token = str(oauth_token["access_token"]).strip()
+    tok_copy = dict(oauth_token)
+    access_token = str(tok_copy["access_token"]).strip()
     headers = {"Authorization": f"Bearer {access_token}"}
     out: List[Dict[str, Any]] = []
     try:
@@ -174,6 +227,15 @@ def fetch_recent_gmail_messages(oauth_token: Optional[Dict[str, Any]], max_resul
                 params={"maxResults": min(max_results, 30), "q": "newer_than:30d"},
                 headers=headers,
             )
+            if list_resp.status_code == 401:
+                new_tok = _refresh_google_access_token(tok_copy, user=user)
+                if new_tok:
+                    headers = {"Authorization": f"Bearer {new_tok}"}
+                    list_resp = client.get(
+                        "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+                        params={"maxResults": min(max_results, 30), "q": "newer_than:30d"},
+                        headers=headers,
+                    )
             if list_resp.status_code != 200:
                 return []
             ids = [m.get("id") for m in (list_resp.json().get("messages") or []) if m.get("id")]

@@ -104,6 +104,13 @@ class TrackerRepository:
         salary_str = None
         if job and job.salary_min and job.salary_max:
             salary_str = f"{int(job.salary_min):,}–{int(job.salary_max):,} {job.salary_currency or 'USD'}"
+        effective_salary_display = (
+            salary_str
+            or rec.salary_offered
+            or rec.submitted_salary
+            or (app_tracker.salary_offered if app_tracker else None)
+            or (app_tracker.salary_expected if app_tracker else None)
+        )
         snap = dict(app_tracker.jd_snapshot) if app_tracker and isinstance(app_tracker.jd_snapshot, dict) else {}
         if not snap.get("document_snapshot") and isinstance(rec.screening_answers, dict) and rec.screening_answers.get("_document_snapshot"):
             snap["document_snapshot"] = rec.screening_answers["_document_snapshot"]
@@ -123,13 +130,13 @@ class TrackerRepository:
             match_score=score,
             ats_score=score,
             recruiter_score=score,
-            salary_estimate=salary_str,
-            salary_expected=rec.submitted_salary,
-            salary_offered=rec.salary_offered,
+            salary_estimate=effective_salary_display,
+            salary_expected=rec.submitted_salary or (app_tracker.salary_expected if app_tracker else None),
+            salary_offered=rec.salary_offered or (app_tracker.salary_offered if app_tracker else None),
             interview_date=interview_dt,
-            follow_up_date=rec.follow_up_date,
-            recruiter_name=rec.recruiter_name,
-            recruiter_email=rec.recruiter_email,
+            follow_up_date=rec.follow_up_date or (app_tracker.follow_up_date if app_tracker else None),
+            recruiter_name=rec.recruiter_name or (app_tracker.recruiter_name if app_tracker else None),
+            recruiter_email=rec.recruiter_email or (app_tracker.recruiter_email if app_tracker else None),
             company_reviews=None,
             jd_snapshot=snap or None,
             cv_pdf_url=rec.custom_cv_path or rec.cv_pdf_path or None,
@@ -139,12 +146,12 @@ class TrackerRepository:
             rejection_stage=app_tracker.rejection_stage if app_tracker else None,
             rejection_reason=app_tracker.rejection_reason if app_tracker else None,
             offer_details=app_tracker.offer_details if app_tracker else None,
-            cover_letter_text=rec.cover_letter_text or rec.cover_letter or None,
+            cover_letter_text=rec.cover_letter or rec.cover_letter_text or None,
             variant_used="tailored",
             applied_date=rec.applied_at.strftime("%Y-%m-%d") if rec.applied_at else None,
             updated_at=rec.updated_at.isoformat() if rec.updated_at else None,
             outcome=rec.outcome,
-            notes=rec.cover_letter_text or (job.match_rationale if job else ""),
+            notes=rec.interview_notes if rec.interview_notes is not None else (rec.cover_letter_text or (job.match_rationale if job else "")),
         )
 
     def _reconcile_orphaned_trackers(self, session: Session, user_id: int) -> None:
@@ -391,31 +398,72 @@ class TrackerRepository:
                 return row
         return None
 
+    @staticmethod
+    def _resolve_tracker_for_record(
+        session: Session,
+        rec: ApplicationRecord,
+    ) -> Optional[ApplicationTracker]:
+        """Resolves the matching per-user ApplicationTracker by primary key or (user_id, job_posting_id)."""
+        if rec.id is not None:
+            direct = session.get(ApplicationTracker, rec.id)
+            if direct and direct.user_id == rec.user_id and not direct.is_deleted:
+                return direct
+        if rec.user_id is not None and rec.job_posting_id is not None:
+            return session.exec(
+                select(ApplicationTracker)
+                .where(
+                    ApplicationTracker.user_id == rec.user_id,
+                    ApplicationTracker.job_posting_id == rec.job_posting_id,
+                    ApplicationTracker.is_deleted == False,
+                )
+                .order_by(ApplicationTracker.updated_at.desc())
+            ).first()
+        return None
+
     def get_all(
         self,
         user_id: Optional[int] = None,
         is_guest: bool = False,
     ) -> List[ApplicationItem]:
-        """Fetches all application records, JobPostings, and per-user ApplicationTracker metadata in ONE SQL JOIN."""
+        """Fetches all application records, JobPostings, and per-user ApplicationTracker metadata with zero N+1 queries."""
         del is_guest
         if user_id is None:
             return []
         with Session(engine) as session:
-            stmt = (
-                select(ApplicationRecord, JobPosting, ApplicationTracker)
+            pairs = session.exec(
+                select(ApplicationRecord, JobPosting)
                 .outerjoin(JobPosting, ApplicationRecord.job_posting_id == JobPosting.id)
-                .outerjoin(
-                    ApplicationTracker,
-                    (ApplicationRecord.id == ApplicationTracker.id) & (ApplicationTracker.user_id == ApplicationRecord.user_id),
-                )
                 .where(
                     ApplicationRecord.user_id == user_id,
                     ApplicationRecord.submission_status != "DELETED",
                 )
                 .order_by(ApplicationRecord.applied_at.desc(), ApplicationRecord.updated_at.desc())
-            )
-            triples = session.exec(stmt).all()
-            items = [self._record_to_item(rec, job, app_t) for rec, job, app_t in triples]
+            ).all()
+            user_trackers = session.exec(
+                select(ApplicationTracker)
+                .where(
+                    ApplicationTracker.user_id == user_id,
+                    ApplicationTracker.is_deleted == False,
+                )
+                .order_by(ApplicationTracker.updated_at.desc())
+            ).all()
+            tracker_by_id: Dict[int, ApplicationTracker] = {
+                int(t.id): t for t in user_trackers if t.id is not None
+            }
+            tracker_by_job: Dict[int, ApplicationTracker] = {}
+            for t in user_trackers:
+                if t.job_posting_id is not None and int(t.job_posting_id) not in tracker_by_job:
+                    tracker_by_job[int(t.job_posting_id)] = t
+
+            items = [
+                self._record_to_item(
+                    rec,
+                    job,
+                    (tracker_by_id.get(int(rec.id)) if rec.id is not None else None)
+                    or (tracker_by_job.get(int(rec.job_posting_id)) if rec.job_posting_id is not None else None),
+                )
+                for rec, job in pairs
+            ]
 
         # Deduplicate Kanban board cards by canonical URL or normalized (company, role), keeping highest-stage card
         deduped: List[ApplicationItem] = []
@@ -449,23 +497,13 @@ class TrackerRepository:
         if not rec_id_str.isdigit():
             return None
         with Session(engine) as session:
-            stmt = (
-                select(ApplicationRecord, JobPosting, ApplicationTracker)
-                .outerjoin(JobPosting, ApplicationRecord.job_posting_id == JobPosting.id)
-                .outerjoin(
-                    ApplicationTracker,
-                    (ApplicationRecord.id == ApplicationTracker.id) & (ApplicationTracker.user_id == ApplicationRecord.user_id),
-                )
-                .where(ApplicationRecord.id == int(rec_id_str))
-            )
-            triple = session.exec(stmt).first()
-            if not triple:
-                return None
-            rec, job, app_t = triple
-            if rec.submission_status == "DELETED":
+            rec = session.get(ApplicationRecord, int(rec_id_str))
+            if not rec or rec.submission_status == "DELETED":
                 return None
             if not self._ownership_matches(rec.user_id, user_id, is_guest=is_guest):
                 raise PermissionError("Forbidden: application belongs to another user")
+            job = session.get(JobPosting, rec.job_posting_id) if rec.job_posting_id else None
+            app_t = self._resolve_tracker_for_record(session, rec)
             return self._record_to_item(rec, job, app_t)
 
     def create(
@@ -513,6 +551,8 @@ class TrackerRepository:
                         return self._record_to_item(dup_rec, dup_job, dup_tracker)
 
             job = session.exec(select(JobPosting).where(JobPosting.url == url)).first()
+            portal_low = (item_in.portal or "generic").strip().lower()
+            is_ge_portal = portal_low in ("jobs.ge", "hr.ge", "hr.gov.ge", "headhunter.ge", "studentjob.ge", "jobs.ss.ge", "myjobs.ge")
             if not job:
                 job = JobPosting(
                     user_id=user_id,
@@ -521,8 +561,8 @@ class TrackerRepository:
                     title=item_in.role,
                     company=item_in.company,
                     url=url,
-                    market="INT_REMOTE",
-                    is_remote=True,
+                    market="GE" if is_ge_portal else "INT_REMOTE",
+                    is_remote=not is_ge_portal,
                     language_requirements=["English"],
                     description_raw=item_in.notes or "",
                     suitability_score=float(item_in.match_score) if item_in.match_score is not None else 0.0,
@@ -533,8 +573,10 @@ class TrackerRepository:
                 session.add(job)
                 session.flush()
 
+            effective_expected_salary = item_in.salary_expected or item_in.salary_estimate
             submitted_statuses = {"SUBMITTED", "APPLIED", "HR_SCREEN", "TECH_INTERVIEW", "FINAL_INTERVIEW", "OFFER", "REJECTED"}
             applied_ts = utc_now() if db_status in submitted_statuses else None
+            parsed_create_idt = self._parse_interview_dt(item_in.interview_date)
             rec = ApplicationRecord(
                 user_id=user_id,
                 job_id=job.id,
@@ -542,12 +584,14 @@ class TrackerRepository:
                 cv_pdf_path=item_in.cv_pdf_url or "",
                 custom_cv_path=item_in.cv_pdf_url or "",
                 cv_version_id=item_in.cv_version_id,
-                cover_letter=item_in.cover_letter_text or item_in.notes or "",
-                cover_letter_text=item_in.notes or item_in.cover_letter_text or "",
-                submitted_salary=item_in.salary_expected,
+                cover_letter=item_in.cover_letter_text or "",
+                cover_letter_text=item_in.cover_letter_text or "",
+                interview_notes=item_in.notes if item_in.notes is not None else None,
+                submitted_salary=effective_expected_salary,
                 salary_offered=item_in.salary_offered,
                 recruiter_name=item_in.recruiter_name,
                 recruiter_email=item_in.recruiter_email,
+                interview_date=parsed_create_idt,
                 follow_up_date=item_in.follow_up_date,
                 outcome=item_in.outcome,
                 submission_status=db_status,
@@ -595,13 +639,14 @@ class TrackerRepository:
                     job_url=url,
                     portal=item_in.portal or job.portal or "generic",
                     status=db_status,
-                    salary_expected=item_in.salary_expected,
+                    salary_expected=effective_expected_salary,
                     salary_offered=item_in.salary_offered,
                     recruiter_name=item_in.recruiter_name,
                     recruiter_email=item_in.recruiter_email,
                     follow_up_date=item_in.follow_up_date,
                     cv_pdf_path=item_in.cv_pdf_url,
-                    cover_letter_text=item_in.cover_letter_text or item_in.notes,
+                    cv_version_id=item_in.cv_version_id,
+                    cover_letter_text=item_in.cover_letter_text,
                     jd_snapshot={
                         "job_id": job.id,
                         "portal": job.portal,
@@ -629,6 +674,29 @@ class TrackerRepository:
             session.refresh(rec)
             return self._record_to_item(rec, job, app_t)
 
+    @staticmethod
+    def _parse_interview_dt(raw_val: Optional[str]):
+        if not raw_val:
+            return None
+        raw_idt = str(raw_val).strip()
+        if not raw_idt:
+            return None
+        from datetime import datetime
+
+        parsed_idt = None
+        try:
+            parsed_idt = datetime.fromisoformat(raw_idt.replace("Z", "+00:00"))
+        except ValueError:
+            for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+                try:
+                    parsed_idt = datetime.strptime(raw_idt[:19], fmt)
+                    break
+                except ValueError:
+                    continue
+        if parsed_idt is not None and parsed_idt.tzinfo is None:
+            parsed_idt = parsed_idt.replace(tzinfo=UTC)
+        return parsed_idt
+
     def update(
         self,
         item_id: str,
@@ -647,17 +715,7 @@ class TrackerRepository:
                 raise PermissionError("Forbidden: application belongs to another user")
 
             job = session.get(JobPosting, rec.job_posting_id) if rec.job_posting_id else None
-            app_t = session.get(ApplicationTracker, rec.id)
-            if app_t and app_t.user_id != rec.user_id:
-                app_t = None
-                if rec.job_posting_id is not None:
-                    app_t = session.exec(
-                        select(ApplicationTracker).where(
-                            ApplicationTracker.user_id == rec.user_id,
-                            ApplicationTracker.job_posting_id == rec.job_posting_id,
-                            ApplicationTracker.is_deleted == False,
-                        )
-                    ).first()
+            app_t = self._resolve_tracker_for_record(session, rec)
             if not app_t and rec.id is not None:
                 safe_app_t_id = rec.id if session.get(ApplicationTracker, rec.id) is None else None
                 app_t = ApplicationTracker(
@@ -692,7 +750,7 @@ class TrackerRepository:
                 if app_t:
                     app_t.status = rec.submission_status
             if item_update.notes is not None:
-                rec.cover_letter_text = item_update.notes
+                rec.interview_notes = item_update.notes
             if item_update.cover_letter_text is not None:
                 rec.cover_letter_text = item_update.cover_letter_text
                 rec.cover_letter = item_update.cover_letter_text
@@ -714,20 +772,8 @@ class TrackerRepository:
             if item_update.interview_date is not None:
                 raw_idt = str(item_update.interview_date).strip()
                 if raw_idt:
-                    from datetime import datetime
-                    parsed_idt = None
-                    try:
-                        parsed_idt = datetime.fromisoformat(raw_idt.replace("Z", "+00:00"))
-                    except ValueError:
-                        for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
-                            try:
-                                parsed_idt = datetime.strptime(raw_idt[:19], fmt)
-                                break
-                            except ValueError:
-                                continue
+                    parsed_idt = self._parse_interview_dt(raw_idt)
                     if parsed_idt is not None:
-                        if parsed_idt.tzinfo is None:
-                            parsed_idt = parsed_idt.replace(tzinfo=UTC)
                         rec.interview_date = parsed_idt
                 else:
                     rec.interview_date = None
@@ -736,6 +782,18 @@ class TrackerRepository:
 
             # Store per-user company/title & lifecycle metadata strictly on ApplicationTracker
             if app_t:
+                if item_update.salary_expected is not None:
+                    app_t.salary_expected = item_update.salary_expected
+                if item_update.salary_offered is not None:
+                    app_t.salary_offered = item_update.salary_offered
+                if item_update.recruiter_name is not None:
+                    app_t.recruiter_name = item_update.recruiter_name
+                if item_update.recruiter_email is not None:
+                    app_t.recruiter_email = item_update.recruiter_email
+                if item_update.follow_up_date is not None:
+                    app_t.follow_up_date = item_update.follow_up_date
+                if item_update.cover_letter_text is not None:
+                    app_t.cover_letter_text = item_update.cover_letter_text
                 if item_update.cv_version_id is not None:
                     app_t.cv_version_id = item_update.cv_version_id
                 if item_update.cv_pdf_url is not None:

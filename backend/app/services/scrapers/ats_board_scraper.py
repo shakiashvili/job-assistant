@@ -1,15 +1,27 @@
 import asyncio
 import logging
+import re
 from typing import Dict, Any, List, Optional
+from urllib.parse import quote_plus
 from .base_scraper import (
     BasePortalScraper,
     evaluate_remote_and_language_gate,
+    infer_employment_type,
+    infer_remote_type,
     matches_domain_keywords,
     parse_portal_published_at,
     sort_jobs_newest as _sort_newest,
 )
 
 logger = logging.getLogger(__name__)
+_ASCII_Q_RE = re.compile(r"^[A-Za-z0-9 +#&./-]{2,28}$")
+
+
+def _with_remote_hint(loc_name: str, is_remote_flag: bool) -> str:
+    """Preserves explicit ATS remote boolean flags so remote EU/global roles are not dropped as onsite."""
+    if is_remote_flag and "remote" not in (loc_name or "").lower():
+        return f"{loc_name} (Remote)" if loc_name else "Remote"
+    return loc_name or ("Remote" if is_remote_flag else "Global")
 
 
 class GreenhouseScraper(BasePortalScraper):
@@ -61,6 +73,8 @@ class GreenhouseScraper(BasePortalScraper):
                 "url": abs_url or api_url,
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": infer_remote_type(is_rem, loc_name, desc_blob),
+                "employment_type": infer_employment_type("", title, desc_blob),
                 "location": loc_name,
                 "description_raw": desc_blob[:4000],
                 "detected_languages": langs,
@@ -114,7 +128,10 @@ class LeverScraper(BasePortalScraper):
                 continue
             cats = post.get("categories") or {}
             dept_team = f"{cats.get('department') or ''} {cats.get('team') or ''}".strip()
-            loc_name = str(cats.get("location") or post.get("workplaceType") or "Remote").strip()
+            loc_name = _with_remote_hint(
+                str(cats.get("location") or post.get("workplaceType") or "Remote").strip(),
+                str(post.get("workplaceType") or "").lower() == "remote",
+            )
             desc = str(post.get("descriptionPlain") or post.get("description") or "").strip()
             hosted_url = str(post.get("hostedUrl") or "").strip()
             if kw_lower and not matches_domain_keywords(f"{title} {dept_team}", kw_lower[:16]):
@@ -137,6 +154,8 @@ class LeverScraper(BasePortalScraper):
                 "url": hosted_url or api_url,
                 "market": "GLOBAL_REMOTE",
                 "is_remote": is_rem,
+                "remote_type": infer_remote_type(is_rem, loc_name, desc, explicit_workplace=post.get("workplaceType")),
+                "employment_type": infer_employment_type(cats.get("commitment"), title, desc),
                 "location": loc_name,
                 "description_raw": (desc or f"{title} at {comp.capitalize()} ({dept_team})")[:4000],
                 "detected_languages": langs,
@@ -184,7 +203,8 @@ class AshbyScraper(BasePortalScraper):
             if not title:
                 continue
             dept = str(job.get("department") or job.get("team") or "").strip()
-            loc_name = str(job.get("location") or ("Remote" if job.get("isRemote") else "Global")).strip()
+            is_ashby_remote = bool(job.get("isRemote")) or str(job.get("workplaceType") or "").lower() == "remote"
+            loc_name = _with_remote_hint(str(job.get("location") or "").strip(), is_ashby_remote)
             desc = str(job.get("descriptionPlain") or job.get("descriptionHtml") or "").strip()
             if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
                 continue
@@ -202,7 +222,9 @@ class AshbyScraper(BasePortalScraper):
                 "company": board.capitalize(),
                 "url": str(job.get("jobUrl") or job.get("applyUrl") or api_url).strip(),
                 "market": "GLOBAL_REMOTE",
-                "is_remote": bool(job.get("isRemote")) or is_rem,
+                "is_remote": is_ashby_remote or is_rem,
+                "remote_type": infer_remote_type(is_ashby_remote or is_rem, loc_name, desc, explicit_workplace=job.get("workplaceType")),
+                "employment_type": infer_employment_type(job.get("employmentType"), title, desc),
                 "location": loc_name,
                 "description_raw": (desc or f"{title} at {board.capitalize()} ({dept})")[:4000],
                 "detected_languages": langs,
@@ -230,7 +252,7 @@ class WorkableScraper(BasePortalScraper):
     """Scrapes public Workable ATS career boards via Workable's public accounts JSON API."""
 
     portal_name = "workable.com"
-    DEFAULT_ACCOUNTS = ["hotjar", "payfit", "pleo", "remote", "preply"]
+    DEFAULT_ACCOUNTS = ["preply", "hotjar", "payfit", "typeform", "workable"]
 
     async def _scrape_account(
         self, account: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
@@ -245,7 +267,9 @@ class WorkableScraper(BasePortalScraper):
             if not title:
                 continue
             dept = str(job.get("department") or "").strip()
-            loc_name = ", ".join(str(x) for x in (job.get("city"), job.get("country")) if x) or ("Remote" if job.get("telecommuting") else "Global")
+            is_tele = bool(job.get("telecommuting"))
+            base_loc = ", ".join(str(x) for x in (job.get("city"), job.get("country")) if x)
+            loc_name = _with_remote_hint(base_loc, is_tele)
             if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
                 continue
             desc = f"{title} | Department: {dept or 'General'} | Location: {loc_name}"
@@ -263,7 +287,9 @@ class WorkableScraper(BasePortalScraper):
                 "company": account.capitalize(),
                 "url": str(job.get("url") or f"https://apply.workable.com/{account}/j/{job.get('shortcode', '')}/").strip(),
                 "market": "GLOBAL_REMOTE",
-                "is_remote": bool(job.get("telecommuting")) or is_rem,
+                "is_remote": is_tele or is_rem,
+                "remote_type": infer_remote_type(is_tele or is_rem, loc_name, desc),
+                "employment_type": infer_employment_type(job.get("employment_type"), title, desc),
                 "location": loc_name,
                 "description_raw": desc[:4000],
                 "detected_languages": langs,
@@ -291,12 +317,14 @@ class SmartRecruitersScraper(BasePortalScraper):
     """Scrapes public SmartRecruiters enterprise posting APIs."""
 
     portal_name = "smartrecruiters.com"
-    DEFAULT_COMPANIES = ["Visa", "BoschGroup", "Skechers", "Wise", "Twitter"]
+    DEFAULT_COMPANIES = ["Wise", "BoschGroup", "Canva", "Skechers", "Adevinta"]
 
     async def _scrape_company(
         self, comp: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
     ) -> List[Dict[str, Any]]:
-        api_url = f"https://api.smartrecruiters.com/v1/companies/{comp}/postings?limit=40"
+        q_term = next((k for k in kw_lower if _ASCII_Q_RE.match(k)), "")
+        q_suffix = f"&q={quote_plus(q_term)}" if q_term else ""
+        api_url = f"https://api.smartrecruiters.com/v1/companies/{comp}/postings?limit=40{q_suffix}"
         data = await self.fetch_json(api_url, timeout=9.0)
         if not isinstance(data, dict):
             return []
@@ -307,7 +335,9 @@ class SmartRecruitersScraper(BasePortalScraper):
                 continue
             dept = str((post.get("department") or {}).get("label") or "").strip()
             loc_obj = post.get("location") or {}
-            loc_name = ", ".join(str(x) for x in (loc_obj.get("city"), loc_obj.get("country")) if x) or "Remote"
+            is_sr_remote = bool(loc_obj.get("remote")) or bool(loc_obj.get("hybrid"))
+            base_loc = ", ".join(str(x) for x in (loc_obj.get("city"), loc_obj.get("country")) if x)
+            loc_name = _with_remote_hint(base_loc, bool(loc_obj.get("remote")))
             if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
                 continue
             desc = f"{title} | Department: {dept or 'General'} | Location: {loc_name}"
@@ -317,6 +347,7 @@ class SmartRecruitersScraper(BasePortalScraper):
             )
             if gate_status == "FILTERED_OUT":
                 continue
+            raw_emp = str((post.get("typeOfEmployment") or {}).get("label") or "")
             pub_dt, pub_str = parse_portal_published_at(post.get("releasedDate"))
             items.append({
                 "portal": self.portal_name,
@@ -326,6 +357,13 @@ class SmartRecruitersScraper(BasePortalScraper):
                 "url": f"https://jobs.smartrecruiters.com/{comp}/{post.get('id', '')}",
                 "market": "GLOBAL_REMOTE",
                 "is_remote": bool(loc_obj.get("remote")) or is_rem,
+                "remote_type": infer_remote_type(
+                    bool(loc_obj.get("remote")) or is_rem,
+                    loc_name,
+                    desc,
+                    explicit_workplace="hybrid" if (loc_obj.get("hybrid") and not loc_obj.get("remote")) else ("remote" if is_sr_remote else None),
+                ),
+                "employment_type": infer_employment_type(raw_emp, title, desc),
                 "location": loc_name,
                 "description_raw": desc[:4000],
                 "detected_languages": langs,
@@ -353,7 +391,7 @@ class RecruiteeScraper(BasePortalScraper):
     """Scrapes public Recruitee career JSON feeds."""
 
     portal_name = "recruitee.com"
-    DEFAULT_COMPANIES = ["mollie", "miro", "personio", "bunq"]
+    DEFAULT_COMPANIES = ["bunq", "personio", "miro", "hotjar"]
 
     async def _scrape_company(
         self, comp: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
@@ -368,7 +406,9 @@ class RecruiteeScraper(BasePortalScraper):
             if not title:
                 continue
             dept = str(offer.get("department") or "").strip()
-            loc_name = str(offer.get("location") or offer.get("city") or "Remote").strip()
+            is_rec_remote = bool(offer.get("remote"))
+            base_loc = str(offer.get("location") or offer.get("city") or "").strip()
+            loc_name = _with_remote_hint(base_loc, is_rec_remote)
             if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
                 continue
             desc = str(offer.get("description") or f"{title} at {comp.capitalize()} ({loc_name})")
@@ -386,7 +426,14 @@ class RecruiteeScraper(BasePortalScraper):
                 "company": comp.capitalize(),
                 "url": str(offer.get("careers_url") or api_url).strip(),
                 "market": "GLOBAL_REMOTE",
-                "is_remote": bool(offer.get("remote")) or is_rem,
+                "is_remote": is_rec_remote or is_rem,
+                "remote_type": infer_remote_type(
+                    is_rec_remote or is_rem,
+                    loc_name,
+                    desc,
+                    explicit_workplace="hybrid" if (offer.get("hybrid") and not is_rec_remote) else ("remote" if is_rec_remote else None),
+                ),
+                "employment_type": infer_employment_type(offer.get("employment_type_code"), title, desc),
                 "location": loc_name,
                 "description_raw": desc[:4000],
                 "detected_languages": langs,
@@ -420,7 +467,7 @@ class BambooHRScraper(BasePortalScraper):
         self, comp: str, kw_lower: List[str], candidate_languages: Optional[List[str]]
     ) -> List[Dict[str, Any]]:
         api_url = f"https://{comp}.bamboohr.com/careers/list"
-        data = await self.fetch_json(api_url, timeout=8.0)
+        data = await self.fetch_json(api_url, timeout=8.0, headers={"X-Requested-With": "XMLHttpRequest"})
         if not isinstance(data, dict):
             return []
         items: List[Dict[str, Any]] = []
@@ -430,7 +477,9 @@ class BambooHRScraper(BasePortalScraper):
                 continue
             dept = str(job.get("departmentLabel") or "").strip()
             loc_obj = job.get("location") or {}
-            loc_name = ", ".join(str(x) for x in (loc_obj.get("city"), loc_obj.get("state")) if x) or ("Remote" if job.get("isRemote") else "Global")
+            is_b_remote = bool(job.get("isRemote"))
+            base_loc = ", ".join(str(x) for x in (loc_obj.get("city"), loc_obj.get("state")) if x)
+            loc_name = _with_remote_hint(base_loc, is_b_remote)
             if kw_lower and not matches_domain_keywords(f"{title} {dept}", kw_lower[:16]):
                 continue
             desc = f"{title} | Department: {dept or 'General'} | Location: {loc_name}"
@@ -447,7 +496,9 @@ class BambooHRScraper(BasePortalScraper):
                 "company": comp.capitalize(),
                 "url": f"https://{comp}.bamboohr.com/careers/{job.get('id', '')}",
                 "market": "GLOBAL_REMOTE",
-                "is_remote": bool(job.get("isRemote")) or is_rem,
+                "is_remote": is_b_remote or is_rem,
+                "remote_type": infer_remote_type(is_b_remote or is_rem, loc_name, desc),
+                "employment_type": infer_employment_type(job.get("employmentStatusLabel"), title, desc),
                 "location": loc_name,
                 "description_raw": desc[:4000],
                 "detected_languages": langs,
