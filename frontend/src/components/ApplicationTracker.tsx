@@ -1234,7 +1234,7 @@ export const ApplicationTracker: React.FC = () => {
             <form onSubmit={handleCreate} className="space-y-3.5 text-xs">
               {([
                 { label: 'Company Name', value: newCompany, set: setNewCompany, placeholder: 'e.g. MacPaw, Rooms Hotel, TBC', req: true },
-                { label: 'Role Title', value: newRole, set: setNewRole, placeholder: 'e.g. Senior QA Automation Engineer (Playwright)', req: true },
+                { label: 'Role Title', value: newRole, set: setNewRole, placeholder: 'e.g. Customer Support Specialist, Financial Analyst, Software Engineer', req: true },
                 { label: 'Job URL', value: newUrl, set: setNewUrl, placeholder: 'https://...', mono: true },
               ]).map((f) => (
                 <div key={f.label}>

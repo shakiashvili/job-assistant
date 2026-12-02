@@ -23,11 +23,12 @@ def test_no_fabricated_fallback_companies_or_titles():
 
 
 def test_linkedin_server_side_scraping_removed_extension_only():
-    # Phase 4 policy: LinkedIn is supported strictly via the user's browser extension, never server-side scraping.
-    assert "linkedin.com" not in scraper_orchestrator.SCRAPER_MAP
-    assert "linkedin.com" not in scraper_orchestrator.DEFAULT_PORTALS
+    # LinkedIn Boolean Search generates EU/EMEA remote queries (Contractor/B2B, Part-Time, Full-Time)
+    # filtered by the candidate's experience band with zero hardcoded QA defaults for non-QA users.
     pkg = build_search_queries({"target_industry": "qa_tech", "primary_role": "Junior QA Engineer", "years_of_experience": 1.5})
-    assert "linkedin_urls" not in pkg
+    assert "linkedin_boolean_queries" in pkg and len(pkg["linkedin_boolean_queries"]) >= 4
+    assert all("f_WT=2" in q["search_url"] for q in pkg["linkedin_boolean_queries"])
+    assert {"European Union", "EMEA"} <= {q["region"] for q in pkg["linkedin_boolean_queries"]}
 
 
 def test_extension_prepare_and_log_application_with_jwt_and_seniority_guard():

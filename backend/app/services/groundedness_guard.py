@@ -144,6 +144,71 @@ def check_groundedness(generated_text: str, profile: Dict[str, Any], company: st
         if re.search(rf"\b{re.escape(tool)}\b", text_low) and tool not in allowed_blob:
             violations.append(f"Unverified specialized skill/tool claimed: '{tool}'")
 
+    # 1. Experience-year inflation check relative to verified candidate profile
+    raw_prof_yrs = (
+        profile.get("experience_years")
+        or profile.get("years_of_experience")
+        or profile.get("years_experience")
+    )
+    raw_prof_max = profile.get("max_allowed_years")
+    prof_cap_yrs: Optional[float] = None
+    if raw_prof_max is not None:
+        try:
+            prof_cap_yrs = float(raw_prof_max)
+        except (ValueError, TypeError):
+            pass
+    elif raw_prof_yrs is not None:
+        try:
+            prof_cap_yrs = float(raw_prof_yrs) + 0.5
+        except (ValueError, TypeError):
+            pass
+
+    if prof_cap_yrs is not None and prof_cap_yrs < 15.0:
+        for m in re.finditer(r"\b(\d+(?:\.\d+)?)\+?\s*(?:years?|წ(?:ელი|ლის|ლიანი))\s*(?:of\s+experience|გამოცდილებ)?\b", text_low):
+            try:
+                claimed_yrs = float(m.group(1))
+                if claimed_yrs > prof_cap_yrs:
+                    violations.append(
+                        f"Experience-year inflation: claimed {claimed_yrs:g} years exceeds verified ceiling ({prof_cap_yrs:g} years)"
+                    )
+            except (ValueError, TypeError):
+                continue
+
+    # 2. Fabricated leadership/team headcount metrics
+    for m in re.finditer(
+        r"\b(?:led|managed|supervised|directed|headed|oversaw|mentored|მართავდა|ხელმძღვანელობდა|უძღვებოდა)\s+"
+        r"(?:(?:and\s+)?(?:managed|led|supervised|directed)\s+)?"
+        r"(?:a\s+)?(?:(?:cross-functional|global|remote|support|engineering|sales)\s+)?"
+        r"(?:team|group|squad|staff|department|გუნდ\w*)\s+(?:of\s+)?(\d{1,4})\b|"
+        r"\b(?:led|managed|supervised|directed|headed|მართავდა|ხელმძღვანელობდა|უძღვებოდა)\s+"
+        r"(?:over\s+)?(\d{1,4})\+?\s+(?:\w+\s+){0,2}(?:engineers|specialists|developers|agents|representatives|analysts|members|people|reports|თანამშრომ|ადამიან|წევრ)",
+        text_low,
+    ):
+        hc = m.group(1) or m.group(2) or ""
+        if hc and hc not in allowed_blob:
+            violations.append(f"Fabricated leadership headcount metric: '{m.group(0)}' absent from verified profile")
+
+    # 3. Fabricated currency and multiplier metrics ($2M, 10x)
+    for m in re.finditer(r"(?:[\$€£₾]|usd|eur|gel)\s*(\d+(?:[.,]\d+)?\s*[kmb]?)|\b(\d+(?:[.,]\d+)?\s*[kmb]?)\s*(?:dollars|euros|lari|ლარი|დოლარი|ევრო)\b", text_low):
+        val = m.group(0).strip()
+        num_part = m.group(1) or m.group(2) or ""
+        num_part_clean = num_part.replace(",", "").replace(".", "").strip()
+        if len(num_part_clean) >= 2 and num_part_clean not in allowed_blob.replace(",", "").replace(".", ""):
+            violations.append(f"Fabricated currency metric: '{val}' absent from verified profile")
+
+    for m in re.finditer(r"\b(\d+(?:\.\d+)?)\s*x\b", text_low):
+        val = m.group(0).strip()
+        if val not in allowed_blob:
+            violations.append(f"Fabricated multiplier metric: '{val}' absent from verified profile")
+
+    # 4. Unverified professional certifications
+    _HIGH_STAKES_CERTIFICATIONS = (
+        "istqb", "aws certified", "pmp", "cfa", "cpa", "acca", "psm", "cissp", "cisa"
+    )
+    for cert in _HIGH_STAKES_CERTIFICATIONS:
+        if re.search(rf"\b{re.escape(cert)}\b", text_low) and cert not in allowed_blob:
+            violations.append(f"Unverified certification claimed: '{cert.upper()}' absent from verified profile")
+
     return violations
 
 

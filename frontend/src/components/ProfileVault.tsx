@@ -179,26 +179,35 @@ export const ProfileVault: React.FC = () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const [gt, analytics, intel] = await Promise.all([
-        fetchGroundTruth(),
-        fetchCandidateAnalytics().catch(() => null),
-        fetchProfileIntelligence().catch(() => null),
-      ]);
+      const gt = await fetchGroundTruth();
       if (gt && typeof gt === 'object') {
         setData({ ...DEFAULT_GROUND_TRUTH, ...gt });
       }
-      if (intel) {
-        setIntelligence(intel);
-        setCompleteness({
-          score: intel.completeness_score,
-          missing: intel.missing_fields || [],
-        });
-      } else if (analytics) {
-        setCompleteness({
-          score: analytics.completeness_score,
-          missing: analytics.missing_fields || [],
-        });
-      }
+      setIsLoading(false);
+
+      // Non-blocking secondary analytics loading to prevent DB lock contention
+      fetchProfileIntelligence()
+        .then((intel) => {
+          if (intel) {
+            setIntelligence(intel);
+            setCompleteness({
+              score: intel.completeness_score,
+              missing: intel.missing_fields || [],
+            });
+          } else {
+            fetchCandidateAnalytics()
+              .then((analytics) => {
+                if (analytics) {
+                  setCompleteness({
+                    score: analytics.completeness_score,
+                    missing: analytics.missing_fields || [],
+                  });
+                }
+              })
+              .catch(() => null);
+          }
+        })
+        .catch(() => null);
     } catch (err: any) {
       if (attempt < 1) {
         await new Promise((r) => setTimeout(r, 400));
@@ -1423,7 +1432,7 @@ export const ProfileVault: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <input
                 type="text"
-                placeholder="Role / Title (e.g. Junior QA Engineer)"
+                placeholder="Role / Title (e.g. Financial Analyst, Customer Support, Software Engineer)"
                 value={newRoleTitle}
                 onChange={(e) => setNewRoleTitle(e.target.value)}
                 className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"

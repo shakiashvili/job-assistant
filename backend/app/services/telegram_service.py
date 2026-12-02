@@ -107,11 +107,21 @@ class TelegramService:
         tailor_href = escape_telegram_html(
             f"{frontend_url.rstrip('/')}/?tab=cv&job_id={job_id}" if job_id else frontend_url
         )
+        matched = [escape_telegram_html(s) for s in (job.get("matched_skills") or [])[:5] if str(s).strip()]
+        missing = [escape_telegram_html(s) for s in (job.get("missing_skills") or [])[:5] if str(s).strip()]
+        gap_sum = escape_telegram_html(job.get("mismatch_gap_summary") or "")
+
         if language == "ka":
             lines = [
                 f"🎯 <b>ახალი შესაბამისი ვაკანსია</b> — <b>{score}%</b> (ხარვეზი: {gap}%)",
                 f"<b>{title}</b> @ <b>{company}</b> ({portal})",
             ]
+            if matched:
+                lines.append(f"✅ <b>თანხვედრილი უნარები:</b> {', '.join(matched)}")
+            if missing:
+                lines.append(f"⚠️ <b>აკლია / მოთხოვნილი:</b> {', '.join(missing)}")
+            if gap_sum:
+                lines.append(f"📌 <b>ანალიზი:</b> {gap_sum}")
             if salary:
                 lines.append(f"💰 ანაზღაურება: {salary}")
             if trust:
@@ -122,6 +132,12 @@ class TelegramService:
             f"🎯 <b>High-Match Vacancy Alert</b> — <b>{score}%</b> (Gap: {gap}%)",
             f"<b>{title}</b> @ <b>{company}</b> ({portal})",
         ]
+        if matched:
+            lines.append(f"✅ <b>Matched Skills:</b> {', '.join(matched)}")
+        if missing:
+            lines.append(f"⚠️ <b>Missing Skills:</b> {', '.join(missing)}")
+        if gap_sum:
+            lines.append(f"📌 <b>Gap Summary:</b> {gap_sum}")
         if salary:
             lines.append(f"💰 Salary: {salary}")
         if trust:
@@ -131,24 +147,27 @@ class TelegramService:
 
     def send_instant_vacancy_alerts(
         self,
+        chat_id: Optional[str] = None,
+        jobs: Optional[List[Dict[str, Any]]] = None,
         *,
-        chat_id: Optional[str],
-        jobs: List[Dict[str, Any]],
         min_score: int = 80,
         language: str = "en",
         frontend_url: str = "http://localhost:5173",
         max_alerts: int = 3,
+        **kwargs: Any,
     ) -> Dict[str, Any]:
-        if not chat_id or not self.is_configured():
+        cid = chat_id or kwargs.get("chat_id")
+        j_list = jobs if jobs is not None else kwargs.get("jobs", [])
+        if not cid or not self.is_configured():
             return {"sent_count": 0, "skipped": True}
         qualifying = [
-            j for j in (jobs or [])
+            j for j in (j_list or [])
             if float(j.get("suitability_score") or j.get("match_score") or 0) >= float(min_score)
         ][:max_alerts]
         sent = 0
         for job in qualifying:
             msg = self.format_vacancy_alert(job, language=language, frontend_url=frontend_url)
-            if self.send_message(chat_id, msg, parse_mode="HTML").get("sent"):
+            if self.send_message(cid, msg, parse_mode="HTML").get("sent"):
                 sent += 1
         return {"sent_count": sent, "evaluated": len(qualifying), "skipped": False}
 

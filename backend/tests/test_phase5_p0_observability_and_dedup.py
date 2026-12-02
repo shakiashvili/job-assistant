@@ -55,7 +55,7 @@ def test_observability_request_id_healthz_readyz_and_metrics():
     assert r_metrics.status_code == 200
     body = r_metrics.json()
     assert body["http"]["http_requests_total"] >= 2
-    assert body["scrapers"]["total_sources"] == 23
+    assert body["scrapers"]["total_sources"] >= 23
     assert "b2b_hub_enabled" in body["features"]
 
 

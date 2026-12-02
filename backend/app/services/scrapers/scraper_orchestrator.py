@@ -21,6 +21,7 @@ from ...db.profile_repository import ground_truth_store
 from ..salary_service import salary_service
 from ..feedback_learning_service import compute_learning_adjustment, load_user_learning_signals
 from ..matcher_service import matcher_service
+from ..ai_vacancy_matcher import ai_vacancy_matcher
 from ..profile_service import normalize_profile_experience_bounds, profile_service
 from ..link_validator import is_vacancy_deadline_expired, parse_vacancy_deadline, parse_vacancy_published_date
 from .base_scraper import sanitize_company_name
@@ -51,6 +52,7 @@ from .remote_b2b_scrapers import (
     wellfound_scraper,
     weworkremotely_scraper,
 )
+from .linkedin_scraper import linkedin_scraper
 
 logger = logging.getLogger(__name__)
 
@@ -74,36 +76,17 @@ def compute_profile_fingerprint(parsed_skills: Optional[Dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
-def normalize_job_url(url: str) -> str:
-    """Normalizes a vacancy URL for cross-run and cross-source deduplication."""
-    raw = (url or "").strip()
-    if not raw:
-        return ""
-    try:
-        parsed = urlparse(raw)
-        host = (parsed.netloc or "").lower()
-        if host.startswith("www."):
-            host = host[4:]
-        path = re.sub(r"/+", "/", parsed.path or "").rstrip("/")
-        kept_params = [
-            (k, v)
-            for k, v in parse_qsl(parsed.query, keep_blank_values=False)
-            if not any(k.lower().startswith(p) for p in _TRACKING_PARAM_PREFIXES)
-        ]
-        kept_params.sort()
-        query = urlencode(kept_params)
-        return f"{host}{path}?{query}" if query else f"{host}{path}"
-    except Exception:
-        return raw.lower().rstrip("/")
+from ..url_dedup import (
+    canonical_company_title_key,
+    canonical_job_url_key,
+    cluster_cross_portal_jobs,
+    normalize_job_url,
+)
 
 
 def canonical_title_company(title: str, company: str) -> Optional[Tuple[str, str]]:
-    """Builds a normalized (title, company) dedupe key when both are meaningful."""
-    t_norm = _NON_ALNUM_RE.sub(" ", (title or "").lower()).strip()
-    c_norm = _NON_ALNUM_RE.sub(" ", (company or "").lower()).strip()
-    if not t_norm or not c_norm or c_norm in ("hiring company", "unknown", "confidential", "company"):
-        return None
-    return (t_norm, c_norm)
+    ct = canonical_company_title_key(company, title)
+    return (ct[1], ct[0]) if ct else None
 
 
 class ScraperOrchestrator:
@@ -139,6 +122,7 @@ class ScraperOrchestrator:
         "smartrecruiters.com": smartrecruiters_scraper,
         "recruitee.com": recruitee_scraper,
         "bamboohr.com": bamboohr_scraper,
+        "linkedin.com": linkedin_scraper,
     }
 
     PORTAL_ALIASES = {
@@ -153,6 +137,7 @@ class ScraperOrchestrator:
         "weworkremotely": "weworkremotely.com",
         "wellfound": "wellfound.com",
         "otta": "wellfound.com",
+        "linkedin": "linkedin.com",
     }
 
     DEFAULT_PORTALS = [
@@ -164,6 +149,7 @@ class ScraperOrchestrator:
         "jobs.ss.ge",
         "myjobs.ge",
         "ge_direct_careers",
+        "linkedin.com",
         "remotive.com",
         "himalayas.app",
         "remoteok.com",
@@ -259,6 +245,21 @@ class ScraperOrchestrator:
         if canonical == "justjoin.it":
             url = search_cfg.get("justjoin_url")
             return (scraper.scrape(allow_network=True, search_url=url, candidate_languages=cand_langs) if url else None), canonical
+        if canonical == "linkedin.com":
+            li_queries = search_cfg.get("linkedin_boolean_queries") or []
+            li_urls = search_cfg.get("linkedin_urls") or []
+            return (
+                scraper.scrape(
+                    allow_network=True,
+                    search_urls=li_urls,
+                    linkedin_queries=li_queries,
+                    domain_keywords=combined_kw,
+                    candidate_languages=cand_langs,
+                    max_allowed_years=max_allowed_years,
+                )
+                if (li_queries or li_urls)
+                else None
+            ), canonical
         # Greenhouse, Lever, Remotive, Himalayas, RemoteOK share a unified signature
         return scraper.scrape(allow_network=True, domain_keywords=combined_kw, candidate_languages=cand_langs), canonical
 
@@ -277,8 +278,19 @@ class ScraperOrchestrator:
 
         profile = ground_truth_store.get_profile_record(owner_email=owner_email, user_id=user_id)
         parsed_skills = dict(profile.parsed_skills) if (profile and isinstance(profile.parsed_skills, dict)) else {}
+        is_qa_placeholder_draft = bool(
+            profile
+            and str(parsed_skills.get("profile_status") or "").strip().lower() == "draft"
+            and not bool(parsed_skills.get("user_uploaded", False))
+            and (
+                str(profile.email or "").strip().lower() == "qa.candidate@example.com"
+                or "sample qa" in str(profile.full_name or "").strip().lower()
+                or "sample qa automation" in str(profile.raw_markdown or "").strip().lower()
+            )
+        )
         has_uploaded_profile = bool(
             profile
+            and not is_qa_placeholder_draft
             and (
                 bool(parsed_skills.get("user_uploaded", False))
                 or bool((profile.raw_markdown or "").strip())
@@ -364,8 +376,8 @@ class ScraperOrchestrator:
                             ]
                             if alerts:
                                 telegram_service.send_instant_vacancy_alerts(
-                                    u_obj.telegram_chat_id,
-                                    alerts,
+                                    chat_id=u_obj.telegram_chat_id,
+                                    jobs=alerts,
                                     min_score=min_sc,
                                     language=u_obj.preferred_language or "en",
                                 )
@@ -389,6 +401,9 @@ class ScraperOrchestrator:
         filter_reason: Optional[str],
         now_utc,
         profile_fp: str = "",
+        matched_skills: Optional[List[str]] = None,
+        missing_skills: Optional[List[str]] = None,
+        mismatch_gap_summary: Optional[str] = None,
     ) -> UserJobMatch:
         bd = {"profile_fp": profile_fp, "matcher_ver": MATCHER_ALGO_VERSION}
         um = existing_matches.get(job_id)
@@ -400,6 +415,12 @@ class ScraperOrchestrator:
             um.skill_overlap_pct = overlap_pct
             um.match_rationale = rationale
             um.filter_out_reason = filter_reason
+            if matched_skills is not None:
+                um.matched_skills = matched_skills
+            if missing_skills is not None:
+                um.missing_skills = missing_skills
+            if mismatch_gap_summary is not None:
+                um.mismatch_gap_summary = mismatch_gap_summary
             um.match_breakdown = {**(um.match_breakdown or {}), **bd}
             if um.status not in ("APPLIED", "REJECTED"):
                 um.status = status
@@ -413,6 +434,9 @@ class ScraperOrchestrator:
                 match_tier=match_tier,
                 adjacent_role_tag=adj_tag,
                 skill_overlap_pct=overlap_pct,
+                matched_skills=matched_skills or [],
+                missing_skills=missing_skills or [],
+                mismatch_gap_summary=mismatch_gap_summary,
                 status=status,
                 match_rationale=rationale,
                 filter_out_reason=filter_reason,
@@ -793,6 +817,8 @@ class ScraperOrchestrator:
                 match_tier = str(tier_res.get("match_tier") or item.get("match_tier") or "DIRECT")
                 adj_tag = tier_res.get("adjacent_role_tag")
                 overlap_pct = tier_res.get("skill_overlap_pct")
+                matched_sk = list(tier_res.get("matched_skills") or [])
+                missing_sk = list(tier_res.get("missing_skills") or [])
                 if final_status != "FILTERED_OUT":
                     learn_delta, learn_reason = compute_learning_adjustment(
                         learning_signals,
@@ -832,6 +858,9 @@ class ScraperOrchestrator:
                                     "overlap_pct": overlap_pct,
                                     "rationale": match_rationale,
                                     "filter_reason": rej_msg,
+                                    "matched_skills": matched_sk,
+                                    "missing_skills": missing_sk,
+                                    "mismatch_gap_summary": rej_msg,
                                 },
                             ))
                     continue
@@ -922,7 +951,18 @@ class ScraperOrchestrator:
 
                 active_records_to_serialize.append((
                     job_record,
-                    {"score": score, "status": final_status, "match_tier": match_tier, "adj_tag": adj_tag, "overlap_pct": overlap_pct, "rationale": match_rationale, "filter_reason": filter_reason},
+                    {
+                        "score": score,
+                        "status": final_status,
+                        "match_tier": match_tier,
+                        "adj_tag": adj_tag,
+                        "overlap_pct": overlap_pct,
+                        "rationale": match_rationale,
+                        "filter_reason": filter_reason,
+                        "matched_skills": matched_sk,
+                        "missing_skills": missing_sk,
+                        "mismatch_gap_summary": "",
+                    },
                 ))
 
             session.flush()
@@ -933,25 +973,55 @@ class ScraperOrchestrator:
                 if jr.id is not None and jr not in session.deleted and sa_inspect(jr).persistent
             ]
 
-            # Stage-2 Semantic Reranker (top 20 STAGED/AUDITED jobs, gracefully no-op offline)
+            # Stage-2 Batched Gemini Vacancy Parser & Semantic Matcher (up to 24 STAGED/AUDITED jobs)
             rerank_inputs = [
                 {
                     "id": jr.id,
                     "title": jr.title,
                     "company": jr.company,
+                    "portal": jr.portal,
                     "description_raw": jr.description_raw,
                     "suitability_score": meta["score"],
+                    "match_tier": meta["match_tier"],
+                    "matched_skills": meta.get("matched_skills", []),
+                    "missing_skills": meta.get("missing_skills", []),
                     "status": meta["status"],
                 }
                 for jr, meta in active_records_to_serialize
                 if jr.id is not None and meta["status"] in ("STAGED", "AUDITED")
             ]
-            semantic_insights = matcher_service.rerank_shortlisted_jobs(
+            rerank_inputs.sort(key=lambda x: float(x.get("suitability_score") or 0.0), reverse=True)
+            ai_matches = ai_vacancy_matcher.batch_evaluate_vacancies(
                 rerank_inputs,
                 parsed_skills,
                 user_id=resolved_uid,
-                max_jobs=20,
+                max_vacancies=24,
+                chunk_size=6,
             )
+
+            ai_demoted_count = 0
+            for jr, meta in active_records_to_serialize:
+                vid_str = str(jr.id)
+                if vid_str in ai_matches:
+                    aim = ai_matches[vid_str]
+                    if not aim.is_role_match:
+                        if meta["status"] != "FILTERED_OUT":
+                            ai_demoted_count += 1
+                        meta["status"] = "FILTERED_OUT"
+                        meta["filter_reason"] = f"AI domain check: {aim.mismatch_gap_summary or 'Role not aligned with profile'}"
+                        meta["mismatch_gap_summary"] = aim.mismatch_gap_summary
+                    else:
+                        det_sc = float(meta["score"])
+                        blended = round(0.60 * aim.semantic_score + 0.40 * det_sc, 1)
+                        meta["score"] = blended
+                        meta["matched_skills"] = aim.matched_skills or meta.get("matched_skills", [])
+                        meta["missing_skills"] = aim.missing_skills or meta.get("missing_skills", [])
+                        meta["mismatch_gap_summary"] = aim.mismatch_gap_summary
+                        if aim.role_alignment_category in ("DIRECT", "ADJACENT", "PUBLIC_INTERNSHIP"):
+                            meta["match_tier"] = aim.role_alignment_category
+
+            staged_count = sum(1 for _, meta in active_records_to_serialize if meta["status"] in ("STAGED", "AUDITED"))
+            filtered_out_count += ai_demoted_count
 
             if resolved_uid is not None and (active_records_to_serialize or filtered_matches_to_upsert):
                 saved_searches = session.exec(
@@ -966,6 +1036,9 @@ class ScraperOrchestrator:
                         score=meta["score"], match_tier=meta["match_tier"], adj_tag=meta["adj_tag"],
                         overlap_pct=meta["overlap_pct"], status="FILTERED_OUT",
                         rationale=meta["rationale"], filter_reason=meta["filter_reason"],
+                        matched_skills=meta.get("matched_skills"),
+                        missing_skills=meta.get("missing_skills"),
+                        mismatch_gap_summary=meta.get("mismatch_gap_summary"),
                         now_utc=now_utc, profile_fp=profile_fp,
                     )
 
@@ -977,16 +1050,16 @@ class ScraperOrchestrator:
                         score=meta["score"], match_tier=meta["match_tier"], adj_tag=meta["adj_tag"],
                         overlap_pct=meta["overlap_pct"], status=meta["status"],
                         rationale=meta["rationale"], filter_reason=meta["filter_reason"],
+                        matched_skills=meta.get("matched_skills"),
+                        missing_skills=meta.get("missing_skills"),
+                        mismatch_gap_summary=meta.get("mismatch_gap_summary"),
                         now_utc=now_utc, profile_fp=profile_fp,
                     )
-                    sem = semantic_insights.get(str(jr.id))
-                    if sem:
-                        meta["fit_insight"] = sem["fit_insight"]
-                        meta["semantic_score"] = sem["semantic_score"]
+                    if meta.get("mismatch_gap_summary"):
                         um.match_breakdown = {
                             **(um.match_breakdown or {}),
-                            "fit_insight": sem["fit_insight"],
-                            "semantic_score": sem["semantic_score"],
+                            "fit_insight": meta["mismatch_gap_summary"],
+                            "semantic_score": meta.get("score"),
                         }
                         session.add(um)
 
@@ -1017,9 +1090,12 @@ class ScraperOrchestrator:
                     row_dict["skill_overlap_pct"] = meta["overlap_pct"]
                     row_dict["match_rationale"] = meta["rationale"]
                     row_dict["status"] = meta["status"]
-                    if meta.get("fit_insight"):
-                        row_dict["fit_insight"] = meta["fit_insight"]
-                        row_dict["semantic_score"] = meta.get("semantic_score")
+                    row_dict["matched_skills"] = meta.get("matched_skills", [])
+                    row_dict["missing_skills"] = meta.get("missing_skills", [])
+                    row_dict["mismatch_gap_summary"] = meta.get("mismatch_gap_summary")
+                    if meta.get("mismatch_gap_summary"):
+                        row_dict["fit_insight"] = meta["mismatch_gap_summary"]
+                        row_dict["semantic_score"] = meta.get("score")
                 serialized_jobs.append(row_dict)
 
             logger.info(

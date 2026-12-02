@@ -11,12 +11,17 @@ import {
   ShieldCheck,
   TrendingUp,
   Info,
+  ExternalLink,
+  Search,
 } from 'lucide-react';
 import {
   calculateB2BTax,
   fetchTimezoneMatrix,
   generateB2BProposal,
   generateB2BInvoice,
+  fetchGroundTruth,
+  fetchLinkedInBooleanQueries,
+  LinkedInBooleanQueryItem,
 } from '../services/api';
 import {
   B2BTaxCalculatorResponse,
@@ -85,19 +90,25 @@ export const B2BMarketHub: React.FC = () => {
     }
   });
 
-  // B2B Client Pitch State
-  const [propRole, setPropRole] = useState<string>('QA Automation Engineer');
+  // B2B Client Pitch State (dynamically populated from uploaded profile — never hardcoded to QA)
+  const [propRole, setPropRole] = useState<string>('');
   const [propCompany, setPropCompany] = useState<string>('Remote Partner');
-  const [propRegion, setPropRegion] = useState<string>('EU / CET & UK');
+  const [propRegion, setPropRegion] = useState<string>('EU / EMEA (CET & UK)');
   const [propRate, setPropRate] = useState<string>('$3,000 / month B2B');
   const [propNotes, setPropNotes] = useState<string>('');
   const [proposal, setProposal] = useState<B2BProposalResponse | null>(null);
   const [propLoading, setPropLoading] = useState<boolean>(false);
   const [copiedProp, setCopiedProp] = useState<boolean>(false);
 
+  // LinkedIn Boolean Search (EU / EMEA — B2B / Contractor, Part-Time, Full-Time)
+  const [linkedinQueries, setLinkedinQueries] = useState<LinkedInBooleanQueryItem[]>([]);
+  const [linkedinTargetRole, setLinkedinTargetRole] = useState<string>('');
+  const [linkedinRequiresProfile, setLinkedinRequiresProfile] = useState<boolean>(false);
+  const [copiedLiId, setCopiedLiId] = useState<string | null>(null);
+
   // B2B Contractor Monthly Invoice State
   const [invClient, setInvClient] = useState<string>('Acme Remote Inc.');
-  const [invService, setInvService] = useState<string>('Software Engineering & QA Automation Services (Monthly Retainer)');
+  const [invService, setInvService] = useState<string>('Remote B2B Professional Services (Monthly Retainer)');
   const [invAmount, setInvAmount] = useState<number>(3000);
   const [invCurrency, setInvCurrency] = useState<'USD' | 'EUR' | 'GBP' | 'GEL'>('USD');
   const [invMethod, setInvMethod] = useState<string>('SWIFT / IBAN Wire Transfer (USD/EUR)');
@@ -139,6 +150,25 @@ export const B2BMarketHub: React.FC = () => {
       .then(setTzMatrix)
       .catch(() => {});
   }, [shiftStart]);
+
+  useEffect(() => {
+    fetchGroundTruth()
+      .then((gt) => {
+        const headline = String(gt?.candidate?.headline || '').trim();
+        if (headline) {
+          setPropRole((prev) => prev || headline);
+          setInvService(`${headline} — Remote B2B Consulting Services (Monthly Retainer)`);
+        }
+      })
+      .catch(() => {});
+    fetchLinkedInBooleanQueries()
+      .then((res) => {
+        setLinkedinRequiresProfile(Boolean(res.requires_profile));
+        setLinkedinTargetRole(res.target_role || '');
+        setLinkedinQueries(res.queries || []);
+      })
+      .catch(() => {});
+  }, []);
 
   const toggleChecklistItem = (id: string) => {
     setCompletedChecklist((prev) => {
@@ -729,6 +759,97 @@ export const B2BMarketHub: React.FC = () => {
             <pre className="whitespace-pre-wrap text-xs text-slate-200 font-mono leading-relaxed">
               {invoicePreview.invoice_text}
             </pre>
+          </div>
+        )}
+      </div>
+
+      {/* LinkedIn Boolean Remote Search Engine (EU & EMEA — Contractor / B2B, Part-Time, Full-Time) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Search className="w-4 h-4 text-sky-400" />
+              <span>
+                {isKa
+                  ? 'LinkedIn Boolean ძიება — EU და EMEA (B2B კონტრაქტორი, ნახევარი/სრული განაკვეთი)'
+                  : 'LinkedIn Boolean Search — European Union & EMEA (Contractor / B2B, Part-Time, Full-Time)'}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {isKa
+                ? 'ავტომატურად მორგებულია თქვენი პროფილის პროფესიასა და გამოცდილების წლებზე (უფროსი პოზიციების გამორიცხვით დამწყებთათვის).'
+                : 'Dynamically built from your uploaded profile role & experience band across European Union and EMEA remote roles.'}
+            </p>
+          </div>
+          {linkedinTargetRole && (
+            <span className="px-2.5 py-1 rounded-lg bg-sky-950/70 border border-sky-700/60 text-sky-200 text-xs font-semibold">
+              {linkedinTargetRole}
+            </span>
+          )}
+        </div>
+
+        {linkedinRequiresProfile || linkedinQueries.length === 0 ? (
+          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
+            {isKa
+              ? 'ატვირთეთ თქვენი CV ან შეავსეთ პროფილი (Profile Vault), რათა სისტემამ შექმნას პერსონალიზებული EU/EMEA LinkedIn Boolean ძიებები.'
+              : 'Upload your CV or complete your Profile Vault first to generate personalized EU/EMEA LinkedIn Boolean searches for your profession.'}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {linkedinQueries.map((q) => (
+              <div
+                key={q.id}
+                className="p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-sky-700/60 transition-colors flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-white">{q.label}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-700/50 text-emerald-300 font-semibold">
+                      {q.experience_label}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-sky-300 font-medium">
+                      {q.region}
+                    </span>
+                    {q.employment_types.map((et) => (
+                      <span
+                        key={et}
+                        className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-medium"
+                      >
+                        {et === 'CONTRACT_B2B' ? 'B2B / Contractor' : et === 'PART_TIME' ? 'Part-Time' : 'Full-Time'}
+                      </span>
+                    ))}
+                  </div>
+                  <code className="block text-[10px] text-slate-400 bg-slate-900/90 border border-slate-800 rounded-lg p-2 break-words font-mono">
+                    {q.boolean_query}
+                  </code>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={q.search_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{isKa ? 'LinkedIn-ზე გახსნა' : 'Open on LinkedIn'}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(q.boolean_query);
+                      setCopiedLiId(q.id);
+                      setTimeout(() => setCopiedLiId(null), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700"
+                  >
+                    {copiedLiId === q.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedLiId === q.id ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'Boolean კოპირება' : 'Copy Boolean')}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>

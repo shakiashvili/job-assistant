@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 from ..config import GROUND_TRUTH_FILE
 from ..db.database import engine, init_db
 from ..db.models import CandidateProfile, utc_now
-from .domain_taxonomy import DOMAIN_PROFILE_CATALOG
+from .domain_taxonomy import DOMAIN_PROFILE_CATALOG, DOMAIN_QUERY_TEMPLATES
 from .gemini_service import gemini_service, sanitize_untrusted_input
 from .matcher_service import matcher_service
 from datetime import UTC
@@ -52,6 +52,9 @@ class ParsedCandidateProfileSchema(BaseModel):
     seniority_level: str = "JUNIOR"
     target_industry: str = "general_professional"
     academic_industry: Optional[str] = None
+    search_queries_en: List[str] = Field(default_factory=list)
+    search_queries_ka: List[str] = Field(default_factory=list)
+    negative_keywords: List[str] = Field(default_factory=list)
     parsed_skills: ExtractedSkillsTaxonomy = Field(default_factory=ExtractedSkillsTaxonomy)
 
 
@@ -376,6 +379,22 @@ class ProfileService:
                 + [f"{e.get('field_of_study', '')} Graduate Intern".strip() for e in education_entries[:2] if e.get("field_of_study")]
             ))
 
+        # Baseline search queries and negative keywords for robust multi-portal matching
+        tmpl = DOMAIN_QUERY_TEMPLATES.get(target_industry)
+        def_sq_en: List[str] = [primary_role] + [r for r in adjacent_roles[:2] if r]
+        def_sq_ka: List[str] = []
+        if tmpl:
+            def_sq_ka = list(tmpl.get("primary_ge") or [])
+            if tmpl.get("remote_int"):
+                def_sq_en = list(dict.fromkeys(def_sq_en + list(tmpl.get("remote_int") or [])))[:5]
+        def_neg: List[str] = []
+        if target_industry not in ("qa_tech", "software_engineering"):
+            def_neg.extend(["QA Engineer", "Software Developer", "DevOps"])
+        if target_industry != "finance_accounting":
+            def_neg.append("Chief Accountant")
+        if target_industry != "healthcare_hospital":
+            def_neg.append("Surgeon")
+
         # Live Gemini extraction via centralized gemini_service with strict Pydantic schema
         if gemini_service.is_available:
             safe_md = sanitize_untrusted_input(text, max_chars=5500)
@@ -388,6 +407,9 @@ CRITICAL INSTRUCTIONS:
 - `primary_role`: Candidate's exact primary target role.
 - `adjacent_roles`: Top 3-4 optimal adjacent/transferable roles where their skills transfer seamlessly.
 - `verified_skills`: All concrete tools, software, methodologies, and domain skills.
+- `search_queries_en`: 3-5 precision English search queries suitable for job portal keyword searches (e.g. ["Customer Support Specialist", "Client Care Specialist", "Customer Service Representative"]).
+- `search_queries_ka`: 3-5 natural localized Georgian search queries (e.g. ["მომხმარებელთა მხარდაჭერა", "მომხმარებელთან ურთიერთობის სპეციალისტი", "ქოლ ცენტრის ოპერატორი"]).
+- `negative_keywords`: 3-6 negative exclusion keywords for completely unrelated disciplines (e.g. for customer support: ["QA", "Software Engineer", "Accountant", "Civil Engineer", "Medical Doctor"]).
 - `parsed_skills.education`: Group EACH university degree into ONE object (`institution`, `degree`, `dates`, `graduation_year` int or null, `gpa`, `modules` list of studying subjects/coursework, `field_of_study`, `is_student_or_recent_grad` bool). NEVER create separate education items for dates, concentrations, or GPAs, and NEVER invent Honors or Erasmus fellowships unless explicitly written in the document.
 - `parsed_skills.projects`: List of technical/domain projects (`title`, `organization`, `dates`, `highlights`).
 - `parsed_skills.spoken_languages`: Strictly HUMAN spoken languages (e.g. Georgian, English, German) with proficiency — NEVER programming languages like Python/TypeScript/SQL/CSS/XPath.
@@ -469,6 +491,12 @@ CRITICAL INSTRUCTIONS:
                     gem_parsed.adjacent_roles = adjacent_roles
                 if academic_industry and not gem_parsed.academic_industry:
                     gem_parsed.academic_industry = academic_industry
+                if not gem_parsed.search_queries_en:
+                    gem_parsed.search_queries_en = def_sq_en
+                if not gem_parsed.search_queries_ka:
+                    gem_parsed.search_queries_ka = def_sq_ka
+                if not gem_parsed.negative_keywords:
+                    gem_parsed.negative_keywords = def_neg
                 return gem_parsed
 
         return ParsedCandidateProfileSchema(
@@ -492,6 +520,9 @@ CRITICAL INSTRUCTIONS:
             seniority_level=seniority_level,
             target_industry=target_industry,
             academic_industry=academic_industry,
+            search_queries_en=def_sq_en,
+            search_queries_ka=def_sq_ka,
+            negative_keywords=def_neg,
             parsed_skills=ExtractedSkillsTaxonomy(
                 qa_automation=taxonomy_dict.get("qa_automation", []),
                 manual_qa=taxonomy_dict.get("manual_qa", []),
@@ -557,6 +588,9 @@ CRITICAL INSTRUCTIONS:
         skills_payload["eligible_internships"] = extracted.eligible_internships
         skills_payload["internship_tracks"] = extracted.internship_tracks
         skills_payload["headline"] = extracted.headline
+        skills_payload["search_queries_en"] = extracted.search_queries_en
+        skills_payload["search_queries_ka"] = extracted.search_queries_ka
+        skills_payload["negative_keywords"] = extracted.negative_keywords
         search_cfg = self.get_search_queries_for_profile(skills_payload, headline=extracted.headline)
         skills_payload["target_role"] = search_cfg["target_role"]
         skills_payload["search_queries"] = search_cfg

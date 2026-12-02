@@ -16,7 +16,6 @@ class DjinniScraper(BasePortalScraper):
 
     portal_name = "djinni.co"
     market = "GLOBAL_REMOTE"
-    SEARCH_URL = "https://djinni.co/jobs/?primary_keyword=QA&employment=remote"
 
     def parse_html_listings(
         self,
@@ -193,17 +192,15 @@ class DjinniScraper(BasePortalScraper):
         search_url: Optional[str] = None,
         candidate_languages: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        if not allow_network:
+        if not allow_network or not search_url:
             return []
-        base_url = search_url or self.SEARCH_URL
+        base_url = search_url
         urls = [base_url]
         unfiltered = re.sub(r"&exp_years=[^&]+", "", base_url)
         if unfiltered != base_url:
             urls.append(unfiltered)
         else:
             urls.append(f"{base_url}&page=2")
-        if "primary_keyword=QA&" in base_url:
-            urls.append(base_url.replace("primary_keyword=QA", "primary_keyword=QA+Automation"))
         return await self.scrape_and_enrich_urls(
             urls,
             lambda html: self.parse_html_listings(html, candidate_languages=candidate_languages),

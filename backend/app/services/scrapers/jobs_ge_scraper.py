@@ -17,9 +17,7 @@ class JobsGeScraper(BasePortalScraper):
     portal_name = "jobs.ge"
     market = "GE_DOMESTIC"
     DEFAULT_SEARCH_URLS = [
-        "https://jobs.ge/ge/?page=1&cid=6",
-        "https://jobs.ge/ge/?page=1&q=QA&cid=6",
-        "https://jobs.ge/ge/?page=1&q=Tester&cid=6",
+        "https://jobs.ge/ge/?page=1",
     ]
 
     def parse_html_listings(self, html: str) -> List[Dict[str, Any]]:

@@ -21,8 +21,164 @@ class SearchQueryPackage(BaseModel):
     djinni_url: Optional[str] = None
     dou_url: Optional[str] = None
     justjoin_url: Optional[str] = None
+    linkedin_urls: List[str] = Field(default_factory=list)
+    linkedin_boolean_queries: List[Dict[str, Any]] = Field(default_factory=list)
     domain_keywords: List[str] = Field(default_factory=list)
     adjacent_keywords: List[str] = Field(default_factory=list)
+    search_queries_en: List[str] = Field(default_factory=list)
+    search_queries_ka: List[str] = Field(default_factory=list)
+    negative_keywords: List[str] = Field(default_factory=list)
+
+
+_LINKEDIN_REGIONS: List[Dict[str, str]] = [
+    {"region": "European Union", "geo_id": "91000000", "short": "EU"},
+    {"region": "EMEA", "geo_id": "91000007", "short": "EMEA"},
+]
+
+
+def _quote_bool_term(term: str) -> str:
+    cleaned = " ".join(str(term or "").replace('"', "").split()).strip()
+    if not cleaned:
+        return ""
+    return f'"{cleaned}"' if (" " in cleaned or "-" in cleaned or "/" in cleaned) else cleaned
+
+
+def build_linkedin_boolean_searches(
+    *,
+    primary_role: str,
+    target_industry: str,
+    ai_queries_en: List[str],
+    remote_int: List[str],
+    ai_negative_kw: List[str],
+    cap_exp: float,
+) -> tuple[List[Dict[str, Any]], List[str]]:
+    """
+    Builds dynamic, profile-driven LinkedIn Boolean Job Searches for European Union and EMEA:
+    - Strictly tailored to the candidate's actual role/profession (zero hardcoded QA defaults for non-QA users).
+    - Uses Boolean syntax for Contractor / B2B, Part-Time, and Full-Time remote vacancies.
+    - Applies LinkedIn experience level filters (`f_E`) and seniority exclusions matching candidate's experience band.
+    """
+    import re as _re
+
+    role_candidates: List[str] = []
+    # Prioritize AI-extracted English queries, then cleaned primary_role and remote_int
+    for raw in list(ai_queries_en or []) + [primary_role] + list(remote_int or []):
+        t = str(raw or "").strip()
+        if not t:
+            continue
+        # Strip parenthetical noise like "(Test Design & API Quality)" so Boolean stays crisp
+        base = _re.sub(r"\([^)]*\)", "", t).strip(" -–—/|")
+        if not base or not _re.search(r"[A-Za-z]", base):
+            continue
+        if base.lower() not in {x.lower() for x in role_candidates}:
+            role_candidates.append(base)
+        if len(role_candidates) >= 4:
+            break
+
+    # For genuine junior QA candidates, explicitly include Junior QA & QA Engineer terms
+    if target_industry == "qa_tech" and cap_exp <= 2.5:
+        for qa_term in ("Junior QA", "QA Engineer", "Junior QA Engineer", "QA Automation"):
+            if qa_term.lower() not in {x.lower() for x in role_candidates}:
+                role_candidates.insert(0, qa_term)
+        role_candidates = role_candidates[:4]
+
+    if not role_candidates:
+        return [], []
+
+    role_bool = " OR ".join(q for q in (_quote_bool_term(r) for r in role_candidates) if q)
+    role_lower_blob = " ".join(role_candidates).lower()
+    is_senior_target = any(w in role_lower_blob for w in ("senior", "lead", "principal", "staff", "director", "head", "manager"))
+
+    # LinkedIn f_E codes: 1=Internship, 2=Entry level, 3=Associate, 4=Mid-Senior, 5=Director
+    not_terms: List[str] = []
+    if cap_exp <= 1.5:
+        f_e = "1,2"
+        exp_label = "Internship & Entry Level (0–1.5 yrs)"
+        if not is_senior_target:
+            not_terms.extend(["Senior", "Lead", "Principal", "Staff", "Director", "Architect"])
+    elif cap_exp <= 3.0:
+        f_e = "2,3"
+        exp_label = "Entry & Associate (0–3 yrs)"
+        if not is_senior_target:
+            not_terms.extend(["Senior", "Lead", "Principal", "Staff", "Director", "Architect"])
+    elif cap_exp <= 6.0:
+        f_e = "3,4"
+        exp_label = "Associate & Mid-Senior (3–6 yrs)"
+        if not is_senior_target:
+            not_terms.extend(["Director", "VP", "Head of"])
+    else:
+        f_e = "4"
+        exp_label = "Mid-Senior & Senior (6+ yrs)"
+
+    for nkw in (ai_negative_kw or [])[:4]:
+        clean_nkw = str(nkw or "").strip()
+        if clean_nkw and _re.search(r"[A-Za-z]", clean_nkw):
+            if clean_nkw.lower() not in {x.lower() for x in not_terms}:
+                not_terms.append(clean_nkw)
+
+    not_clause = ""
+    if not_terms:
+        not_joined = " OR ".join(q for q in (_quote_bool_term(t) for t in not_terms[:8]) if q)
+        not_clause = f" NOT ({not_joined})"
+
+    # Employment variants: Contractor/B2B, Part-Time, Full-Time (all Remote: f_WT=2)
+    employment_variants = [
+        {
+            "key": "b2b_contractor",
+            "title_suffix": "B2B / Contractor (Remote)",
+            "f_jt": "C",
+            "employment_types": ["CONTRACT_B2B"],
+            "bool_suffix": 'AND ("B2B" OR "contractor" OR "contract" OR "freelance")',
+        },
+        {
+            "key": "part_time",
+            "title_suffix": "Part-Time (Remote)",
+            "f_jt": "P",
+            "employment_types": ["PART_TIME"],
+            "bool_suffix": 'AND ("part-time" OR "part time" OR "flexible")',
+        },
+        {
+            "key": "full_time_or_contract",
+            "title_suffix": "Full-Time / Contractor / Part-Time (Remote)",
+            "f_jt": "F,C,P",
+            "employment_types": ["FULL_TIME", "CONTRACT_B2B", "PART_TIME"],
+            "bool_suffix": 'AND ("contractor" OR "B2B" OR "part-time" OR "full-time")',
+        },
+    ]
+
+    queries: List[Dict[str, Any]] = []
+    urls: List[str] = []
+    for reg in _LINKEDIN_REGIONS:
+        for var in employment_variants:
+            bool_q = f"({role_bool}) {var['bool_suffix']}{not_clause}".strip()
+            params = (
+                f"keywords={quote_plus(bool_q)}"
+                f"&location={quote_plus(reg['region'])}"
+                f"&geoId={reg['geo_id']}"
+                f"&f_WT=2"
+                f"&f_JT={quote_plus(var['f_jt'])}"
+                f"&f_E={quote_plus(f_e)}"
+                f"&sortBy=DD"
+            )
+            search_url = f"https://www.linkedin.com/jobs/search/?{params}"
+            guest_api_url = f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{params}&start=0"
+            queries.append({
+                "id": f"linkedin_{reg['short'].lower()}_{var['key']}",
+                "label": f"LinkedIn {reg['short']} — {var['title_suffix']}",
+                "region": reg["region"],
+                "geo_id": reg["geo_id"],
+                "employment_types": var["employment_types"],
+                "f_jt": var["f_jt"],
+                "f_wt": "2",
+                "experience_filter": f_e,
+                "experience_label": exp_label,
+                "boolean_query": bool_q,
+                "search_url": search_url,
+                "guest_api_url": guest_api_url,
+            })
+            urls.append(search_url)
+
+    return queries, urls
 
 
 _DOMAIN_QUERY_TEMPLATES: Dict[str, Dict[str, Any]] = DOMAIN_QUERY_TEMPLATES
@@ -84,6 +240,24 @@ def build_search_queries(
         justjoin_cat = None
         domain_kw = [t.lower() for t in role_tokens] + [s.lower() for s in verified[:6]]
         adjacent_kw = [r.lower() for r in adj_roles] + [s.lower() for s in verified[:8]]
+
+    # Prioritize AI-extracted English and Georgian precision search queries ahead of fallback templates
+    ai_queries_ka = [str(q).strip() for q in (skills.get("search_queries_ka") or []) if str(q).strip()]
+    ai_queries_en = [str(q).strip() for q in (skills.get("search_queries_en") or []) if str(q).strip()]
+    ai_negative_kw = [str(q).strip() for q in (skills.get("negative_keywords") or []) if str(q).strip()]
+
+    if ai_queries_ka:
+        primary_ge = list(dict.fromkeys(ai_queries_ka + primary_ge))
+        for aq in ai_queries_ka:
+            for tok in aq.lower().split():
+                if len(tok) >= 3 and tok not in domain_kw:
+                    domain_kw.append(tok)
+    if ai_queries_en:
+        remote_int = list(dict.fromkeys(ai_queries_en + remote_int))
+        for aq in ai_queries_en:
+            for tok in aq.lower().split():
+                if len(tok) >= 3 and tok not in domain_kw:
+                    domain_kw.append(tok)
 
     # Dual-track academic industry & crossover query enrichment (e.g., Sales + Medical/Rehab university -> Medical Rep + Rehab Intern)
     academic_industry = normalize_domain_key(str(skills.get("academic_industry") or ""))
@@ -202,6 +376,15 @@ def build_search_queries(
         (primary_ge[:2] + ["IT", "ანალიტიკ"]) if is_it else (primary_ge[:2] + adjacent_ge[:1])
     ))
 
+    linkedin_boolean_queries, linkedin_urls = build_linkedin_boolean_searches(
+        primary_role=primary_role,
+        target_industry=target_industry,
+        ai_queries_en=ai_queries_en,
+        remote_int=remote_int,
+        ai_negative_kw=ai_negative_kw,
+        cap_exp=cap_exp,
+    )
+
     pkg = SearchQueryPackage(
         target_role=primary_role,
         detected_industry=detected_ind,
@@ -216,8 +399,13 @@ def build_search_queries(
         djinni_url=djinni_url,
         dou_url=dou_url,
         justjoin_url=justjoin_url,
+        linkedin_urls=linkedin_urls,
+        linkedin_boolean_queries=linkedin_boolean_queries,
         domain_keywords=domain_kw,
         adjacent_keywords=adjacent_kw,
+        search_queries_en=ai_queries_en or remote_int,
+        search_queries_ka=ai_queries_ka or primary_ge,
+        negative_keywords=ai_negative_kw,
     )
     res = pkg.model_dump()
     res["djinni_exp_url"] = djinni_exp_url

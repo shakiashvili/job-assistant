@@ -51,13 +51,28 @@ if is_sqlite:
         cursor.execute("PRAGMA journal_mode=WAL;")
         cursor.execute("PRAGMA synchronous=NORMAL;")
         cursor.execute("PRAGMA foreign_keys=ON;")
-        cursor.execute("PRAGMA busy_timeout=5000;")
+        cursor.execute("PRAGMA busy_timeout=15000;")
+        cursor.execute("PRAGMA cache_size=-32000;")
+        cursor.execute("PRAGMA temp_store=MEMORY;")
         cursor.close()
 
 
 _MIGRATION_RUN_DONE = False
 
 # Idempotent safety backfill for existing local SQLite DBs that may have skipped an Alembic step.
+_APP_TRACKER_COLS = [
+    ("cv_version_id", "INTEGER"),
+    ("calendar_event_id", "VARCHAR(255)"),
+    ("prep_calendar_event_id", "VARCHAR(255)"),
+    ("rejection_stage", "VARCHAR(64)"),
+    ("rejection_reason", "TEXT"),
+    ("offer_details", "JSON"),
+]
+
+_APP_RECORD_COLS = [
+    ("cv_version_id", "INTEGER"),
+]
+
 _SQLITE_REQUIRED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "users": [
         ("telegram_chat_id", "VARCHAR(64)"),
@@ -68,17 +83,10 @@ _SQLITE_REQUIRED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("digest_language", "VARCHAR(8) DEFAULT 'en'"),
         ("weekly_goals", "JSON"),
     ],
-    "applicationtracker": [
-        ("cv_version_id", "INTEGER"),
-        ("calendar_event_id", "VARCHAR(255)"),
-        ("prep_calendar_event_id", "VARCHAR(255)"),
-        ("rejection_stage", "VARCHAR(64)"),
-        ("rejection_reason", "TEXT"),
-        ("offer_details", "JSON"),
-    ],
-    "applicationrecord": [
-        ("cv_version_id", "INTEGER"),
-    ],
+    "application_tracker": _APP_TRACKER_COLS,
+    "applicationtracker": _APP_TRACKER_COLS,
+    "application_records": _APP_RECORD_COLS,
+    "applicationrecord": _APP_RECORD_COLS,
     "job_postings": [
         ("published_at", "DATETIME"),
         ("deadline_text", "VARCHAR(64)"),
@@ -96,6 +104,7 @@ _SQLITE_REQUIRED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("skill_overlap_pct", "FLOAT"),
         ("matched_skills", "JSON"),
         ("missing_skills", "JSON"),
+        ("mismatch_gap_summary", "TEXT"),
         ("match_breakdown", "JSON"),
     ],
 }

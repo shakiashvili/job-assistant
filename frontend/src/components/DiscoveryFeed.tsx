@@ -379,11 +379,15 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
     }
   };
 
-  const handleRunDigest = async (dryRun: boolean) => {
+  const handleRunDigest = async (dryRun: boolean, overrideChannels?: string[]) => {
     const selectedChannels: string[] = [];
-    if (digestChannels.in_app) selectedChannels.push('in_app');
-    if (digestChannels.email) selectedChannels.push('email');
-    if (digestChannels.telegram) selectedChannels.push('telegram');
+    if (overrideChannels && overrideChannels.length > 0) {
+      selectedChannels.push(...overrideChannels);
+    } else {
+      if (digestChannels.in_app) selectedChannels.push('in_app');
+      if (digestChannels.email) selectedChannels.push('email');
+      if (digestChannels.telegram) selectedChannels.push('telegram');
+    }
     if (selectedChannels.length === 0) {
       setDigestError('Select at least one delivery channel (In-App, Email, or Telegram).');
       return;
@@ -1015,8 +1019,28 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
               <button
                 type="button"
                 disabled={digestBusy}
+                onClick={() => void handleRunDigest(false, ['telegram'])}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                title={isKa ? 'გაგზავნა მხოლოდ Telegram-ზე' : 'Send only to Telegram'}
+              >
+                <Send className="w-3 h-3" aria-hidden="true" />
+                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : 'Send to Telegram'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={digestBusy}
+                onClick={() => void handleRunDigest(false, ['email'])}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                title={isKa ? 'გაგზავნა მხოლოდ Gmail-ზე' : 'Send only to Gmail'}
+              >
+                <Send className="w-3 h-3" aria-hidden="true" />
+                <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : 'Send to Gmail'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={digestBusy}
                 onClick={() => void handleRunDigest(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-semibold disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold disabled:opacity-50"
               >
                 <Send className="w-3 h-3" aria-hidden="true" />
                 <span>{digestBusy ? (isKa ? 'იგზავნება...' : 'Sending...') : t('discovery.sendDigest')}</span>

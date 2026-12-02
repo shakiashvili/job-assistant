@@ -159,9 +159,9 @@ def test_georgia_us_state_vs_country_and_linkedin_tos_safe_default(monkeypatch):
     )
     assert status_ge == "DISCOVERED"
 
-    # LinkedIn server-side scraper is permanently retired (extension-only policy)
-    assert "linkedin.com" not in scraper_orchestrator.SCRAPER_MAP
-    assert "linkedin.com" not in scraper_orchestrator.DEFAULT_PORTALS
+    # LinkedIn Boolean EU/EMEA remote search is wired cleanly into SCRAPER_MAP and never defaults to QA
+    assert "linkedin.com" in scraper_orchestrator.SCRAPER_MAP
+    assert "linkedin.com" in scraper_orchestrator.DEFAULT_PORTALS
 
 
 def test_cross_source_deduplication_and_job_search_sorting_and_health():
@@ -477,7 +477,8 @@ def test_multi_industry_query_builder_covers_all_jobs_ge_categories_and_portals(
         cfg = build_search_queries({"target_industry": ind, "primary_role": role, "years_of_experience": 1.5}, headline=role)
         assert any(expected_cid in u for u in cfg["jobs_ge_urls"]), f"{ind} missing {expected_cid}"
         assert any("area=28" in u and "order_by=publication_time" in u for u in cfg["headhunter_urls"])
-        assert "linkedin_urls" not in cfg
+        assert len(cfg.get("linkedin_boolean_queries") or []) >= 4
+        assert all("f_WT=2" in u for u in (cfg.get("linkedin_urls") or []))
         if expected_djinni:
             assert expected_djinni in (cfg["djinni_url"] or "")
 

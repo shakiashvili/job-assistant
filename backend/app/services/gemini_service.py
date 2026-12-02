@@ -95,6 +95,18 @@ def _is_retryable_gemini_error(exc: BaseException) -> bool:
     return True
 
 
+def _is_model_not_found_error(exc: BaseException) -> bool:
+    for attr in ("code", "status_code"):
+        val = getattr(exc, attr, None)
+        if val == 404:
+            return True
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) == 404:
+        return True
+    msg = str(exc).lower()
+    return "404" in msg or "not_found" in msg or "not found" in msg or "is not found for api version" in msg or "models/" in msg and ("found" in msg or "unknown" in msg)
+
+
 _JD_PRIORITY_HEADING_RE = re.compile(
     r"(?:requirements?|qualifications?|responsibilities|duties|what\s+you(?:'ll|\s+will)\s+do|"
     r"skills?|tech\s+stack|must\s+have|your\s+role|key\s+tasks|"
@@ -564,9 +576,6 @@ class GeminiService:
         cfg: Dict[str, Any] = {
             "http_options": types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
         }
-        # Gemini 3.x models recommend default sampling rather than explicit legacy temperature overrides
-        if "gemini-3" not in (target_model or "").lower():
-            cfg["temperature"] = temperature
         if system_instruction:
             cfg["system_instruction"] = system_instruction
         if response_mime_type and not tools:
@@ -577,25 +586,53 @@ class GeminiService:
             cfg["tools"] = tools
         if max_output_tokens is not None:
             cfg["max_output_tokens"] = max_output_tokens
-        attempts = {"count": 0}
 
-        @retry(
-            stop=stop_after_attempt(3),
-            wait=wait_exponential(multiplier=1.2, min=1, max=6),
-            retry=retry_if_exception(_is_retryable_gemini_error),
-            reraise=True,
-        )
-        def _exec():
-            attempts["count"] += 1
-            return self._client.models.generate_content(
-                model=target_model,
-                contents=minimize_pii_for_llm(prompt),
-                config=types.GenerateContentConfig(**cfg),
+        fallback_chain = [target_model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        models_to_try: List[str] = []
+        for m in fallback_chain:
+            if m and m not in models_to_try:
+                models_to_try.append(m)
+
+        last_exc: Optional[Exception] = None
+        for idx, current_model in enumerate(models_to_try):
+            current_cfg = dict(cfg)
+            if "gemini-3" not in current_model.lower():
+                current_cfg["temperature"] = temperature
+            attempts = {"count": 0}
+
+            @retry(
+                stop=stop_after_attempt(3),
+                wait=wait_exponential(multiplier=1.2, min=1, max=6),
+                retry=retry_if_exception(_is_retryable_gemini_error),
+                reraise=True,
             )
+            def _exec():
+                attempts["count"] += 1
+                return self._client.models.generate_content(
+                    model=current_model,
+                    contents=minimize_pii_for_llm(prompt),
+                    config=types.GenerateContentConfig(**current_cfg),
+                )
 
-        resp = _exec()
-        resp._tf_retry_count = max(0, attempts["count"] - 1)
-        return resp
+            try:
+                resp = _exec()
+                resp._tf_retry_count = max(0, attempts["count"] - 1)
+                resp._tf_active_model = current_model
+                return resp
+            except Exception as exc:
+                last_exc = exc
+                if _is_model_not_found_error(exc) and idx + 1 < len(models_to_try):
+                    next_model = models_to_try[idx + 1]
+                    logger.warning(
+                        "Gemini model '%s' returned 404/NOT_FOUND. Falling back to '%s': %s",
+                        current_model,
+                        next_model,
+                        exc,
+                    )
+                    continue
+                raise
+        if last_exc:
+            raise last_exc
 
     def _call_openrouter_with_retry(
         self,

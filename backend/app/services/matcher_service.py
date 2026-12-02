@@ -899,7 +899,7 @@ Markdown:
             if target_industry in allowed_inds:
                 continue
             if any(sig in title_lower for sig in grp_signals) and not any(
-                ov in combined for ov in own_override_signals
+                ov in title_lower for ov in own_override_signals
             ):
                 return (
                     "NONE",
@@ -907,9 +907,19 @@ Markdown:
                 )
 
         # Always merge canonical domain signals with search_queries so localized titles (e.g. "ხარისხის უზრუნველყოფის სპეციალისტი") always match DIRECT
+        ai_query_signals: List[str] = []
+        for q_list_key in ("search_queries_ka", "search_queries_en"):
+            for raw_q in (parsed_skills.get(q_list_key) or []):
+                q_low = str(raw_q or "").strip().lower()
+                if len(q_low) >= 3:
+                    ai_query_signals.append(q_low)
+                    for tok in re.split(r"[\s/&|,_-]+", q_low):
+                        if len(tok) >= 4 and tok not in ("engineer", "specialist", "coordinator", "junior", "associate", "senior", "manager", "agent", "representative"):
+                            ai_query_signals.append(tok)
         direct_signals = list(dict.fromkeys(
             list(default_domain_signals.get(target_industry, []))
             + [str(s).lower() for s in (search_q.get("domain_keywords") or []) if len(str(s)) >= 2 and str(s).lower() not in ("python", "sql", "test")]
+            + ai_query_signals
         ))
         for tok in re.split(r"[\s/&|,-]+", primary_role):
             if len(tok) >= 4 and tok not in ("engineer", "specialist", "coordinator", "junior", "associate", "senior", "manager") and tok not in direct_signals:
@@ -1042,7 +1052,6 @@ Markdown:
         cand_role_edu_blob = " ".join([
             str(parsed_skills.get("primary_role") or ""),
             str(parsed_skills.get("headline") or ""),
-            " ".join(str(r) for r in (parsed_skills.get("adjacent_roles") or [])),
             " ".join(edu_tokens),
         ]).lower()
         cand_skills_lower = {
