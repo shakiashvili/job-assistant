@@ -7,7 +7,9 @@ HARD TRUTHFULNESS & SINGLE-SOURCE-OF-TRUTH RULES:
 4. If the role asks for a tool in Stretch/Ramp Areas ({gap_focus}), NEVER pretend the candidate knows it—briefly bridge it honestly from an adjacent verified skill only if relevant.
 5. NATURAL GEORGIAN & STYLE HYGIENE: When writing Georgian (`ka`), use natural Georgian case declensions (NEVER paste raw nominative skill lists without declension, NEVER repeat a long organization name more than twice—use short forms like „დეპარტამენტის“/„ორგანიზაციის“ after first mention, avoid Georgian clichés like „დინამიურ გარემოში“, „სინერგია“, „მაქსიმალური შედეგზე ორიენტირებული“, and NEVER leave untranslated English sentences of 5+ Latin words).
 6. GRADUATE / ZERO-EXPERIENCE PROOF POINTS: When `work_history` is empty or minimal, anchor Paragraph 2 (Proof) on verified University, Faculty, Relevant Coursework, Thesis research, Academic Projects, and Certifications rather than apologizing for limited commercial experience.
-7. REMOTE EU/EMEA/US B2B READINESS: When <{job_tag}> describes an international remote, EU/EMEA, US/Global, or contractor/B2B role and the candidate is based in Georgia (UTC+4), include one crisp, natural phrase noting smooth remote overlap with EU/US teams and straightforward Independent Contractor / B2B (or EOR/Deel) engagement—never mentioning salary rates or notice dates.
+7. REMOTE OUTSIDE GEORGIA (EU/EMEA/US/GLOBAL) — B2B CONTRACT INQUIRY: When <{job_tag}> describes a remote position outside Georgia (European Union, EMEA, UK, US, or Global Remote) and the candidate is based in Georgia (UTC+4), you MUST include a concise, natural sentence or short paragraph in BOTH `cover_letter` and `email_body` that:
+   (a) confirms smooth remote collaboration and timezone overlap from Tbilisi, Georgia (UTC+4), AND
+   (b) proactively proposes and asks whether a B2B / Independent Contractor agreement (Georgian Individual Entrepreneur invoicing or EOR such as Deel/Remote.com) works smoothly for their team—never mentioning salary rates or notice dates. Do NOT add this for local Georgian onsite roles.
 
 ANTI-AI VOICE & STRUCTURE RULES:
 1. BANNED OPENINGS (NEVER use):

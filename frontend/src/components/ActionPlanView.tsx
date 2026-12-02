@@ -143,8 +143,8 @@ export const ActionPlanView: React.FC = () => {
             </div>
             <p className="text-xs text-slate-300 mt-0.5">
               {isKa
-                ? 'განსაზღვრავს თქვენი სფეროსთვის საჭირო უნარებსა და პრაქტიკულ AI ხელსაწყოებს. დაასრულეთ ეტაპები პროფილში და LinkedIn-ზე ავტომატური დამატებისთვის.'
-                : 'Identifies missing trainable skills & role-specific practical AI tools from market postings. Complete milestones to sync verified skills into your profile & LinkedIn.'}
+                ? 'AI აანალიზებს თქვენს სრულ CV-ს (გამოცდილება, პროექტები, განათლება, უნარები) და ბაზრის აქტიურ მოთხოვნებს, რათა გირჩიოთ ყველაზე მოთხოვნადი უნარები და AI ინსტრუმენტები.'
+                : 'AI analyzes your full CV (work history, projects, education, seniority, verified skills) against live market demand to recommend high-ROI missing skills & practical AI tracks.'}
             </p>
           </div>
         </div>
@@ -261,7 +261,12 @@ export const ActionPlanView: React.FC = () => {
                 </div>
               </div>
 
-              <h3 className="text-base font-bold text-white mb-2 leading-snug">{plan.skill_name}</h3>
+              <h3 className="text-base font-bold text-white mb-1.5 leading-snug">{plan.skill_name}</h3>
+              {Boolean((plan.milestones?.[0] as any)?.why_demanded) && (
+                <p className="text-[11px] text-indigo-200/90 bg-indigo-950/40 border border-indigo-800/40 rounded-lg px-2.5 py-1.5 mb-2.5 leading-relaxed">
+                  {String((plan.milestones?.[0] as any).why_demanded)}
+                </p>
+              )}
 
               {/* Progress Bar */}
               <div className="space-y-1 mb-4">

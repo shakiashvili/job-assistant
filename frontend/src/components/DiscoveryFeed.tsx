@@ -787,6 +787,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   { id: 'junior_mid', label: isKa ? 'ჯუნიორი + მიდლი' : 'Junior + Middle' },
                   { id: 'intern', label: isKa ? 'სტაჟიორი' : 'Intern' },
                   { id: 'senior', label: isKa ? 'სენიორი' : 'Senior' },
+                  { id: 'lead', label: isKa ? 'ლიდი / ხელმძღვანელი+' : 'Lead / Principal+' },
                 ].map((lvl) => {
                   const currentLvl = (advancedFilters?.experience_level || 'ALL').toLowerCase();
                   const isActive =
@@ -918,7 +919,8 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   ['junior', isKa ? 'ჯუნიორი / დამწყები' : 'Junior / Entry'],
                   ['middle', isKa ? 'მიდლი (Middle)' : 'Middle (Mid-Level)'],
                   ['junior_mid', isKa ? 'ჯუნიორი + მიდლი' : 'Junior + Middle'],
-                  ['senior', isKa ? 'უფროსი (Senior / Lead)' : 'Senior / Lead'],
+                  ['senior', isKa ? 'უფროსი (Senior)' : 'Senior'],
+                  ['lead', isKa ? 'ლიდი / Principal / დირექტორი+' : 'Lead / Principal / Head / Director+'],
                 ],
               },
               {
@@ -1750,9 +1752,17 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                           ? isKa ? 'მიდლი' : 'Middle'
                           : b === 'INTERN'
                           ? isKa ? 'სტაჟიორი' : 'Intern'
+                          : b === 'LEAD'
+                          ? isKa ? 'ლიდი / ხელმძღვანელი+' : 'Lead / Principal+'
                           : isKa ? 'სენიორი' : 'Senior';
                       return (
-                        <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md bg-indigo-950/80 text-indigo-200 border border-indigo-700/60">
+                        <span
+                          className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                            b === 'LEAD'
+                              ? 'bg-amber-950/80 text-amber-200 border-amber-700/60'
+                              : 'bg-indigo-950/80 text-indigo-200 border-indigo-700/60'
+                          }`}
+                        >
                           {bLabel}
                         </span>
                       );

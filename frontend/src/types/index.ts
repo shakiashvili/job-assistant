@@ -543,6 +543,11 @@ export interface ApplicationItem {
   ats_score?: number;
   recruiter_score?: number;
   salary_estimate?: string | null;
+  salary_expected?: string | null;
+  salary_offered?: string | null;
+  recruiter_name?: string | null;
+  recruiter_email?: string | null;
+  follow_up_date?: string | null;
   interview_date?: string | null;
   calendar_event_id?: string | null;
   prep_calendar_event_id?: string | null;

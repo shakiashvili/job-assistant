@@ -47,11 +47,16 @@ EXPERIENCE_PATTERNS: Dict[str, List[str]] = {
     "junior": ["junior", "jr.", "entry", "associate", "უმცროსი", "დამწყები", "ჯუნიორ", "0-2", "1-2", "1+ year"],
     "mid": ["mid", "middle", "mid-level", "regular", "intermediate", "საშუალო", "2-4", "2-5", "3-5", "2+ year", "3+ year"],
     "middle": ["mid", "middle", "mid-level", "regular", "intermediate", "საშუალო", "2-4", "2-5", "3-5", "2+ year", "3+ year"],
-    "senior": ["senior", "sr.", "lead", "principal", "staff", "5+ year", "architect", "უფროსი"],
+    "senior": ["senior", "sr.", "5+ year", "უფროსი"],
+    "lead": ["lead", "team lead", "tech lead", "principal", "staff", "architect", "head of", "director", "vp", "chief", "manager", "ხელმძღვანელი", "დირექტორი", "ლიდი"],
 }
 
+_TITLE_LEAD_EXEC_RE = re.compile(
+    r"(?:\b(?:lead|team\s+lead|tech\s+lead|principal|staff|architect|head\s+of|director|vp|vice\s+president|chief|cto|cfo|ceo|coo|ciso|engineering\s+manager|qa\s+manager|product\s+director)\b|ხელმძღვანელი|დირექტორი|ლიდი)",
+    re.I,
+)
 _TITLE_SENIOR_RE = re.compile(
-    r"(?:\b(?:senior|sr\.?|lead|team\s+lead|tech\s+lead|principal|staff|architect|head\s+of|director|vp|chief)\b|უფროსი)",
+    r"(?:\b(?:senior|sr\.?|lead|team\s+lead|tech\s+lead|principal|staff|architect|head\s+of|director|vp|chief)\b|უფროსი|ხელმძღვანელი|დირექტორი|ლიდი)",
     re.I,
 )
 _TITLE_INTERN_RE = re.compile(
@@ -96,9 +101,16 @@ _EXPERIENCE_TARGET_ALIASES: Dict[str, Tuple[str, ...]] = {
     "graduate": ("intern",),
     "senior": ("senior",),
     "sr": ("senior",),
-    "lead": ("senior",),
-    "principal": ("senior",),
-    "staff": ("senior",),
+    "lead": ("lead",),
+    "lead_plus": ("lead",),
+    "principal": ("lead",),
+    "staff": ("lead",),
+    "head": ("lead",),
+    "director": ("lead",),
+    "executive": ("lead",),
+    "c_level": ("lead",),
+    "manager": ("lead",),
+    "senior_lead": ("senior", "lead"),
 }
 
 
@@ -117,7 +129,9 @@ def _band_from_years_or_desc(exp_years: Optional[float], desc: str) -> str:
             return "INTERN"
         if exp_years <= 2.0:
             return "JUNIOR"
-        return "MIDDLE" if exp_years < 5.0 else "SENIOR"
+        if exp_years < 5.0:
+            return "MIDDLE"
+        return "LEAD" if exp_years >= 7.0 else "SENIOR"
     if _JD_SENIOR_YRS_RE.search(desc) and not _JD_JUNIOR_YRS_RE.search(desc):
         return "SENIOR"
     if _JD_MIDDLE_YRS_RE.search(desc):
@@ -126,12 +140,14 @@ def _band_from_years_or_desc(exp_years: Optional[float], desc: str) -> str:
 
 
 def classify_experience_level_band(job_dict: Dict[str, Any]) -> str:
-    """Classifies a vacancy into INTERN, JUNIOR, MIDDLE, or SENIOR using title + structured years + JD cues."""
+    """Classifies a vacancy into INTERN, JUNIOR, MIDDLE, SENIOR, or LEAD using title + structured years + JD cues."""
     title = str(job_dict.get("title") or "")
     desc = str(job_dict.get("description_raw") or "")
     emp = str(job_dict.get("employment_type") or "").upper()
     exp_years = _parse_exp_years(job_dict.get("experience_min_years"))
 
+    if _TITLE_LEAD_EXEC_RE.search(title):
+        return "LEAD"
     if _TITLE_SENIOR_RE.search(title):
         return "SENIOR"
     if emp == "INTERNSHIP" or _TITLE_INTERN_RE.search(title):
@@ -195,7 +211,11 @@ def _matches_single_experience_target(
     if target == "middle":
         return _matches_middle(title, desc, band, exp_years)
     if target == "senior":
-        return band == "SENIOR" or _TITLE_SENIOR_RE.search(title) is not None or (exp_years is not None and exp_years >= 5.0)
+        return band == "SENIOR" or (
+            _TITLE_SENIOR_RE.search(title) is not None and _TITLE_LEAD_EXEC_RE.search(title) is None
+        ) or (exp_years is not None and 5.0 <= exp_years < 7.0)
+    if target == "lead":
+        return band == "LEAD" or _TITLE_LEAD_EXEC_RE.search(title) is not None or (exp_years is not None and exp_years >= 7.0)
     return target in f"{title} {desc}".lower()
 
 

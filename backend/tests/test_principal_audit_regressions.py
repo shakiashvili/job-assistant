@@ -731,9 +731,104 @@ def test_ghost_and_over_30_day_jobs_excluded_and_junior_middle_filters_accurate(
     titles_jm = set(it["title"] for it in res_jm.json()["items"])
     assert titles_jm == {f"Junior Python Developer {tag}", f"Middle Python Backend Engineer {tag}"}, titles_jm
 
+    # 4b. Lead / Principal / Executive filter returns ONLY Lead/Principal/Director roles
+    res_lead = client.get(f"/api/jobs?search={tag}&experience_level=lead&min_score=0&limit=50", headers=headers)
+    assert res_lead.status_code == 200
+    titles_lead = [it["title"] for it in res_lead.json()["items"]]
+    assert titles_lead == [f"Senior Principal Python Lead {tag}"], titles_lead
+
     # 5. Daily digest also excludes >30d stale and ghosted vacancies
     digest = collect_saved_search_digest(uid, min_score_override=0, include_all_vacancies=True)
     digest_titles = [m["title"] for grp in digest["groups"] for m in grp["matches"]]
     assert f"Junior Python Developer Stale35 {tag}" not in digest_titles
     assert f"Middle Python Engineer Ghost {tag}" not in digest_titles
     assert f"Junior Python Developer {tag}" in digest_titles
+
+
+def test_remote_outside_georgia_b2b_cv_cover_letter_and_kanban_full_persistence():
+    from app.services.narrative_fallback import build_deterministic_narrative_pack, is_remote_outside_georgia
+
+    # 1. Non-Georgia Remote detection + B2B contract inquiry in Cover Letter & CV summary
+    assert is_remote_outside_georgia(
+        title="Backend Python Engineer (Remote EU)",
+        description="Remote European Union B2B / Independent Contractor role.",
+        portal="greenhouse.io",
+        market="EU_REMOTE",
+    )
+    assert not is_remote_outside_georgia(
+        title="Backend Developer",
+        description="Onsite banking engineering role in Tbilisi, Georgia.",
+        portal="jobs.ge",
+        market="GE_DOMESTIC",
+    )
+
+    pack_intl = build_deterministic_narrative_pack(
+        lang="en",
+        company="NordicPay EU",
+        title="Backend Python Engineer (Remote EU)",
+        industry="software_engineering",
+        matched_skills=["Python", "FastAPI", "PostgreSQL"],
+        is_remote_outside_georgia=True,
+    )
+    assert "B2B" in pack_intl["cover_letter"] and "UTC+4" in pack_intl["cover_letter"]
+    assert "B2B" in pack_intl["human_tone_summary"] and "UTC+4" in pack_intl["human_tone_summary"]
+
+    pack_local = build_deterministic_narrative_pack(
+        lang="en",
+        company="TBC Bank",
+        title="Backend Python Engineer",
+        industry="software_engineering",
+        matched_skills=["Python", "FastAPI"],
+        is_remote_outside_georgia=False,
+    )
+    assert "Deel" not in pack_local["cover_letter"]
+
+    # 2. Kanban Board full card create + edit + reload persistence (salary, recruiter, follow-up, notes)
+    client = TestClient(app)
+    _, headers = _register_and_headers(client, "audit_kanban_save@example.com", "Giorgi Kanban")
+    cr = client.post(
+        "/api/applications",
+        headers=headers,
+        json={
+            "company": "NordicPay EU",
+            "role": "Lead Python Engineer",
+            "portal": "greenhouse.io",
+            "url": "https://boards.greenhouse.io/nordicpay/jobs/9001",
+            "status": "Discovered",
+            "salary_estimate": "$4,500 B2B",
+            "notes": "Initial discovery notes",
+        },
+    )
+    assert cr.status_code in (200, 201), cr.text
+    created = cr.json()
+    assert created["salary_estimate"] == "$4,500 B2B"
+    assert created["salary_expected"] == "$4,500 B2B"
+
+    upd = client.patch(
+        f"/api/applications/{created['id']}",
+        headers=headers,
+        json={
+            "company": "NordicPay Europe GmbH",
+            "role": "Staff Python Engineer",
+            "status": "HR Screening",
+            "salary_expected": "€5,000 B2B",
+            "salary_offered": "€5,200 B2B",
+            "recruiter_name": "Anna Recruiter",
+            "recruiter_email": "anna@nordicpay.eu",
+            "follow_up_date": "2026-12-10",
+            "notes": "Confirmed B2B Deel contract supported",
+        },
+    )
+    assert upd.status_code == 200, upd.text
+
+    listed = client.get("/api/applications", headers=headers).json()
+    reloaded = next(a for a in listed if a["id"] == created["id"])
+    assert reloaded["company"] == "NordicPay Europe GmbH"
+    assert reloaded["role"] == "Staff Python Engineer"
+    assert reloaded["status"] == "HR Screening"
+    assert reloaded["salary_expected"] == "€5,000 B2B"
+    assert reloaded["salary_offered"] == "€5,200 B2B"
+    assert reloaded["recruiter_name"] == "Anna Recruiter"
+    assert reloaded["recruiter_email"] == "anna@nordicpay.eu"
+    assert reloaded["follow_up_date"] == "2026-12-10"
+    assert "Deel" in (reloaded["notes"] or "")

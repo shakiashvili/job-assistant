@@ -1531,7 +1531,15 @@ class GeminiService:
             fallback_reason = "no_api_key_configured"
 
         # Zero-fabrication deterministic fallbacks — preserve any valid AI component (never discard valid cv_out!)
-        from .narrative_fallback import build_deterministic_narrative_pack
+        from .narrative_fallback import build_deterministic_narrative_pack, is_remote_outside_georgia
+
+        remote_outside_ge = is_remote_outside_georgia(
+            title=str(job_details.get("title") or title),
+            description=str(job_details.get("description") or job_details.get("summary") or ""),
+            portal=str(job_details.get("portal") or ""),
+            market=str(job_details.get("market") or ""),
+            location=str(job_details.get("location") or ""),
+        )
 
         work_companies = list(dict.fromkeys(
             item.split(" at ", 1)[1].strip() if " at " in item else item
@@ -1563,6 +1571,7 @@ class GeminiService:
                 proof_bullets=proof_bullets,
                 edu_phrase=ev["edu_snippet"],
                 contact_footer=sign_off_name,
+                is_remote_outside_georgia=remote_outside_ge,
             )
         )
         if not include_letters:
@@ -1590,6 +1599,7 @@ class GeminiService:
                     proof_bullets=proof_bullets,
                     edu_phrase=ev["edu_snippet"],
                     contact_footer=sign_off_name,
+                    is_remote_outside_georgia=remote_outside_ge,
                 )
             )
         overall_mode = (

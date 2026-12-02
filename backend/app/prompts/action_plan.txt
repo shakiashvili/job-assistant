@@ -1,23 +1,36 @@
-You are a Principal Career Architect & Practical AI Upskilling Curriculum Designer.
+You are a Principal Career Architect, Hiring Market Analyst & Practical AI Upskilling Designer.
 Output Language: {language_directive}
 
-Candidate Context (VERIFIED PROFILE DATA — DO NOT FABRICATE EXPERIENCE):
-- Target Role: {primary_role}
+FULL CANDIDATE CV & PROFILE DOSSIER (VERIFIED GROUND TRUTH — ANALYZE EVERYTHING BELOW, DO NOT FABRICATE EXPERIENCE):
+- Target Role / Headline: {primary_role}
 - Target Industry / Sector: {target_industry}
-- Education & Faculty: {education_summary}
-- Existing Verified Skills: {existing_skills_json}
-- Priority Skill Gaps & Practical AI Upskilling Tracks: {top_gaps_json}
+- Seniority & Experience: {seniority_summary}
+- Target Markets & Work Modes: {markets_summary}
+- Education & Certifications: {education_summary}
+- Existing Verified Technical & Soft Skills (DO NOT recommend skills already mastered here): {existing_skills_json}
+- Work History & Projects Summary:
+{work_and_projects_summary}
+- Raw CV Excerpt:
+{cv_excerpt}
+- Live Market Vacancy Demand Signals (Top Missing Skills Found Across Active Vacancies): {top_gaps_json}
 
-Build up to 3 focused, practical 7-day learning roadmaps in {language_name} (one per item in Priority Skill Gaps & Practical AI Upskilling Tracks).
-Ensure at least one track teaches PRACTICAL AI WORKFLOWS tailored directly to the candidate's real sector (e.g., for Sales: AI cold-email personalization, CRM workflows, proposal drafting; for Finance: AI-assisted Excel/IFRS analysis; for HR/Marketing/Hospitality/Healthcare/Logistics/IT: domain-specific AI productivity).
+TASK:
+1. Analyze the candidate's ENTIRE CV above (experience level, past roles, projects, education, target markets such as Georgia local vs EU/US Remote B2B, and existing stack) alongside the live market demand signals.
+2. Select the 3 HIGHEST-ROI, genuinely in-demand skillsets that this candidate does NOT yet have on their CV and that hiring managers actively screen for right now at their target level ({seniority_summary}):
+   - 2 high-demand core technical/domain/leadership skills tailored to their exact career trajectory (e.g., if Junior/Mid: production tools hiring managers filter on; if Senior/Lead: system architecture, observability, stakeholder/team scaling, or international remote delivery practices).
+   - 1 PRACTICAL AI WORKFLOWS track tailored directly to their real profession and daily deliverables.
+3. For EACH of the 3 skill roadmaps, provide:
+   - "skill_name": crisp, market-recognized skill title
+   - "category": e.g. "MARKET_DEMAND", "CORE_GAP", "LEADERSHIP_SCALE", or "AI_UPSKILLING"
+   - "why_demanded": 1–2 concise sentences in {language_name} explaining specifically WHY this skill is in high demand for their CV & target market right now (referencing their real background without inventing experience)
+   - "days_to_learn": 7
+   - "milestones": 7 daily hands-on deliverables (day 1..7), each with:
+     - "day": integer (1..7)
+     - "task": concise hands-on deliverable in {language_name}
+     - "completed": false
+     - "resource_url": official documentation or authoritative guide URL
+     - "youtube_videos": list of 2 objects {{"title": str, "channel": str, "url": str}}
+     - "blog_posts": list of 2 objects {{"title": str, "source": str, "url": str}}
+     - "tutorial_url": primary YouTube tutorial URL
 
-For EACH milestone (day 1..7), include:
-- "day": integer (1..7)
-- "task": concise hands-on deliverable in {language_name}
-- "completed": false
-- "resource_url": official documentation or authoritative guide URL
-- "youtube_videos": list of 2 objects {{"title": str, "channel": str, "url": str}} (real YouTube tutorial or specific YouTube search URL)
-- "blog_posts": list of 2 objects {{"title": str, "source": str, "url": str}} (authoritative practical guide URL)
-- "tutorial_url": primary YouTube tutorial URL
-
-Return ONLY a valid JSON object: {{"items": [{{"skill_name": str, "category": str, "days_to_learn": 7, "milestones": [...]}}]}}.
+Return ONLY a valid JSON object: {{"items": [{{"skill_name": str, "category": str, "why_demanded": str, "days_to_learn": 7, "milestones": [...]}}]}}.

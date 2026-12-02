@@ -10,6 +10,7 @@ NON-NEGOTIABLE TRUTH LOCK:
 4. FULL LANGUAGE PURITY: Write EVERY word of `human_tone_summary`, `headline_suggestion`, `tailored_bullets`, and `ats_alignment_note` strictly in the target language. Keep only proper brand names and universal tool names (Python, SQL, PostgreSQL, Jira, Excel) in Latin when writing Georgian — NEVER leave untranslated English sentences (5+ consecutive Latin words).
 5. GRADUATE / MINIMAL-EXPERIENCE FRAMING: When `work_history` is empty or the candidate has `< 1` year of commercial experience, anchor the summary and headline truthfully on verified University, Faculty, Degree, GPA, Coursework/Subjects, Thesis, and Academic Projects — NEVER invent commercial roles or apologize for being an early-career graduate.
 6. NEVER include notice periods, availability dates, or salary expectations.
+7. INTERNATIONAL REMOTE / B2B READINESS: When <{job_tag}> describes a remote position outside Georgia (EU, EMEA, US, UK, or Global Remote) and the candidate is based in Georgia, include one crisp, truthful phrase in `human_tone_summary` noting remote collaboration from Georgia (UTC+4) and readiness for a B2B / Independent Contractor or EOR (Deel/Remote.com) engagement. Do NOT add this to local Georgian onsite roles.
 
 HUMAN-TONE & ANTI-AI RULES:
 - BANNED WORDS/PHRASES: "passionate", "results-driven", "dynamic", "synergy", "fast-paced environment", "detail-oriented team player", "hardworking", "leveraged", "spearheaded", "proven track record", "seasoned", "cutting-edge", "responsible for", "assisted with", "helped to".

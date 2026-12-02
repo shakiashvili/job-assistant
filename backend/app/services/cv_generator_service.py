@@ -727,6 +727,36 @@ class CVGeneratorService:
 
         candidate_headline = _clean_foreign_script_text(candidate_headline, cv_language) or candidate_headline
         safe_company = _clean_foreign_script_text(sanitize_company_name(company, fallback=""), cv_language)
+        # For international remote roles outside Georgia, annotate CV location & summary with UTC+4 / B2B readiness
+        from .narrative_fallback import is_remote_outside_georgia as _is_remote_outside_ge
+
+        is_intl_remote = _is_remote_outside_ge(
+            title=job_title,
+            description=job_description or "",
+            location=str((candidate.get("location") or "") if isinstance(candidate.get("location"), str) else ""),
+        )
+        if is_intl_remote:
+            loc_obj = candidate.get("location")
+            if isinstance(loc_obj, dict):
+                loc_copy = dict(loc_obj)
+                city_v = str(loc_copy.get("city") or "").strip()
+                country_v = str(loc_copy.get("country") or "").strip()
+                if "b2b" not in f"{city_v} {country_v}".lower() and "utc+4" not in f"{city_v} {country_v}".lower():
+                    b2b_tag = (
+                        "დისტანციური B2B / EOR (UTC+4)"
+                        if cv_language == "ka"
+                        else "Remote B2B / EOR Ready (UTC+4)"
+                    )
+                    loc_copy["country"] = f"{country_v} · {b2b_tag}".strip(" ·") if country_v else b2b_tag
+                    candidate["location"] = loc_copy
+            if clean_summary and "b2b" not in clean_summary.lower() and "contractor" not in clean_summary.lower() and "utc+4" not in clean_summary.lower():
+                add_clause = (
+                    " ხელმისაწვდომია საერთაშორისო დისტანციური B2B / EOR თანამშრომლობისთვის საქართველოდან (UTC+4)."
+                    if cv_language == "ka"
+                    else " Available for international remote collaboration from Georgia (UTC+4) via B2B / Independent Contractor or EOR setup."
+                )
+                clean_summary = f"{clean_summary.rstrip('.')}.{add_clause}"
+
         human_summary = clean_summary
         job_title = clean_job_title
         clean_full_for_slug = re.sub(r"\([^)]*\)", "", slug_source_name or str(candidate.get("full_name", "Candidate"))).strip()

@@ -189,6 +189,9 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
       expect(screen.getByText(/8\.5\/10/i)).toBeInTheDocument();
       expect(screen.getByText(/88\/100/i)).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: /Listen to Question/i })).toBeInTheDocument();
+    expect(screen.getByText(/Live STAR Signals:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Fillers:/i)).toBeInTheDocument();
     expect(api.prepareInterview).toHaveBeenCalled();
   });
 
@@ -227,5 +230,7 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
     expect(onAdvancedFiltersChange).toHaveBeenCalledWith({ experience_level: 'middle' });
     fireEvent.click(screen.getByRole('button', { name: /^Junior \+ Middle$/i }));
     expect(onAdvancedFiltersChange).toHaveBeenCalledWith({ experience_level: 'junior_mid' });
+    fireEvent.click(screen.getByRole('button', { name: /^Lead \/ Principal\+$/i }));
+    expect(onAdvancedFiltersChange).toHaveBeenCalledWith({ experience_level: 'lead' });
   });
 });

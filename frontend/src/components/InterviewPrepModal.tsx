@@ -12,6 +12,9 @@ import {
   BookOpen,
   Mic,
   MicOff,
+  Volume2,
+  VolumeX,
+  RotateCcw,
   Download,
   RefreshCw,
   Clock,
@@ -88,12 +91,57 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
   const [notesSaved, setNotesSaved] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Web Speech API + 60-90s Pacing Timer + WPM
+  // Web Speech API + AI Read-Aloud (TTS) + Live Interim Captions + Filler/Pacing Coach
   const [isRecording, setIsRecording] = useState(false);
   const [speechUnsupported, setSpeechUnsupported] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [isSpeakingQuestion, setIsSpeakingQuestion] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const recognitionRef = useRef<any>(null);
   const timerRef = useRef<number | null>(null);
+  const baseAnswerRef = useRef<string>('');
+  const finalChunkRef = useRef<string>('');
+
+  const stopSpeakingQuestion = () => {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
+    setIsSpeakingQuestion(false);
+  };
+
+  const toggleSpeakQuestion = (questionText: string) => {
+    if (!questionText) return;
+    if (isSpeakingQuestion) {
+      stopSpeakingQuestion();
+      return;
+    }
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setVoiceError(
+        prepLang === 'ka'
+          ? 'თქვენს ბრაუზერში ხმოვანი წაკითხვა (Text-to-Speech) მხარდაჭერილი არ არის.'
+          : 'Browser Text-to-Speech is not supported in this environment.'
+      );
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(questionText);
+      utter.lang = prepLang === 'ka' ? 'ka-GE' : 'en-US';
+      utter.rate = 0.98;
+      utter.onend = () => setIsSpeakingQuestion(false);
+      utter.onerror = () => setIsSpeakingQuestion(false);
+      setIsSpeakingQuestion(true);
+      setVoiceError(null);
+      window.speechSynthesis.speak(utter);
+    } catch {
+      setIsSpeakingQuestion(false);
+    }
+  };
 
   useEffect(() => {
     setPrepLang(lang);
@@ -111,6 +159,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
     }
     return () => {
       stopVoiceRecording();
+      stopSpeakingQuestion();
     };
   }, [isOpen, appId, roundType, prepLang]);
 
@@ -127,6 +176,7 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    setInterimTranscript('');
     setIsRecording(false);
   };
 
@@ -135,33 +185,75 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
       stopVoiceRecording();
       return;
     }
+    stopSpeakingQuestion();
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
       setSpeechUnsupported(true);
       return;
     }
     setSpeechUnsupported(false);
+    setVoiceError(null);
+    baseAnswerRef.current = mockAnswerText.trim();
+    finalChunkRef.current = '';
     const recognition = new SpeechRec();
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = prepLang === 'ka' ? 'ka-GE' : 'en-US';
     recognition.onresult = (event: any) => {
-      let transcript = '';
+      let finalBuf = '';
+      let interimBuf = '';
       for (let i = 0; i < event.results.length; i += 1) {
-        transcript += `${event.results[i][0].transcript} `;
+        const piece = String(event.results[i][0]?.transcript || '');
+        if (event.results[i].isFinal) {
+          finalBuf += `${piece.trim()} `;
+        } else {
+          interimBuf += `${piece} `;
+        }
       }
-      setMockAnswerText(transcript.trim());
+      finalChunkRef.current = finalBuf.trim();
+      setInterimTranscript(interimBuf.trim());
+      const combined = [baseAnswerRef.current, finalChunkRef.current, interimBuf.trim()]
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      setMockAnswerText(combined);
     };
-    recognition.onerror = () => {
+    recognition.onerror = (ev: any) => {
+      const code = String(ev?.error || '');
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setVoiceError(
+          prepLang === 'ka'
+            ? 'მიკროფონზე წვდომა აკრძალულია — დაუშვით მიკროფონი ბრაუზერის მისამართის ველში.'
+            : 'Microphone permission denied — allow mic access in your browser address bar and retry.'
+        );
+      } else if (code === 'no-speech') {
+        setVoiceError(
+          prepLang === 'ka'
+            ? 'ხმა ვერ დაფიქსირდა — ისაუბრეთ მიკროფონთან უფრო ახლოს და სცადეთ თავიდან.'
+            : 'No speech detected — speak closer to your microphone and try again.'
+        );
+      } else if (code === 'audio-capture') {
+        setVoiceError(
+          prepLang === 'ka'
+            ? 'მიკროფონი ვერ მოიძებნა — შეამოწმეთ აუდიო მოწყობილობა.'
+            : 'No microphone found — check your system audio input device.'
+        );
+      }
       stopVoiceRecording();
     };
     recognition.onend = () => {
       stopVoiceRecording();
     };
     recognitionRef.current = recognition;
-    setElapsedSec(0);
     setIsRecording(true);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      setVoiceError(prepLang === 'ka' ? 'მიკროფონის ჩართვა ვერ მოხერხდა.' : 'Could not start microphone dictation.');
+      stopVoiceRecording();
+      return;
+    }
     timerRef.current = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
@@ -255,6 +347,15 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
 
   const wordCount = mockAnswerText.trim() ? mockAnswerText.trim().split(/\s+/).length : 0;
   const wpm = elapsedSec >= 5 && wordCount > 0 ? Math.round((wordCount / elapsedSec) * 60) : 0;
+  const fillerMatches = mockAnswerText.match(/\b(?:um+|uh+|like|basically|actually|literally|you\s+know|sort\s+of|kind\s+of)\b|(?:\b(?:ანუ|ზოგადად|რეალურად)\b|ესე\s+იგი)/gi) || [];
+  const fillerCount = fillerMatches.length;
+  const answerLow = mockAnswerText.toLowerCase();
+  const liveStarHints = {
+    situation: /\b(?:when|at\s+[a-z]|during|in\s+my\s+role|project|team|company)\b|როცა|პროექტ|კომპანი|გუნდ/i.test(answerLow),
+    task: /\b(?:goal|needed\s+to|responsible|challenge|problem|deadline|target)\b|მიზანი|ამოცანა|პრობლემა|პასუხისმგებ/i.test(answerLow),
+    action: /\b(?:built|designed|implemented|created|fixed|automated|analyzed|led|collaborated|wrote|tested|migrated)\b|შევქმენი|ავაწყვე|გავაკეთე|დავნერგე|გავაანალიზე|ვმართე/i.test(answerLow),
+    result: /\b(?:\d+%|reduced|improved|increased|saved|delivered|launched|resolved|outcome|result)\b|შედეგ|გაუმჯობეს|შემცირ|გაზარდ|დასრულ/i.test(answerLow),
+  };
   const pacingColor =
     elapsedSec === 0
       ? 'text-slate-400'
@@ -443,41 +544,130 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                 </div>
                 {currentQ && (
                   <div className="p-4 rounded-xl bg-slate-950 border border-cyan-800/60 space-y-2">
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-                      {currentQ.category}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+                        {currentQ.category}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleSpeakQuestion(currentQ.question)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          isSpeakingQuestion
+                            ? 'bg-cyan-700 text-white border-cyan-500'
+                            : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-800/70'
+                        }`}
+                      >
+                        {isSpeakingQuestion ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                        <span>
+                          {isSpeakingQuestion
+                            ? prepLang === 'ka' ? 'გაჩერება' : 'Stop Audio'
+                            : prepLang === 'ka' ? 'კითხვის მოსმენა' : 'Listen to Question'}
+                        </span>
+                      </button>
+                    </div>
                     <div className="text-sm font-semibold text-white">{currentQ.question}</div>
                   </div>
                 )}
 
-                {/* Voice Recording + 60-90s Pacing Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={toggleVoiceRecording}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-                        isRecording
-                          ? 'bg-rose-600 hover:bg-rose-500 text-white animate-pulse'
-                          : 'bg-emerald-700 hover:bg-emerald-600 text-white'
-                      }`}
-                    >
-                      {isRecording ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                      <span>{isRecording ? t('interview.voiceStop') : t('interview.voiceStart')}</span>
-                    </button>
-                    {speechUnsupported && (
-                      <span className="text-[11px] text-amber-300">
-                        Voice dictation requires Chrome/Edge — type your answer below.
+                {/* Interactive Voice Coach + Live Captions + Delivery Metrics */}
+                <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleVoiceRecording}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                          isRecording
+                            ? 'bg-rose-600 hover:bg-rose-500 text-white animate-pulse'
+                            : 'bg-emerald-700 hover:bg-emerald-600 text-white'
+                        }`}
+                      >
+                        {isRecording ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                        <span>
+                          {isRecording
+                            ? t('interview.voiceStop')
+                            : mockAnswerText.trim()
+                            ? prepLang === 'ka' ? 'ხმის დამატება (გაგრძელება)' : 'Resume Voice (Append)'
+                            : t('interview.voiceStart')}
+                        </span>
+                      </button>
+                      {(mockAnswerText.trim() || elapsedSec > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopVoiceRecording();
+                            setMockAnswerText('');
+                            setElapsedSec(0);
+                            setVoiceError(null);
+                            baseAnswerRef.current = '';
+                            finalChunkRef.current = '';
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-semibold"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{prepLang === 'ka' ? 'გასუფთავება' : 'Reset'}</span>
+                        </button>
+                      )}
+                      {speechUnsupported && (
+                        <span className="text-[11px] text-amber-300">
+                          {prepLang === 'ka'
+                            ? 'ხმოვანი ჩაწერისთვის გამოიყენეთ Chrome ან Edge — პასუხის აკრეფა ქვემოთაც შეგიძლიათ.'
+                            : 'Voice dictation requires Chrome/Edge — type your answer below.'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px]">
+                      <span className={`flex items-center gap-1 font-bold ${pacingColor}`}>
+                        <Clock className="w-3.5 h-3.5" />
+                        {elapsedSec}s <span className="text-slate-500">(60–90s)</span>
                       </span>
-                    )}
+                      <span className="text-slate-300">{wordCount} {prepLang === 'ka' ? 'სიტყვა' : 'words'}</span>
+                      {wpm > 0 && (
+                        <span className={wpm > 165 ? 'text-rose-300' : wpm >= 115 ? 'text-emerald-300' : 'text-amber-300'}>
+                          {wpm} WPM {wpm > 165 ? '(fast)' : wpm >= 115 ? '(ideal)' : '(slow)'}
+                        </span>
+                      )}
+                      <span className={fillerCount >= 4 ? 'text-amber-300 font-semibold' : 'text-slate-400'}>
+                        {prepLang === 'ka' ? 'პარაზიტი სიტყვები' : 'Fillers'}: {fillerCount}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 font-mono text-[11px]">
-                    <span className={`flex items-center gap-1 font-bold ${pacingColor}`}>
-                      <Clock className="w-3.5 h-3.5" />
-                      {elapsedSec}s <span className="text-slate-500">(target 60–90s)</span>
+
+                  {isRecording && interimTranscript && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 text-[11px] text-emerald-200 italic">
+                      🎙 {interimTranscript}...
+                    </div>
+                  )}
+
+                  {voiceError && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-800/60 text-[11px] text-amber-200">
+                      {voiceError}
+                    </div>
+                  )}
+
+                  {/* Live STAR Checklist as Candidate Speaks */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                    <span className="text-slate-400 font-semibold uppercase tracking-wider mr-1">
+                      {prepLang === 'ka' ? 'STAR ცოცხალი ჩეკლისტი:' : 'Live STAR Signals:'}
                     </span>
-                    <span className="text-slate-300">{wordCount} words</span>
-                    {wpm > 0 && <span className="text-cyan-300">{wpm} WPM</span>}
+                    {([
+                      ['situation', 'Situation'],
+                      ['task', 'Task'],
+                      ['action', 'Action'],
+                      ['result', 'Result'],
+                    ] as const).map(([key, label]) => (
+                      <span
+                        key={key}
+                        className={`px-2 py-0.5 rounded font-semibold border ${
+                          liveStarHints[key]
+                            ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/70'
+                            : 'bg-slate-900 text-slate-400 border-slate-800'
+                        }`}
+                      >
+                        {liveStarHints[key] ? '✓ ' : '○ '}
+                        {label}
+                      </span>
+                    ))}
                   </div>
                 </div>
 
