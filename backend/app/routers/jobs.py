@@ -349,17 +349,26 @@ def get_linkedin_boolean_queries(current_user: User = Depends(get_current_user))
             "target_role": "",
             "queries": [],
             "xray_queries": [],
-            "message": "Upload your CV or complete your profile to generate personalized EU/EMEA LinkedIn Boolean searches.",
+            "georgian_portal_urls": [],
+            "message": "Upload your CV or complete your profile to generate personalized Georgia & Global Remote Boolean/X-Ray searches.",
         }
     parsed_skills = dict(profile.parsed_skills) if isinstance(profile.parsed_skills, dict) else {}
     headline = str(parsed_skills.get("headline") or parsed_skills.get("primary_role") or "").strip()
     search_cfg = profile_service.get_search_queries_for_profile(parsed_skills, headline=headline)
+    ge_links = [
+        {"portal": "jobs.ge", "url": u} for u in (search_cfg.get("jobs_ge_urls") or [])[:2]
+    ] + [
+        {"portal": "hr.ge", "url": u} for u in (search_cfg.get("hr_ge_urls") or [])[:2]
+    ] + [
+        {"portal": "headhunter.ge", "url": u} for u in (search_cfg.get("headhunter_urls") or [])[:1]
+    ]
     return {
         "requires_profile": False,
         "target_role": search_cfg.get("target_role") or headline,
         "detected_industry": search_cfg.get("detected_industry") or "",
         "queries": search_cfg.get("linkedin_boolean_queries") or [],
         "xray_queries": search_cfg.get("xray_queries") or [],
+        "georgian_portal_urls": ge_links,
     }
 
 

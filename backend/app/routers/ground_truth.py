@@ -1191,6 +1191,107 @@ def optimize_linkedin_profile(
     else:
         lang = recommended_lang
 
+    def _build_default_visibility_checklist(out_lang: str, has_li_url: bool) -> List[Dict[str, str]]:
+        if out_lang == "ka":
+            return [
+                {
+                    "category": "Location & Open-to-Work",
+                    "title": "მიუთითეთ თბილისი + Open to Work (დისტანციური EU/EMEA/US)",
+                    "detail": "პროფილში დატოვეთ Tbilisi, Georgia, ხოლო Open to Work-ში დაამატეთ: European Union, EMEA, Remote (Worldwide) და Tbilisi.",
+                },
+                {
+                    "category": "Contract & Work Modes",
+                    "title": "მონიშნეთ Full-Time, Contract და Part-Time",
+                    "detail": "LinkedIn Job Preferences-ში ჩართეთ Full-time + Contract + Part-time, რათა გამოჩნდეთ EU/US B2B და ფრილანს ძიებებში.",
+                },
+                {
+                    "category": "Headline & Custom URL",
+                    "title": "გამოიყენეთ სუფთა LinkedIn URL და ორენოვანი საკვანძო სიტყვები" + ("" if has_li_url else " (URL ჯერ არ არის პროფილში)"),
+                    "detail": "დააყენეთ linkedin.com/in/saxeli-gvari და სათაურში ჩასვით პოზიცია + 3-4 მთავარი უნარი + Remote / B2B.",
+                },
+                {
+                    "category": "Featured Section",
+                    "title": "დაამატეთ 2-3 რეალური პროექტი ან პორტფოლიო Featured სექციაში",
+                    "detail": "ატვირთეთ თქვენი CV (EN), GitHub/პორტფოლიო ან ქეის-სთადი, რომ რეკრუტერმა 10 წამში ნახოს შედეგები.",
+                },
+                {
+                    "category": "B2B & Timezone Readiness",
+                    "title": "About-ში მკაფიოდ მიუთითეთ UTC+4 (EU/US overlap) და B2B მზადყოფნა",
+                    "detail": "უცხოელ რეკრუტერებს უმარტივებს გადაწყვეტილებას, როცა ხედავენ Independent Contractor / B2B (IE 1% / Deel / EOR) მზადყოფნას.",
+                },
+            ]
+        return [
+            {
+                "category": "Location & Open-to-Work",
+                "title": "Keep Tbilisi, Georgia + Enable Open-to-Work for EU, EMEA & Worldwide Remote",
+                "detail": "Set your profile location to Tbilisi, Georgia, and add European Union, EMEA, United States (Remote), and Tbilisi under Open-to-Work preferences.",
+            },
+            {
+                "category": "Contract & Work Modes",
+                "title": "Enable Full-Time, Contract (B2B) & Part-Time",
+                "detail": "In LinkedIn Job Preferences, select Full-time, Contract, and Part-time so recruiters filtering for B2B / Independent Contractor / flexible roles find you.",
+            },
+            {
+                "category": "Headline & Custom URL",
+                "title": "Set a Clean Custom LinkedIn URL & Front-Load Role Keywords" + ("" if has_li_url else " (Missing in Profile Vault)"),
+                "detail": "Claim linkedin.com/in/firstname-lastname and put your target role + 3-4 verified core tools + Remote/B2B in the first 120 characters of your headline.",
+            },
+            {
+                "category": "Featured Section",
+                "title": "Pin 2–3 Verified Proof Points in Featured",
+                "detail": "Pin your tailored English CV PDF, portfolio/GitHub repo, or a concise case study so hiring managers verify real work in under 15 seconds.",
+            },
+            {
+                "category": "B2B & Timezone Readiness",
+                "title": "Signal UTC+4 Overlap & Smooth B2B / EOR Onboarding",
+                "detail": "Explicitly note Georgia (UTC+4) overlap with EU/UK/US East hours and readiness for Independent Contractor / B2B invoicing or EOR (Deel / Remote.com).",
+            },
+        ]
+
+    def _build_default_bullet_upgrades(out_lang: str) -> List[Dict[str, Any]]:
+        upgrades: List[Dict[str, Any]] = []
+        for w in work_history[:4]:
+            if not isinstance(w, dict):
+                continue
+            comp = str(w.get("company") or "Organization").strip()
+            r_title = str(w.get("role") or w.get("title") or target_role).strip()
+            raw_b = [str(b).strip() for b in (w.get("highlights") or w.get("bullets") or []) if str(b or "").strip()]
+            upgraded = []
+            for b in raw_b[:4]:
+                clean_b = re.sub(r"^[-•*]\s*", "", b).strip()
+                if clean_b:
+                    upgraded.append(clean_b if clean_b.endswith(".") else f"{clean_b}.")
+            if not upgraded:
+                upgraded = [
+                    (
+                        f"ასრულებდა „{r_title}“ პოზიციის ძირითად ამოცანებს ({', '.join(skills[:3]) or target_role})."
+                        if out_lang == "ka"
+                        else f"Executed core {r_title} responsibilities applying {', '.join(skills[:3]) or target_role}."
+                    )
+                ]
+            upgrades.append({
+                "company": comp,
+                "role": r_title,
+                "original_bullets": raw_b[:4],
+                "upgraded_bullets": upgraded,
+            })
+        return upgrades
+
+    def _build_default_skills_gap(top_sk: List[str]) -> Dict[str, List[str]]:
+        priority_pin = top_sk[:3]
+        market_kw = ["Remote Collaboration", "B2B / Contractor", "Cross-Border Delivery"]
+        if is_it_profile:
+            market_kw = ["Remote (EU/EMEA)", "Agile / CI-CD", "Technical Documentation", "B2B / Independent Contractor"]
+        elif lang == "ka":
+            market_kw = ["დისტანციური თანამშრომლობა", "ანალიტიკური ანგარიშგება", "საერთაშორისო პროექტები", "B2B კონტრაქტი"]
+        gap_recs = [kw for kw in market_kw if kw.lower() not in {s.lower() for s in top_sk}]
+        return {
+            "priority_to_pin": priority_pin,
+            "recommended_keywords_to_highlight": gap_recs[:6],
+        }
+
+    has_li_url = bool(str((cand.get("links") or {}).get("linkedin") or "").strip())
+
     if gemini_service.is_available:
         try:
             profile_payload = json.dumps(
@@ -1201,6 +1302,7 @@ def optimize_linkedin_profile(
                     "work_history": work_history[:5],
                     "education": education[:4],
                     "projects": projects[:5],
+                    "preferences": gt.get("preferences") or {},
                 },
                 ensure_ascii=False,
             )
@@ -1228,10 +1330,10 @@ def optimize_linkedin_profile(
             if isinstance(parsed, dict) and parsed.get("headlines") and parsed.get("about_section"):
                 raw_hl = parsed.get("headlines")
                 if isinstance(raw_hl, dict):
-                    hl_list = [str(v).strip() for v in raw_hl.values() if str(v or "").strip()][:3]
+                    hl_list = [str(v).strip() for v in raw_hl.values() if str(v or "").strip()][:5]
                     hl_by_angle = {str(k): str(v).strip() for k, v in raw_hl.items() if str(v or "").strip()}
                 elif isinstance(raw_hl, list):
-                    hl_list = [str(v).strip() for v in raw_hl if str(v or "").strip()][:3]
+                    hl_list = [str(v).strip() for v in raw_hl if str(v or "").strip()][:5]
                     hl_by_angle = {}
                 else:
                     hl_list = []
@@ -1246,6 +1348,36 @@ def optimize_linkedin_profile(
                                 "skills_used": [str(x).strip() for x in (fp.get("skills_used") or skills[:3])[:4] if str(x).strip()],
                             })
                     top_15 = [str(s).strip() for s in (parsed.get("top_15_skills") or skills[:15])[:15] if str(s).strip()]
+                    raw_upgrades = parsed.get("experience_bullet_upgrades") or []
+                    norm_upgrades = [
+                        {
+                            "company": str(u.get("company") or "Organization").strip(),
+                            "role": str(u.get("role") or target_role).strip(),
+                            "upgraded_bullets": [str(b).strip() for b in (u.get("upgraded_bullets") or []) if str(b or "").strip()][:4],
+                        }
+                        for u in raw_upgrades
+                        if isinstance(u, dict) and (u.get("upgraded_bullets") or [])
+                    ] or _build_default_bullet_upgrades(lang)
+                    raw_gap_obj = parsed.get("skills_gap_list")
+                    raw_gap: Dict[str, Any] = raw_gap_obj if isinstance(raw_gap_obj, dict) else {}
+                    skills_gap = {
+                        "priority_to_pin": [str(x).strip() for x in (raw_gap.get("priority_to_pin") or top_15[:3]) if str(x).strip()][:5],
+                        "recommended_keywords_to_highlight": [
+                            str(x).strip()
+                            for x in (raw_gap.get("recommended_keywords_to_highlight") or _build_default_skills_gap(top_15)["recommended_keywords_to_highlight"])
+                            if str(x).strip()
+                        ][:8],
+                    }
+                    raw_chk = parsed.get("visibility_checklist") or []
+                    vis_checklist = [
+                        {
+                            "category": str(c.get("category") or "Profile").strip(),
+                            "title": str(c.get("title") or "").strip(),
+                            "detail": str(c.get("detail") or "").strip(),
+                        }
+                        for c in raw_chk
+                        if isinstance(c, dict) and str(c.get("title") or "").strip()
+                    ][:6] or _build_default_visibility_checklist(lang, has_li_url)
                     return {
                         "language": lang,
                         "recommended_language": recommended_lang,
@@ -1254,9 +1386,12 @@ def optimize_linkedin_profile(
                         "headlines": hl_list,
                         "headlines_by_angle": hl_by_angle,
                         "about_section": str(parsed.get("about_section") or "").strip(),
+                        "experience_bullet_upgrades": norm_upgrades,
                         "featured_projects": norm_proj,
                         "top_15_skills": top_15 or skills[:15],
-                        "bilingual_keywords": list(dict.fromkeys([target_role, *top_15[:10], "Tbilisi", "Georgia"])),
+                        "skills_gap_list": skills_gap,
+                        "visibility_checklist": vis_checklist,
+                        "bilingual_keywords": list(dict.fromkeys([target_role, *top_15[:10], "Tbilisi", "Georgia", "Remote", "B2B"])),
                         "engine": f"gemini:{gemini_service.model_name}",
                     }
         except Exception as exc:
@@ -1271,33 +1406,37 @@ def optimize_linkedin_profile(
     exp_companies = [str(w.get("company") or "").strip() for w in work_history[:3] if w.get("company")]
 
     if lang == "ka":
-        headlines = [
-            f"{target_role} | {top_three}"[:215],
-            f"{target_role} • პრაქტიკული გამოცდილება: {', '.join(top_skills[:4]) or target_role}"[:215],
-            f"{target_role} | {edu_line or 'შედეგზე ორიენტირებული სპეციალისტი'}"[:215],
-        ]
+        headlines_by_angle = {
+            "local_georgia": f"{target_role} | {top_three} | თბილისი, საქართველო"[:215],
+            "remote_eu_emea": f"{target_role} | {top_three} | Remote EU / EMEA (UTC+4)"[:215],
+            "remote_us_global_b2b": f"{target_role} | {', '.join(top_skills[:4]) or target_role} | Global Remote B2B / Contractor"[:215],
+            "part_time_or_pivot": f"{target_role} • Part-Time / პროექტული | {edu_line or top_three}"[:215],
+        }
+        headlines = list(headlines_by_angle.values())
         about = (
-            f"ვარ {full_name}, {target_role} მიმართულების სპეციალისტი. "
-            f"ჩემი მთავარი კომპეტენციები მოიცავს: {', '.join(top_skills[:8]) or target_role}. "
+            f"ვარ {full_name}, {target_role} მიმართულების სპეციალისტი (თბილისი, UTC+4). "
+            f"ჩემი ვერიფიცირებული კომპეტენციები მოიცავს: {', '.join(top_skills[:8]) or target_role}. "
             + (f"პრაქტიკული გამოცდილება მიღებული მაქვს კომპანიებში: {', '.join(exp_companies)}. " if exp_companies else "")
             + (f"აკადემიური განათლება: {edu_line}. " if edu_line else "")
-            + "ღია ვარ ახალი კარიერული შესაძლებლობებისა და პროფესიული თანამშრომლობისთვის."
+            + "ღია ვარ როგორც თბილისში (ოფისი/ჰიბრიდული), ისე საერთაშორისო დისტანციური (EU / EMEA / US B2B კონტრაქტორი, სრული და ნახევარი განაკვეთი) თანამშრომლობისთვის."
         )
-        bilingual_kw = list(dict.fromkeys([target_role, *top_skills[:10], "Tbilisi", "Georgia", "თბილისი"]))
+        bilingual_kw = list(dict.fromkeys([target_role, *top_skills[:10], "Tbilisi", "Georgia", "თბილისი", "Remote B2B"]))
     else:
-        headlines = [
-            f"{target_role} | {top_three}"[:215],
-            f"{target_role} focused on {', '.join(top_skills[:4]) or 'measurable impact'}"[:215],
-            f"{target_role} | {edu_line or 'Data-Driven Problem Solver'}"[:215],
-        ]
+        headlines_by_angle = {
+            "local_georgia": f"{target_role} | {top_three} | Tbilisi, Georgia (Onsite / Hybrid)"[:215],
+            "remote_eu_emea": f"{target_role} | {top_three} | Remote EU & EMEA (UTC+4)"[:215],
+            "remote_us_global_b2b": f"{target_role} | {', '.join(top_skills[:4]) or target_role} | Remote Independent Contractor / B2B (US & Global)"[:215],
+            "part_time_or_pivot": f"{target_role} | Part-Time / Consulting | {edu_line or top_three}"[:215],
+        }
+        headlines = list(headlines_by_angle.values())
         about = (
-            f"I am {full_name}, focused on {target_role} roles where I can apply verified strengths in "
+            f"I am {full_name}, focused on {target_role} roles where I apply verified strengths in "
             f"{', '.join(top_skills[:8]) or target_role}. "
             + (f"Hands-on track record across {', '.join(exp_companies)}. " if exp_companies else "")
             + (f"Academic foundation: {edu_line}. " if edu_line else "")
-            + "Open to connecting with hiring managers and teams building high-impact products."
+            + "Based in Tbilisi, Georgia (UTC+4) with smooth overlap across European and US East hours — open to local Tbilisi roles as well as EU/EMEA/US Remote Full-Time, Part-Time, and Independent Contractor (B2B / EOR) engagements."
         )
-        bilingual_kw = list(dict.fromkeys([target_role, *top_skills[:10], "Remote", "Georgia", "Tbilisi"]))
+        bilingual_kw = list(dict.fromkeys([target_role, *top_skills[:10], "Remote", "Georgia", "Tbilisi", "B2B", "EMEA"]))
 
     featured_projects = []
     for p in projects[:3]:
@@ -1309,7 +1448,7 @@ def optimize_linkedin_profile(
             })
     if not featured_projects and work_history:
         for w in work_history[:2]:
-            bullets = w.get("bullets") or []
+            bullets = w.get("bullets") or w.get("highlights") or []
             featured_projects.append({
                 "title": f"{w.get('role') or w.get('title') or target_role} @ {w.get('company') or 'Experience'}",
                 "description": str(bullets[0]) if bullets else f"Delivered key responsibilities in {w.get('role') or target_role}.",
@@ -1322,12 +1461,118 @@ def optimize_linkedin_profile(
         "is_it_profile": is_it_profile,
         "target_role": target_role,
         "headlines": headlines,
+        "headlines_by_angle": headlines_by_angle,
         "about_section": about,
+        "experience_bullet_upgrades": _build_default_bullet_upgrades(lang),
         "featured_projects": featured_projects,
         "top_15_skills": top_skills,
+        "skills_gap_list": _build_default_skills_gap(top_skills),
+        "visibility_checklist": _build_default_visibility_checklist(lang, has_li_url),
         "bilingual_keywords": bilingual_kw,
         "engine": "deterministic_linkedin_optimizer",
     }
+
+
+class LinkedInExportRequest(BaseModel):
+    format: str = Field(default="md", pattern="^(md|docx)$")
+    optimization: Dict[str, Any]
+
+
+@router.post("/profile/optimize-linkedin/export")
+def export_linkedin_optimization(
+    req: LinkedInExportRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Exports a generated LinkedIn optimization pack cleanly to Markdown (.md) or Word (.docx)."""
+    from fastapi import Response
+    import io
+
+    del current_user
+    opt = req.optimization or {}
+    lang = str(opt.get("language") or "en")
+    role = str(opt.get("target_role") or "Profile").strip()
+    headlines = [str(h) for h in (opt.get("headlines") or []) if str(h).strip()]
+    about = str(opt.get("about_section") or "").strip()
+    upgrades = [u for u in (opt.get("experience_bullet_upgrades") or []) if isinstance(u, dict)]
+    top_skills = [str(s) for s in (opt.get("top_15_skills") or []) if str(s).strip()]
+    gap_obj = opt.get("skills_gap_list")
+    gap: Dict[str, Any] = gap_obj if isinstance(gap_obj, dict) else {}
+    checklist = [c for c in (opt.get("visibility_checklist") or []) if isinstance(c, dict)]
+
+    md_lines = [
+        f"# LinkedIn Profile Optimization — {role} ({lang.upper()})",
+        "",
+        "## Recruiter-Optimized Headlines",
+        *[f"- {h}" for h in headlines],
+        "",
+        "## About Section",
+        about,
+        "",
+        "## Experience Bullet Upgrades",
+    ]
+    for u in upgrades:
+        md_lines.append(f"### {u.get('role', '')} @ {u.get('company', '')}")
+        for b in u.get("upgraded_bullets") or []:
+            md_lines.append(f"- {b}")
+        md_lines.append("")
+    md_lines.extend([
+        "## Top 15 Skills",
+        ", ".join(top_skills),
+        "",
+        "## Skills & Keyword Priorities",
+        f"- **Pin Top 3:** {', '.join(gap.get('priority_to_pin') or [])}",
+        f"- **Keywords to Highlight:** {', '.join(gap.get('recommended_keywords_to_highlight') or [])}",
+        "",
+        "## Visibility & Open-to-Work Checklist",
+        *[f"- [ ] **{c.get('title', '')}** ({c.get('category', '')}): {c.get('detail', '')}" for c in checklist],
+    ])
+    md_content = "\n".join(md_lines).strip() + "\n"
+
+    if req.format == "md":
+        return Response(
+            content=md_content.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="LinkedIn_Optimization_{lang}.md"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    from docx import Document
+
+    doc = Document()
+    font_name = "Sylfaen" if lang == "ka" else "Calibri"
+    doc.styles["Normal"].font.name = font_name
+    doc.add_heading(f"LinkedIn Profile Optimization — {role}", level=1)
+    doc.add_heading("Recruiter-Optimized Headlines", level=2)
+    for h in headlines:
+        doc.add_paragraph(h, style="List Bullet")
+    doc.add_heading("About Section", level=2)
+    doc.add_paragraph(about)
+    if upgrades:
+        doc.add_heading("Experience Bullet Upgrades", level=2)
+        for u in upgrades:
+            doc.add_heading(f"{u.get('role', '')} @ {u.get('company', '')}", level=3)
+            for b in u.get("upgraded_bullets") or []:
+                doc.add_paragraph(str(b), style="List Bullet")
+    doc.add_heading("Top 15 Skills & Keyword Priorities", level=2)
+    doc.add_paragraph(", ".join(top_skills))
+    if gap.get("recommended_keywords_to_highlight"):
+        doc.add_paragraph("Keywords to Highlight: " + ", ".join(str(k) for k in gap["recommended_keywords_to_highlight"]))
+    if checklist:
+        doc.add_heading("Profile Visibility & Open-to-Work Checklist", level=2)
+        for c in checklist:
+            doc.add_paragraph(f"{c.get('title', '')} — {c.get('detail', '')}", style="List Bullet")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="LinkedIn_Optimization_{lang}.docx"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 class CVVersionAIOptimizeRequest(BaseModel):

@@ -290,11 +290,11 @@ def test_live_ats_match_scorer_ab_analytics_and_linkedin_optimizer():
     assert r_ab.status_code == 200
     assert len(r_ab.json()["variants"]) >= 1
 
-    # LinkedIn Optimizer EN + KA
+    # LinkedIn Optimizer EN + KA (4 market-tailored headlines: Georgia, EU/EMEA, US/Global B2B, Part-Time/Pivot)
     r_li_ka = client.post("/api/profile/optimize-linkedin", headers=headers, json={"target_role": "Business Analyst", "language": "ka"})
     assert r_li_ka.status_code == 200
     li_data = r_li_ka.json()
-    assert len(li_data["headlines"]) == 3
+    assert len(li_data["headlines"]) >= 4
     assert li_data["about_section"]
 
 

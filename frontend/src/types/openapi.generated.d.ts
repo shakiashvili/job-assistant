@@ -24,6 +24,7 @@ export type ApiEndpointPath =
   | '/api/applications/gmail/sync-suggestions'
   | '/api/applications/integrations/status'
   | '/api/applications/offer-compare'
+  | '/api/applications/prepare-interview-from-jd'
   | '/api/applications/weekly-os'
   | '/api/applications/weekly-os/goals'
   | '/api/applications/{app_id}'
@@ -109,6 +110,7 @@ export type ApiEndpointPath =
   | '/api/profile/import-preview'
   | '/api/profile/intelligence'
   | '/api/profile/optimize-linkedin'
+  | '/api/profile/optimize-linkedin/export'
   | '/api/profile/translate-ka'
   | '/api/profile/upload-skills'
   | '/api/resumes/export-letter'
@@ -606,6 +608,11 @@ export interface JobFeedbackRequest {
   note?: string | null;
 }
 
+export interface LinkedInExportRequest {
+  format?: string;
+  optimization: Record<string, unknown>;
+}
+
 export interface LinkedInOptimizeRequest {
   target_role?: string | null;
   language?: string | null;
@@ -754,6 +761,16 @@ export interface PrepareGmailDraftRequest {
   docx_filename?: string | null;
   salary_offered?: string | null;
   mark_applied?: boolean;
+}
+
+export interface PrepareInterviewFromJdRequest {
+  company: string;
+  role: string;
+  job_description?: string;
+  job_url?: string | null;
+  portal?: string;
+  round_type?: string;
+  language?: string;
 }
 
 export interface PrepareInterviewRequest {

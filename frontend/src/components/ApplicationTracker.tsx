@@ -41,6 +41,7 @@ import {
   createFollowUpDraft,
   downloadAuthorizedFile,
   generateCvEdition,
+  prepareInterviewFromJd,
 } from '../services/api';
 import { ApplicationItem, GoogleCalendarEventResponse, GoogleCalendarStatus } from '../types';
 import { InterviewPrepModal } from './InterviewPrepModal';
@@ -88,6 +89,13 @@ export const ApplicationTracker: React.FC = () => {
 
   // Modal states for Copilot, Assessments, Rejection, Offers, Email & Inline Delete Confirm
   const [prepModalApp, setPrepModalApp] = useState<ApplicationItem | null>(null);
+  const [quickJdPrepOpen, setQuickJdPrepOpen] = useState(false);
+  const [quickJdCompany, setQuickJdCompany] = useState('');
+  const [quickJdRole, setQuickJdRole] = useState('');
+  const [quickJdText, setQuickJdText] = useState('');
+  const [quickJdRound, setQuickJdRound] = useState('HR_SCREEN');
+  const [quickJdBusy, setQuickJdBusy] = useState(false);
+  const [quickJdErr, setQuickJdErr] = useState<string | null>(null);
   const [assessmentApp, setAssessmentApp] = useState<ApplicationItem | null>(null);
   const [rejectionApp, setRejectionApp] = useState<ApplicationItem | null>(null);
   const [offerApp, setOfferApp] = useState<ApplicationItem | null>(null);
@@ -526,6 +534,17 @@ export const ApplicationTracker: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setQuickJdErr(null);
+              setQuickJdPrepOpen(true);
+            }}
+            className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-200 bg-indigo-950/70 hover:bg-indigo-900/70 border border-indigo-700/60 transition-all"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+            <span>{lang === 'ka' ? 'ინტერვიუს მომზადება (JD)' : 'Interview Prep (Paste JD)'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setCompareOffersOpen(true)}
@@ -1279,6 +1298,118 @@ export const ApplicationTracker: React.FC = () => {
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setIsAddModalOpen(false)} className="px-4 py-2 rounded-lg text-slate-400 hover:text-white">Cancel</button>
                 <button type="submit" className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-500 text-white font-semibold">Save to Pipeline</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Interview Prep from Pasted JD Modal */}
+      {quickJdPrepOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-indigo-700/60 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-400" />
+                <span>{lang === 'ka' ? 'ინტერვიუს მომზადება ვაკანსიის ტექსტიდან' : 'Launch Interview Prep & Mock Coach from Pasted JD'}</span>
+              </h3>
+              <button type="button" onClick={() => setQuickJdPrepOpen(false)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {quickJdErr && (
+              <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-800 text-rose-200">{quickJdErr}</div>
+            )}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!quickJdCompany.trim() || !quickJdRole.trim()) return;
+                setQuickJdBusy(true);
+                setQuickJdErr(null);
+                try {
+                  const res = await prepareInterviewFromJd({
+                    company: quickJdCompany.trim(),
+                    role: quickJdRole.trim(),
+                    job_description: quickJdText.trim(),
+                    round_type: quickJdRound,
+                    language: lang,
+                  });
+                  await loadApps();
+                  setQuickJdPrepOpen(false);
+                  setPrepModalApp({
+                    id: res.application_id,
+                    company: res.company,
+                    role: res.role,
+                    portal: 'custom',
+                    url: '',
+                    status: 'HR Screening',
+                  });
+                  setQuickJdCompany('');
+                  setQuickJdRole('');
+                  setQuickJdText('');
+                } catch (err: any) {
+                  setQuickJdErr(err?.message || 'Failed to prepare interview pack');
+                } finally {
+                  setQuickJdBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'კომპანია' : 'Company'}</label>
+                  <input
+                    required
+                    value={quickJdCompany}
+                    onChange={(e) => setQuickJdCompany(e.target.value)}
+                    placeholder="e.g. CloudPay EU / TBC Bank"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'პოზიცია' : 'Target Role'}</label>
+                  <input
+                    required
+                    value={quickJdRole}
+                    onChange={(e) => setQuickJdRole(e.target.value)}
+                    placeholder="e.g. Backend Python Engineer"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'ინტერვიუს ეტაპი' : 'Interview Round'}</label>
+                <select
+                  value={quickJdRound}
+                  onChange={(e) => setQuickJdRound(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                >
+                  <option value="HR_SCREEN">{lang === 'ka' ? 'HR გასაუბრება (B2B / Remote / ანაზღაურება)' : 'HR Screening (Georgia Remote / B2B / Rates)'}</option>
+                  <option value="TECH_INTERVIEW">{lang === 'ka' ? 'ტექნიკური / პროფილური ინტერვიუ' : 'Technical / Domain Interview'}</option>
+                  <option value="ASSESSMENT_CASE">{lang === 'ka' ? 'დავალება / ქეის-ინტერვიუ' : 'Assessment / Case Study'}</option>
+                  <option value="CULTURAL_FIT">{lang === 'ka' ? 'გუნდთან შეხვედრა (STAR)' : 'Behavioral / Cultural Fit (STAR)'}</option>
+                  <option value="FINAL_ROUND">{lang === 'ka' ? 'ფინალური რაუნდი' : 'Final / Hiring Manager Round'}</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">{lang === 'ka' ? 'ვაკანსიის აღწერა (JD)' : 'Job Description (Paste full JD)'}</label>
+                <textarea
+                  rows={5}
+                  value={quickJdText}
+                  onChange={(e) => setQuickJdText(e.target.value)}
+                  placeholder={lang === 'ka' ? 'ჩასვით ვაკანსიის მოთხოვნები და პასუხისმგებლობები...' : 'Paste requirements, stack, remote/B2B expectations...'}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setQuickJdPrepOpen(false)} className="px-4 py-2 rounded-lg text-slate-400 hover:text-white">
+                  {lang === 'ka' ? 'გაუქმება' : 'Cancel'}
+                </button>
+                <button type="submit" disabled={quickJdBusy} className="px-5 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white font-semibold disabled:opacity-50">
+                  {quickJdBusy
+                    ? lang === 'ka' ? 'მზადდება...' : 'Preparing...'
+                    : lang === 'ka' ? 'ინტერვიუს პაკეტის შექმნა' : 'Generate Prep Pack & Coach'}
+                </button>
               </div>
             </form>
           </div>

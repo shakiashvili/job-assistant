@@ -32,8 +32,8 @@ class SearchQueryPackage(BaseModel):
 
 
 _LINKEDIN_REGIONS: List[Dict[str, str]] = [
-    {"region": "European Union", "geo_id": "91000000", "short": "EU"},
-    {"region": "EMEA", "geo_id": "91000007", "short": "EMEA"},
+    {"region": "European Union", "geo_id": "91000000", "short": "EU", "strategy": "eu_emea_remote", "f_wt": "2"},
+    {"region": "EMEA", "geo_id": "91000007", "short": "EMEA", "strategy": "eu_emea_remote", "f_wt": "2"},
 ]
 
 
@@ -152,6 +152,37 @@ def build_linkedin_boolean_searches(
 
     queries: List[Dict[str, Any]] = []
     urls: List[str] = []
+
+    # Strategy 1: Tbilisi / Georgia (Onsite, Hybrid & Local Remote — f_WT=1,2,3)
+    ge_bool = f"({role_bool}){not_clause}".strip()
+    ge_params = (
+        f"keywords={quote_plus(ge_bool)}"
+        f"&location={quote_plus('Tbilisi, Georgia')}"
+        f"&geoId=106315325"
+        f"&f_WT=1,2,3"
+        f"&f_JT={quote_plus('F,C,P')}"
+        f"&f_E={quote_plus(f_e)}"
+        f"&sortBy=DD"
+    )
+    ge_url = f"https://www.linkedin.com/jobs/search/?{ge_params}"
+    queries.append({
+        "id": "linkedin_georgia_local",
+        "strategy": "georgia_local",
+        "label": "LinkedIn Tbilisi / Georgia — Onsite, Hybrid & Local Remote",
+        "region": "Tbilisi, Georgia",
+        "geo_id": "106315325",
+        "employment_types": ["FULL_TIME", "CONTRACT_B2B", "PART_TIME"],
+        "f_jt": "F,C,P",
+        "f_wt": "1,2,3",
+        "experience_filter": f_e,
+        "experience_label": exp_label,
+        "boolean_query": ge_bool,
+        "search_url": ge_url,
+        "guest_api_url": f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{ge_params}&start=0",
+    })
+    urls.append(ge_url)
+
+    # Strategy 2 & 4: EU / EMEA Remote (B2B/Contractor, Part-Time, Full-Time)
     for reg in _LINKEDIN_REGIONS:
         for var in employment_variants:
             bool_q = f"({role_bool}) {var['bool_suffix']}{not_clause}".strip()
@@ -166,8 +197,10 @@ def build_linkedin_boolean_searches(
             )
             search_url = f"https://www.linkedin.com/jobs/search/?{params}"
             guest_api_url = f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{params}&start=0"
+            strat = "part_time_freelance" if var["key"] == "part_time" else "eu_emea_remote"
             queries.append({
                 "id": f"linkedin_{reg['short'].lower()}_{var['key']}",
+                "strategy": strat,
                 "label": f"LinkedIn {reg['short']} — {var['title_suffix']}",
                 "region": reg["region"],
                 "geo_id": reg["geo_id"],
@@ -181,6 +214,67 @@ def build_linkedin_boolean_searches(
                 "guest_api_url": guest_api_url,
             })
             urls.append(search_url)
+
+    # Strategy 3: Remote US / Global B2B & Independent Contractor (Worldwide geoId=92000000)
+    us_b2b_bool = (
+        f'({role_bool}) AND ("B2B" OR "Independent Contractor" OR "Contract" OR "Deel" OR "EOR") '
+        f'AND ("Worldwide" OR "Remote" OR "EMEA"){not_clause}'
+    ).strip()
+    us_b2b_params = (
+        f"keywords={quote_plus(us_b2b_bool)}"
+        f"&location={quote_plus('Worldwide')}"
+        f"&geoId=92000000"
+        f"&f_WT=2"
+        f"&f_JT=C"
+        f"&f_E={quote_plus(f_e)}"
+        f"&sortBy=DD"
+    )
+    us_b2b_url = f"https://www.linkedin.com/jobs/search/?{us_b2b_params}"
+    queries.append({
+        "id": "linkedin_us_global_b2b",
+        "strategy": "us_global_b2b",
+        "label": "LinkedIn US / Global — Remote B2B, Independent Contractor & EOR/Deel",
+        "region": "Worldwide / US Remote B2B",
+        "geo_id": "92000000",
+        "employment_types": ["CONTRACT_B2B", "FREELANCE"],
+        "f_jt": "C",
+        "f_wt": "2",
+        "experience_filter": f_e,
+        "experience_label": exp_label,
+        "boolean_query": us_b2b_bool,
+        "search_url": us_b2b_url,
+        "guest_api_url": f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{us_b2b_params}&start=0",
+    })
+    urls.append(us_b2b_url)
+
+    # Strategy 4 (Global): Part-Time & Freelance Remote
+    pt_global_bool = f'({role_bool}) AND ("Part-time" OR "Part time" OR "Freelance" OR "Contract") AND "Remote"{not_clause}'.strip()
+    pt_global_params = (
+        f"keywords={quote_plus(pt_global_bool)}"
+        f"&location={quote_plus('Worldwide')}"
+        f"&geoId=92000000"
+        f"&f_WT=2"
+        f"&f_JT={quote_plus('P,C')}"
+        f"&f_E={quote_plus(f_e)}"
+        f"&sortBy=DD"
+    )
+    pt_global_url = f"https://www.linkedin.com/jobs/search/?{pt_global_params}"
+    queries.append({
+        "id": "linkedin_global_part_time_freelance",
+        "strategy": "part_time_freelance",
+        "label": "LinkedIn Global — Part-Time & Freelance Remote",
+        "region": "Worldwide Remote",
+        "geo_id": "92000000",
+        "employment_types": ["PART_TIME", "FREELANCE"],
+        "f_jt": "P,C",
+        "f_wt": "2",
+        "experience_filter": f_e,
+        "experience_label": exp_label,
+        "boolean_query": pt_global_bool,
+        "search_url": pt_global_url,
+        "guest_api_url": f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{pt_global_params}&start=0",
+    })
+    urls.append(pt_global_url)
 
     return queries, urls
 
@@ -221,31 +315,48 @@ def build_xray_search_queries(
 
     targets = [
         (
+            "xray_linkedin_georgia_local",
+            "georgia_local",
+            "X-Ray: LinkedIn Jobs — Tbilisi / Georgia (Onsite, Hybrid & Remote)",
+            'site:linkedin.com/jobs/view ({roles}) ("Tbilisi" OR "Georgia") ("onsite" OR "hybrid" OR "remote"){neg}',
+        ),
+        (
             "xray_linkedin_remote_b2b",
-            "X-Ray: LinkedIn Jobs (Remote / B2B / Contractor)",
-            'site:linkedin.com/jobs/view ({roles}) ("remote" OR "EMEA" OR "Europe") ("B2B" OR "contractor" OR "contract" OR "part-time"){neg}',
+            "eu_emea_remote",
+            "X-Ray: LinkedIn Jobs — Remote EU / EMEA (Work from Georgia)",
+            'site:linkedin.com/jobs/view ({roles}) ("remote" OR "EMEA" OR "Europe") ("B2B" OR "contractor" OR "contract" OR "full-time"){neg}',
         ),
         (
             "xray_greenhouse_remote",
-            "X-Ray: Greenhouse ATS Boards (Remote)",
-            'site:boards.greenhouse.io ({roles}) ("remote" OR "EMEA" OR "worldwide"){neg}',
+            "eu_emea_remote",
+            "X-Ray: Greenhouse ATS Boards (Remote EU / EMEA)",
+            'site:boards.greenhouse.io ({roles}) ("remote" OR "EMEA" OR "Europe" OR "worldwide"){neg}',
         ),
         (
             "xray_lever_remote",
-            "X-Ray: Lever ATS Boards (Remote)",
-            'site:jobs.lever.co ({roles}) ("remote" OR "EMEA" OR "contractor"){neg}',
+            "us_global_b2b",
+            "X-Ray: Lever ATS Boards (US / Global B2B & Contractor)",
+            'site:jobs.lever.co ({roles}) ("remote" OR "worldwide" OR "EMEA") ("B2B" OR "Independent Contractor" OR "contractor" OR "Deel" OR "EOR"){neg}',
         ),
         (
             "xray_ashby_remote",
-            "X-Ray: Ashby ATS Boards (Remote)",
-            'site:jobs.ashbyhq.com ({roles}) ("remote" OR "EMEA" OR "worldwide"){neg}',
+            "us_global_b2b",
+            "X-Ray: Ashby ATS Boards (US / Global Remote B2B)",
+            'site:jobs.ashbyhq.com ({roles}) ("remote" OR "worldwide" OR "EMEA") ("contractor" OR "B2B" OR "EOR" OR "Deel"){neg}',
+        ),
+        (
+            "xray_part_time_freelance",
+            "part_time_freelance",
+            "X-Ray: LinkedIn & ATS — Part-Time / Freelance Remote",
+            '(site:linkedin.com/jobs/view OR site:boards.greenhouse.io OR site:jobs.lever.co) ({roles}) ("part-time" OR "part time" OR "freelance" OR "contract") "remote"{neg}',
         ),
     ]
     out: List[Dict[str, Any]] = []
-    for qid, label, tmpl in targets:
+    for qid, strat, label, tmpl in targets:
         q_str = tmpl.format(roles=role_clause, neg=neg_clause).strip()
         out.append({
             "id": qid,
+            "strategy": strat,
             "label": label,
             "xray_query": q_str,
             "search_url": f"https://www.google.com/search?q={quote_plus(q_str)}",

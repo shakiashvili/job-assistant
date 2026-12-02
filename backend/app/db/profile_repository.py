@@ -98,6 +98,23 @@ def is_corrupted_education_entry(entry: Any) -> bool:
     return False
 
 
+def _dedupe_soft_skills(items: List[Any]) -> List[str]:
+    """Deduplicates soft-skill phrases without stripping valid words like 'Remote' or multi-word phrases."""
+    seen: set[str] = set()
+    cleaned: List[str] = []
+    for raw_s in (items or []):
+        s_val = re.sub(r"[*_`~]+", "", str(raw_s or "")).strip("•·–—-.,:;()[]{}\uf0b7 ").strip()
+        if not s_val or len(s_val) < 2 or len(s_val) > 64 or "http" in s_val.lower() or "@" in s_val:
+            continue
+        if _AI_META_PROSE_RE.search(s_val):
+            continue
+        key_s = s_val.lower()
+        if key_s not in seen:
+            seen.add(key_s)
+            cleaned.append(s_val)
+    return cleaned
+
+
 def filter_spoken_language_entries(items: List[Any]) -> List[Dict[str, str]]:
     """Keeps strictly human spoken languages (rejecting TypeScript/Python/SQL/CSS/XPath)."""
     result: List[Dict[str, str]] = []
@@ -610,7 +627,40 @@ class ProfileRepository:
         raw_core = skills.get("core") or ps.get("all_skills") or []
         skills["core"] = dedupe_skills_case_insensitive([str(x) for x in raw_core])
         skills["secondary"] = dedupe_skills_case_insensitive([str(x) for x in (skills.get("secondary") or [])])
+        raw_soft = skills.get("soft") if isinstance(skills.get("soft"), list) else (ps.get("soft_skills") or [])
+        skills["soft"] = _dedupe_soft_skills(raw_soft)
         data["skills"] = skills
+
+        prefs = dict(data.get("preferences") or {})
+        if not prefs.get("target_roles"):
+            prefs["target_roles"] = list(
+                dict.fromkeys(
+                    [
+                        str(r).strip()
+                        for r in (
+                            ps.get("target_roles")
+                            or ([ps.get("primary_role")] if ps.get("primary_role") else [])
+                            + list(ps.get("adjacent_roles") or [])[:3]
+                        )
+                        if str(r or "").strip()
+                    ]
+                )
+            )
+        if not prefs.get("target_markets"):
+            prefs["target_markets"] = list(ps.get("target_markets") or prefs.get("work_modes") or [])
+        if not prefs.get("employment_types"):
+            prefs["employment_types"] = list(ps.get("employment_types") or [])
+        if not prefs.get("seniority_level") and ps.get("seniority_level"):
+            prefs["seniority_level"] = str(ps.get("seniority_level"))
+        if prefs.get("years_of_experience") is None and (profile.experience_years is not None or ps.get("years_of_experience") is not None):
+            prefs["years_of_experience"] = profile.experience_years if profile.experience_years is not None else ps.get("years_of_experience")
+        if not prefs.get("search_queries_en") and ps.get("search_queries_en"):
+            prefs["search_queries_en"] = list(ps.get("search_queries_en") or [])
+        if not prefs.get("search_queries_ka") and ps.get("search_queries_ka"):
+            prefs["search_queries_ka"] = list(ps.get("search_queries_ka") or [])
+        if not prefs.get("negative_keywords") and ps.get("negative_keywords"):
+            prefs["negative_keywords"] = list(ps.get("negative_keywords") or [])
+        data["preferences"] = prefs
 
         wh = data.get("work_history")
         if not isinstance(wh, list) or not wh:
@@ -833,6 +883,35 @@ class ProfileRepository:
                 save_copy["skills"]["core"] = cleaned_core
                 taxonomy["all_skills"] = cleaned_core
                 taxonomy["verified_skills"] = cleaned_core
+            if isinstance(save_copy.get("skills"), dict) and isinstance(save_copy["skills"].get("soft"), list):
+                cleaned_soft = _dedupe_soft_skills(save_copy["skills"]["soft"])
+                save_copy["skills"]["soft"] = cleaned_soft
+                taxonomy["soft_skills"] = cleaned_soft
+            prefs_in = save_copy.get("preferences")
+            if isinstance(prefs_in, dict):
+                if isinstance(prefs_in.get("target_roles"), list):
+                    tr_clean = [str(x).strip() for x in prefs_in["target_roles"] if str(x).strip()]
+                    taxonomy["target_roles"] = tr_clean
+                    if tr_clean and not taxonomy.get("primary_role"):
+                        taxonomy["primary_role"] = tr_clean[0]
+                    if len(tr_clean) > 1:
+                        taxonomy["adjacent_roles"] = tr_clean[1:5]
+                if isinstance(prefs_in.get("target_markets"), list):
+                    taxonomy["target_markets"] = [str(x).strip() for x in prefs_in["target_markets"] if str(x).strip()]
+                if isinstance(prefs_in.get("employment_types"), list):
+                    taxonomy["employment_types"] = [str(x).strip() for x in prefs_in["employment_types"] if str(x).strip()]
+                if prefs_in.get("seniority_level"):
+                    taxonomy["seniority_level"] = str(prefs_in["seniority_level"]).strip().upper()
+                if prefs_in.get("years_of_experience") is not None and str(prefs_in.get("years_of_experience")).strip() != "":
+                    try:
+                        y_val = max(0.0, min(40.0, float(prefs_in["years_of_experience"])))
+                        taxonomy["years_of_experience"] = y_val
+                        profile.experience_years = y_val
+                    except (TypeError, ValueError):
+                        pass
+                for q_key in ("search_queries_en", "search_queries_ka", "negative_keywords"):
+                    if isinstance(prefs_in.get(q_key), list):
+                        taxonomy[q_key] = [str(x).strip() for x in prefs_in[q_key] if str(x).strip()]
             for preserve_key in (
                 "user_uploaded",
                 "profile_status",
@@ -843,10 +922,19 @@ class ProfileRepository:
                 "courses_and_certifications",
                 "eligible_internships",
                 "target_industry",
+                "academic_industry",
                 "detected_industry",
                 "primary_role",
+                "target_roles",
                 "adjacent_roles",
                 "verified_skills",
+                "soft_skills",
+                "target_markets",
+                "employment_types",
+                "search_queries_en",
+                "search_queries_ka",
+                "negative_keywords",
+                "search_queries",
                 "max_allowed_years",
                 "target_seniority_label",
                 "seniority_level",
@@ -1007,6 +1095,23 @@ class ProfileRepository:
         li_m = re.search(r"https?://(?:www\.)?linkedin\.com/in/[^\s)]+", cleaned_md, re.I)
         if li_m:
             result["linkedin_url"] = li_m.group(0)
+        port_m = re.search(r"(?:Portfolio|Website|Web|Site|პორტფოლიო)\**\s*:\**\s*(https?://[^\s)]+)", cleaned_md, re.I)
+        if port_m:
+            result["portfolio_url"] = port_m.group(1)
+        else:
+            for url_m in re.finditer(r"https?://[^\s)<>\"]+", header_block, re.I):
+                u_val = url_m.group(0).rstrip(".,;")
+                if "linkedin.com" not in u_val.lower() and "github.com" not in u_val.lower():
+                    result["portfolio_url"] = u_val
+                    break
+        soft_m = re.search(r"(?:^|\n)##\s*Soft\s+Skills[^\n]*\n([\s\S]*?)(?=\n##\s|\Z)", cleaned_md, re.I)
+        if soft_m:
+            raw_soft_tokens = re.split(r"[,;\n•|]+", soft_m.group(1))
+            result["soft_skills"] = [
+                re.sub(r"^[-*•]\s*", "", tok).strip(" .")
+                for tok in raw_soft_tokens
+                if re.sub(r"^[-*•]\s*", "", tok).strip(" .") and len(tok.strip()) <= 50
+            ][:20]
 
         _PLAIN_SEC_RE = re.compile(
             r"^(?:core\s+competencies(?:\s*&\s*technical\s+skills)?|technical\s+skills(?:\s*&\s*stack)?|"

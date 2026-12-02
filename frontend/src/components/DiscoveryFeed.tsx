@@ -1638,28 +1638,60 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   </div>
                 )}
 
-                {(job.geo_eligibility || job.contract_mode) && (
-                  <div
-                    title={job.eligibility_note || ''}
-                    className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
-                      job.geo_eligibility === 'Georgia Local' || job.contract_mode === 'GE_LOCAL'
-                        ? 'bg-emerald-950/80 text-emerald-200 border-emerald-700/60'
-                        : job.geo_eligibility === 'Europe Remote'
-                        ? 'bg-sky-950/80 text-sky-200 border-sky-700/60'
-                        : job.contract_mode === 'REMOTE_B2B' || job.geo_eligibility === 'Global Remote'
-                        ? 'bg-teal-950/80 text-teal-200 border-teal-700/60'
-                        : 'bg-amber-950/70 text-amber-200 border-amber-700/60'
-                    }`}
-                  >
-                    <span>
-                      {job.geo_eligibility === 'Georgia Local' || job.contract_mode === 'GE_LOCAL'
-                        ? isKa ? '🇬🇪 საქართველო (ადგილობრივი)' : 'Georgia Local'
-                        : job.geo_eligibility === 'Europe Remote'
-                        ? isKa ? '🇪🇺 ევროპა (დისტანციური B2B)' : 'Europe Remote'
-                        : job.contract_mode === 'REMOTE_B2B' || job.geo_eligibility === 'Global Remote'
-                        ? isKa ? '🌍 გლობალური დისტანციური (1% B2B)' : 'Global Remote (B2B)'
-                        : isKa ? '⚠ რეგიონული შეზღუდვა' : 'Region Check Needed'}
-                    </span>
+                {(job.geo_eligibility || job.contract_mode || (job as any).employment_type || (job as any).remote_type) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(job.geo_eligibility || job.contract_mode) && (() => {
+                      const remType = String((job as any).remote_type || '').toUpperCase();
+                      const isGe = job.geo_eligibility === 'Georgia Local' || job.contract_mode === 'GE_LOCAL';
+                      const isEu = job.geo_eligibility === 'Europe Remote';
+                      const isGlobalB2b = job.contract_mode === 'REMOTE_B2B' || job.geo_eligibility === 'Global Remote';
+                      const geoLabel = isGe
+                        ? remType === 'HYBRID'
+                          ? isKa ? '🇬🇪 საქართველო (ჰიბრიდული)' : 'Georgia Hybrid'
+                          : remType === 'REMOTE' || job.is_remote
+                          ? isKa ? '🇬🇪 დისტანციური (საქართველო)' : 'Remote (Georgia)'
+                          : isKa ? '🇬🇪 თბილისი / საქართველო (ოფისი)' : 'Tbilisi / Georgia Onsite'
+                        : isEu
+                        ? isKa ? '🇪🇺 დისტანციური (EU / EMEA)' : 'Remote (EU/EMEA)'
+                        : isGlobalB2b
+                        ? isKa ? '🌍 დისტანციური (US/Global B2B)' : 'Remote (US/Global B2B)'
+                        : isKa ? '⚠ რეგიონული შეზღუდვა' : 'Geo-Restricted';
+                      return (
+                        <div
+                          title={job.eligibility_note || ''}
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                            isGe
+                              ? 'bg-emerald-950/80 text-emerald-200 border-emerald-700/60'
+                              : isEu
+                              ? 'bg-sky-950/80 text-sky-200 border-sky-700/60'
+                              : isGlobalB2b
+                              ? 'bg-teal-950/80 text-teal-200 border-teal-700/60'
+                              : 'bg-rose-950/70 text-rose-200 border-rose-700/60'
+                          }`}
+                        >
+                          <span>{geoLabel}</span>
+                        </div>
+                      );
+                    })()}
+                    {((job as any).employment_type || job.b2b_ready) && (() => {
+                      const et = String((job as any).employment_type || (job.b2b_ready ? 'CONTRACT_B2B' : '')).toUpperCase();
+                      if (!et) return null;
+                      const etLabel =
+                        et === 'CONTRACT_B2B'
+                          ? isKa ? 'კონტრაქტორი / B2B' : 'Contractor / B2B'
+                          : et === 'PART_TIME'
+                          ? isKa ? 'ნახევარი განაკვეთი' : 'Part-Time'
+                          : et === 'FREELANCE'
+                          ? isKa ? 'ფრილანსი' : 'Freelance'
+                          : et === 'INTERNSHIP'
+                          ? isKa ? 'სტაჟირება' : 'Internship'
+                          : isKa ? 'სრული განაკვეთი' : 'Full-Time';
+                      return (
+                        <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-900 text-slate-200 border border-slate-700">
+                          {etLabel}
+                        </span>
+                      );
+                    })()}
                   </div>
                 )}
 

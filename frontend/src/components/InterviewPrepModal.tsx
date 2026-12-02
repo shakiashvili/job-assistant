@@ -508,25 +508,36 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                 {savedEval && (
                   <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">AI Interview Coach Feedback</span>
-                      <span className="font-mono font-bold text-emerald-300 text-sm">{savedEval.relevance_score}/100</span>
+                      <span className="font-bold text-white">
+                        {prepLang === 'ka' ? 'AI ინტერვიუ მწვრთნელის შეფასება' : 'AI Interview Coach Feedback'}
+                      </span>
+                      <div className="flex items-center gap-2 font-mono font-bold text-emerald-300 text-sm">
+                        <span>
+                          {((savedEval as any).score_out_of_10 ?? Math.max(1, Math.round((savedEval.relevance_score || 0) / 10 * 10) / 10))}/10
+                        </span>
+                        <span className="text-xs text-slate-400">({savedEval.relevance_score}/100)</span>
+                      </div>
                     </div>
 
-                    {savedEval.rubric_scores && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {[
-                          ['Accuracy', savedEval.rubric_scores.accuracy],
-                          ['STAR', savedEval.rubric_scores.star_structure],
-                          ['Clarity', savedEval.rubric_scores.clarity],
-                          ['Conciseness', savedEval.rubric_scores.conciseness],
-                        ].map(([lbl, val]) => (
-                          <div key={String(lbl)} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-center">
-                            <div className="text-[10px] uppercase text-slate-400">{lbl}</div>
-                            <div className="text-sm font-bold text-cyan-300">{val}/25</div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {savedEval.rubric_scores && (() => {
+                      const rs = savedEval.rubric_scores as Record<string, number | undefined>;
+                      const items: Array<[string, number]> = [
+                        [prepLang === 'ka' ? 'სიზუსტე' : 'Accuracy', rs.technical_accuracy ?? rs.accuracy ?? 0],
+                        ['STAR', rs.star_completeness ?? rs.star_structure ?? 0],
+                        [prepLang === 'ka' ? 'სიცხადე' : 'Clarity', rs.clarity ?? 0],
+                        [prepLang === 'ka' ? 'ლაკონურობა' : 'Conciseness', rs.conciseness ?? 0],
+                      ];
+                      return (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {items.map(([lbl, val]) => (
+                            <div key={String(lbl)} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-center">
+                              <div className="text-[10px] uppercase text-slate-400">{lbl}</div>
+                              <div className="text-sm font-bold text-cyan-300">{val}/100</div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
 
                     <div className="flex flex-wrap gap-2 text-[11px]">
                       {(['situation', 'task', 'action', 'result'] as const).map((k) => (
@@ -644,42 +655,72 @@ export const InterviewPrepModal: React.FC<InterviewPrepModalProps> = ({
                   <span>{t('interview.dossier')}</span>
                 </div>
                 <p className="text-slate-300 leading-relaxed">{brief.company_intel}</p>
-                {brief.company_dossier && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                    {brief.company_dossier.mission_and_model && (
-                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
-                        <div className="text-[10px] font-bold uppercase text-cyan-400 mb-0.5">Business Model & Mission</div>
-                        <div className="text-slate-300">{brief.company_dossier.mission_and_model}</div>
-                      </div>
-                    )}
-                    {brief.company_dossier.role_scope && (
-                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
-                        <div className="text-[10px] font-bold uppercase text-cyan-400 mb-0.5">Role Scope & Expectations</div>
-                        <div className="text-slate-300">{brief.company_dossier.role_scope}</div>
-                      </div>
-                    )}
-                    {brief.company_dossier.hiring_signals && brief.company_dossier.hiring_signals.length > 0 && (
-                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
-                        <div className="text-[10px] font-bold uppercase text-emerald-400 mb-1">Key Hiring Signals</div>
-                        <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
-                          {brief.company_dossier.hiring_signals.map((sig, i) => (
-                            <li key={i}>{toDisplayText(sig)}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {brief.company_dossier.red_flags_to_probe && brief.company_dossier.red_flags_to_probe.length > 0 && (
-                      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
-                        <div className="text-[10px] font-bold uppercase text-amber-400 mb-1">Areas to Clarify / Probe</div>
-                        <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
-                          {brief.company_dossier.red_flags_to_probe.map((rf, i) => (
-                            <li key={i}>{toDisplayText(rf)}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
+                {brief.company_dossier && (() => {
+                  const d = brief.company_dossier as Record<string, any>;
+                  const missionText = d.mission_and_model || d.business_model || d.company_history;
+                  const historyText = d.company_history && d.business_model ? d.company_history : null;
+                  const roleScopeText = d.role_scope;
+                  const roleExpList: unknown[] = Array.isArray(d.role_expectations) ? d.role_expectations : [];
+                  const hiringSignals: unknown[] = Array.isArray(d.hiring_signals) ? d.hiring_signals : [];
+                  const redFlags: unknown[] = Array.isArray(d.red_flags_to_probe)
+                    ? d.red_flags_to_probe
+                    : Array.isArray(d.red_flags_to_watch)
+                    ? d.red_flags_to_watch
+                    : [];
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      {missionText && (
+                        <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1">
+                          <div className="text-[10px] font-bold uppercase text-cyan-400">
+                            {prepLang === 'ka' ? 'ბიზნეს-მოდელი და პროფილი' : 'Business Model & Mission'}
+                          </div>
+                          {historyText && <div className="text-slate-300">{toDisplayText(historyText)}</div>}
+                          <div className="text-slate-300">{toDisplayText(missionText)}</div>
+                        </div>
+                      )}
+                      {(roleScopeText || roleExpList.length > 0) && (
+                        <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                          <div className="text-[10px] font-bold uppercase text-cyan-400 mb-1">
+                            {prepLang === 'ka' ? 'როლის მოლოდინები და პასუხისმგებლობები' : 'Role Scope & Expectations'}
+                          </div>
+                          {roleScopeText ? (
+                            <div className="text-slate-300">{toDisplayText(roleScopeText)}</div>
+                          ) : (
+                            <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                              {roleExpList.map((item, i) => (
+                                <li key={i}>{toDisplayText(item)}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                      {hiringSignals.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                          <div className="text-[10px] font-bold uppercase text-emerald-400 mb-1">
+                            {prepLang === 'ka' ? 'მთავარი შერჩევის სიგნალები' : 'Key Hiring Signals'}
+                          </div>
+                          <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                            {hiringSignals.map((sig, i) => (
+                              <li key={i}>{toDisplayText(sig)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {redFlags.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800">
+                          <div className="text-[10px] font-bold uppercase text-amber-400 mb-1">
+                            {prepLang === 'ka' ? 'დასაზუსტებელი საკითხები / რისკები' : 'Areas to Clarify / Watch Out For'}
+                          </div>
+                          <ul className="list-disc pl-4 text-slate-300 space-y-0.5">
+                            {redFlags.map((rf, i) => (
+                              <li key={i}>{toDisplayText(rf)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Vacancy-Specific Prep Plan */}

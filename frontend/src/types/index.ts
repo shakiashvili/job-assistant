@@ -34,6 +34,7 @@ export interface CandidateCompensation {
   expected_salary_eur: number;
   min_salary_eur: number;
   expected_salary_usd: number;
+  expected_salary_gel?: number;
   notice_period: string;
 }
 
@@ -103,15 +104,30 @@ export interface FAQItem {
 export interface CandidatePreferences {
   target_roles?: string[];
   target_industries?: string[];
+  target_markets?: string[];
   employment_types?: string[];
   work_modes?: string[];
+  seniority_level?: string;
+  years_of_experience?: number | null;
+  search_queries_en?: string[];
+  search_queries_ka?: string[];
+  negative_keywords?: string[];
   desired_salary_currency?: string;
   relocation_countries?: string[];
+}
+
+export interface MissingFieldItem {
+  field: string;
+  tab: 'personal' | 'auth' | 'skills' | 'history' | 'education' | string;
+  label_en: string;
+  label_ka: string;
+  severity: 'required' | 'recommended' | 'optional' | string;
 }
 
 export interface ProfileIntelligenceResponse {
   completeness_score: number;
   missing_fields: string[];
+  missing_field_items?: MissingFieldItem[];
   recommendations: string[];
   duplicate_skills: Array<{ canonical: string; variants: string[] }>;
   timeline_warnings: Array<{ section: string; severity: string; message: string }>;
@@ -167,6 +183,7 @@ export interface GroundTruth {
   skills: {
     core: string[];
     secondary: string[];
+    soft?: string[];
     by_category?: Record<string, string[]>;
     verifications?: SkillVerificationItem[];
   };
@@ -1042,9 +1059,25 @@ export interface LinkedInOptimizeResponse {
   is_it_profile?: boolean;
   target_role: string;
   headlines: string[];
+  headlines_by_angle?: Record<string, string>;
   about_section: string;
+  experience_bullet_upgrades?: Array<{
+    company: string;
+    role: string;
+    original_bullets?: string[];
+    upgraded_bullets: string[];
+  }>;
   featured_projects: Array<{ title: string; description: string; skills_used: string[] }>;
   top_15_skills: string[];
+  skills_gap_list?: {
+    priority_to_pin: string[];
+    recommended_keywords_to_highlight: string[];
+  };
+  visibility_checklist?: Array<{
+    category: string;
+    title: string;
+    detail: string;
+  }>;
   bilingual_keywords: string[];
   engine: string;
 }

@@ -10,7 +10,7 @@ import {
   ExternalLink,
   Download,
 } from 'lucide-react';
-import { dispatchApplicationEmail, fetchGoogleLoginUrl, BACKEND_ORIGIN } from '../services/api';
+import { dispatchApplicationEmail, fetchGoogleLoginUrl, fetchIntegrationsStatus, BACKEND_ORIGIN } from '../services/api';
 import { useLanguage } from '../contexts/LanguageContext';
 
 interface EmailDispatchModalProps {
@@ -67,6 +67,12 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<{
+    oauth_connected: boolean;
+    smtp_configured: boolean;
+    eml_fallback_ready: boolean;
+    mode: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -77,6 +83,9 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
     setMode('draft');
     setResult(null);
     setError(null);
+    fetchIntegrationsStatus()
+      .then((st) => setEmailStatus(st?.email || null))
+      .catch(() => setEmailStatus(null));
   }, [isOpen, appId, companyName, jobTitle, defaultEmail, isKa]);
 
   useEscapeKey(isOpen, onClose);
@@ -152,6 +161,21 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
           <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-900/60 text-rose-200 text-xs flex items-center gap-2" role="alert">
             <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {emailStatus && !emailStatus.oauth_connected && !emailStatus.smtp_configured && (
+          <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-700/60 text-amber-200 text-[11px] space-y-1">
+            <div className="font-semibold">
+              {isKa
+                ? 'Gmail OAuth / SMTP ჯერ არ არის კონფიგურირებული — ხელმისაწვდომია .eml მონახაზის ჩამოტვირთვა:'
+                : 'Gmail OAuth / SMTP is not configured yet — .eml draft download is ready:'}
+            </div>
+            <div className="text-amber-200/90">
+              {isKa
+                ? 'პირდაპირი გაგზავნისთვის backend/.env-ში დაამატეთ GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (OAuth) ან GMAIL_USER + GMAIL_APP_PASSWORD (SMTP).'
+                : 'To enable direct Gmail Drafts/Send, set GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (OAuth) or GMAIL_USER + GMAIL_APP_PASSWORD (SMTP) in backend/.env.'}
+            </div>
           </div>
         )}
 

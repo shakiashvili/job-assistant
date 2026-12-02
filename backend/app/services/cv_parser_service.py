@@ -135,26 +135,42 @@ class CVParserService:
             "core competencies & technical skills": "## Core Skills",
             "competencies": "## Core Skills",
             "technologies": "## Core Skills",
+            "soft skills": "## Soft Skills",
+            "უნარები": "## Core Skills",
+            "ტექნიკური უნარები": "## Core Skills",
+            "ძირითადი კომპეტენციები": "## Core Skills",
             "experience": "## Work Experience",
             "work experience": "## Work Experience",
             "professional experience": "## Work Experience",
             "employment history": "## Work Experience",
+            "გამოცდილება": "## Work Experience",
+            "სამუშაო გამოცდილება": "## Work Experience",
             "projects": "## Technical Projects",
             "technical projects": "## Technical Projects",
             "relevant projects": "## Technical Projects",
             "relevant qa & automation project": "## Technical Projects",
+            "პროექტები": "## Technical Projects",
             "education": "## Education",
             "education & certifications": "## Education",
             "education & technical training": "## Education",
             "education & specialized training": "## Education",
+            "განათლება": "## Education",
             "certifications": "## Courses & Certifications",
             "courses & certifications": "## Courses & Certifications",
             "professional training & certifications": "## Courses & Certifications",
+            "სერტიფიკატები": "## Courses & Certifications",
+            "ტრენინგები და სერტიფიკატები": "## Courses & Certifications",
+            "კურსები": "## Courses & Certifications",
             "languages": "## Languages",
             "spoken languages": "## Languages",
+            "ენები": "## Languages",
+            "უცხო ენები": "## Languages",
             "summary": "## Summary",
             "professional summary": "## Summary",
             "profile": "## Summary",
+            "შეჯამება": "## Summary",
+            "პროფილი": "## Summary",
+            "პროფესიული მიმოხილვა": "## Summary",
         }
         out: List[str] = []
         for idx, ln in enumerate(lines):
@@ -209,6 +225,69 @@ class CVParserService:
         missing = [k for k, ok in checks.items() if not ok]
         pct = int(round((sum(1 for ok in checks.values() if ok) / len(checks)) * 100))
         return pct, missing
+
+    @staticmethod
+    def compute_detailed_missing_fields(profile_dict: Dict[str, Any]) -> List[Dict[str, str]]:
+        """Returns structured missing-field items with UI tab jump targets (never fabricating values)."""
+        cand = profile_dict.get("candidate") if "candidate" in profile_dict else profile_dict
+        if not isinstance(cand, dict):
+            cand = {}
+        raw_skills = profile_dict.get("skills")
+        skills_obj: Dict[str, Any] = raw_skills if isinstance(raw_skills, dict) else {}
+        skills_core = skills_obj.get("core") or profile_dict.get("all_skills") or []
+        wh = profile_dict.get("work_history") or []
+        edu = profile_dict.get("education") or []
+        langs = cand.get("languages") or []
+        loc = cand.get("location")
+        has_loc = bool(
+            (isinstance(loc, dict) and (loc.get("city") or loc.get("country")))
+            or (isinstance(loc, str) and loc.strip())
+        )
+        raw_links = cand.get("links")
+        links: Dict[str, Any] = raw_links if isinstance(raw_links, dict) else {}
+        has_linkedin = bool(str(links.get("linkedin") or profile_dict.get("linkedin_url") or "").strip())
+        raw_prefs = profile_dict.get("preferences")
+        prefs: Dict[str, Any] = raw_prefs if isinstance(raw_prefs, dict) else {}
+        target_markets = prefs.get("target_markets") or prefs.get("work_modes") or []
+        emp_types = prefs.get("employment_types") or []
+        raw_comp = cand.get("compensation")
+        comp: Dict[str, Any] = raw_comp if isinstance(raw_comp, dict) else {}
+        has_salary = bool(
+            (comp.get("expected_salary_eur") or 0) > 0
+            or (comp.get("expected_salary_usd") or 0) > 0
+            or (comp.get("expected_salary_gel") or 0) > 0
+        )
+
+        rules = [
+            ("full_name", "personal", "Full Name", "სახელი და გვარი", "required",
+             bool(str(cand.get("full_name") or "").strip() and cand.get("full_name") != "Candidate")),
+            ("email", "personal", "Email Address", "ელფოსტა", "required",
+             bool(str(cand.get("email") or "").strip() and "example.com" not in str(cand.get("email") or ""))),
+            ("phone", "personal", "Phone Number", "ტელეფონის ნომერი", "recommended",
+             bool(str(cand.get("phone") or "").strip())),
+            ("location", "personal", "City / Country", "ქალაქი / ქვეყანა", "required", has_loc),
+            ("summary", "personal", "Professional Summary", "პროფესიული შეჯამება", "recommended",
+             bool(str(cand.get("summary") or "").strip())),
+            ("linkedin", "personal", "LinkedIn URL", "LinkedIn ბმული", "recommended", has_linkedin),
+            ("languages", "personal", "Spoken Languages", "ენები და დონე", "recommended", bool(langs)),
+            ("target_markets", "auth", "Target Markets (Georgia / EU / US Remote)", "სამიზნე ბაზრები (საქართველო / EU / US)", "recommended", bool(target_markets)),
+            ("employment_types", "auth", "Contract / Employment Types (Full-Time / Part-Time / B2B)", "კონტრაქტის ტიპები (სრული / ნახევარი / B2B)", "recommended", bool(emp_types)),
+            ("target_salary", "auth", "Target Salary / Rate Range", "სასურველი ანაზღაურება", "optional", has_salary),
+            ("skills", "skills", "Verified Skills", "ვერიფიცირებული უნარები", "required", bool(skills_core)),
+            ("work_history", "history", "Work Experience / Projects", "სამუშაო გამოცდილება", "required", bool(wh)),
+            ("education", "education", "Education / Training", "განათლება", "recommended", bool(edu)),
+        ]
+        return [
+            {
+                "field": field,
+                "tab": tab,
+                "label_en": label_en,
+                "label_ka": label_ka,
+                "severity": severity,
+            }
+            for field, tab, label_en, label_ka, severity, ok in rules
+            if not ok
+        ]
 
 
 cv_parser_service = CVParserService()

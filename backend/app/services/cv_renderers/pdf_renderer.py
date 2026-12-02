@@ -153,20 +153,20 @@ def build_reportlab_single_column_pdf(
     accent_hex = "#0f172a" if cv_style == "ats" else "#0369a1"
     st = _build_pdf_styles(font_name, accent_hex)
 
+    ctx = prepare_context_fn(candidate, candidate_headline, display_skills, cv_language, cv_style)
     doc = SimpleDocTemplate(
         str(filepath), pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm,
         topMargin=14 * mm, bottomMargin=14 * mm,
-        title=f"{candidate.get('full_name', 'Candidate')} - {target_role}",
+        title=f"{ctx['full_name']} - {target_role}",
     )
 
-    ctx = prepare_context_fn(candidate, candidate_headline, display_skills, cv_language, cv_style)
     pdf_links = _build_pdf_contact_links(ctx, accent_hex)
     lbl = ctx["labels"]
     lbl_exp = ("რელევანტური პრაქტიკული გამოცდილება" if is_ka else "RELEVANT PRACTICAL EXPERIENCE") if education_first else lbl["exp"]
     role_display = ctx["role_heading"]
 
     story: List[Any] = [
-        Paragraph(f"<b>{_format_pdf_mixed_script(str(candidate.get('full_name', 'Candidate')), font_name, GEORGIAN_PDF_FONT_NAME)}</b>", st["header"]),
+        Paragraph(f"<b>{_format_pdf_mixed_script(ctx['full_name'], font_name, GEORGIAN_PDF_FONT_NAME)}</b>", st["header"]),
         Paragraph(f"<b>{_format_pdf_mixed_script(role_display, font_name, GEORGIAN_PDF_FONT_NAME)}</b>", st["role"]),
     ]
     if pdf_links:

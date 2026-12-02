@@ -652,10 +652,12 @@ export const fetchIntegrationsStatus = (): Promise<{
 export async function downloadApplicationCalendarIcs(
   appId: string,
   kind: 'interview' | 'followup' = 'interview',
-  durationMinutes = 45
+  durationMinutes = 45,
+  timeZone?: string
 ): Promise<void> {
+  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi';
   const res = await apiFetch(
-    `${API_BASE}/applications/${encodeURIComponent(appId)}/calendar.ics?kind=${encodeURIComponent(kind)}&duration_minutes=${durationMinutes}`
+    `${API_BASE}/applications/${encodeURIComponent(appId)}/calendar.ics?kind=${encodeURIComponent(kind)}&duration_minutes=${durationMinutes}&time_zone=${encodeURIComponent(tz)}`
   );
   if (!res.ok) throw new Error('Failed to download .ics calendar invite');
   const blob = await res.blob();
@@ -668,6 +670,21 @@ export async function downloadApplicationCalendarIcs(
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+export const prepareInterviewFromJd = (payload: {
+  company: string;
+  role: string;
+  job_description: string;
+  job_url?: string;
+  portal?: string;
+  round_type?: string;
+  language?: 'auto' | 'en' | 'ka';
+}): Promise<import('../types').InterviewBrief & { application_id: string; company: string; role: string }> =>
+  apiJson('/applications/prepare-interview-from-jd', {
+    method: 'POST',
+    body: payload,
+    errorMessage: 'Failed to prepare interview pack from pasted JD',
+  });
 
 export const fetchGoogleOAuthConsentUrl = (): Promise<{ authorization_url: string }> =>
   apiJson('/auth/google/login', { errorMessage: 'Failed to obtain Google OAuth consent URL' });
@@ -1343,8 +1360,32 @@ export const optimizeLinkedInProfile = (
     errorMessage: 'Failed to optimize LinkedIn profile',
   });
 
+export async function exportLinkedInOptimization(
+  optimization: import('../types').LinkedInOptimizeResponse,
+  format: 'md' | 'docx' = 'md'
+): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/profile/optimize-linkedin/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+    body: JSON.stringify({ format, optimization }),
+  });
+  if (!res.ok) {
+    throw new ApiError(await readErrorDetail(res, 'Failed to export LinkedIn optimization'), res.status);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `LinkedIn_Optimization_${optimization.language || 'en'}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 export interface LinkedInBooleanQueryItem {
   id: string;
+  strategy?: 'georgia_local' | 'eu_emea_remote' | 'us_global_b2b' | 'part_time_freelance' | string;
   label: string;
   region: string;
   geo_id: string;
@@ -1358,15 +1399,25 @@ export interface LinkedInBooleanQueryItem {
   guest_api_url: string;
 }
 
+export interface XRayQueryItem {
+  id: string;
+  strategy?: 'georgia_local' | 'eu_emea_remote' | 'us_global_b2b' | 'part_time_freelance' | string;
+  label: string;
+  xray_query: string;
+  search_url: string;
+}
+
 export interface LinkedInBooleanQueriesResponse {
   requires_profile: boolean;
   target_role: string;
   detected_industry?: string;
   queries: LinkedInBooleanQueryItem[];
+  xray_queries?: XRayQueryItem[];
+  georgian_portal_urls?: Array<{ portal: string; url: string }>;
   message?: string;
 }
 
 export const fetchLinkedInBooleanQueries = (): Promise<LinkedInBooleanQueriesResponse> =>
   apiJson('/jobs/linkedin-boolean-queries', {
-    fallbackValue: { requires_profile: true, target_role: '', queries: [] },
+    fallbackValue: { requires_profile: true, target_role: '', queries: [], xray_queries: [], georgian_portal_urls: [] },
   });

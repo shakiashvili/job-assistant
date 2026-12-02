@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   connectTelegramAlerts,
+  exportLinkedInOptimization,
   fetchCvAbAnalytics,
   fetchTelegramStatus,
   fetchWeeklyOS,
@@ -396,34 +397,146 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
         )}
 
         {optRes && (
-          <div className="space-y-3 pt-2">
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-bold uppercase text-cyan-300">3 SEO-Tuned Headlines</div>
-              {optRes.headlines.map((h, i) => (
-                <div key={i} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-200">{h}</span>
-                  <button type="button" onClick={() => copyText(`hl-${i}`, h)} className="text-cyan-400 flex-shrink-0">
-                    {copiedKey === `hl-${i}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              ))}
+          <div className="space-y-4 pt-2">
+            {/* Export Buttons */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <span className="text-[10px] font-bold uppercase text-cyan-300">
+                {isKa ? 'ბაზარზე მორგებული LinkedIn სათაურები (4 მიმართულება)' : 'Market-Tailored Recruiter Headlines (Georgia + Remote EU/US B2B)'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void exportLinkedInOptimization(optRes, 'md')}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-[10px] font-semibold border border-slate-700"
+                >
+                  {isKa ? 'ექსპორტი .MD' : 'Export .MD'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void exportLinkedInOptimization(optRes, 'docx')}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 text-white text-[10px] font-semibold border border-emerald-600/60"
+                >
+                  {isKa ? 'ექსპორტი .DOCX' : 'Export .DOCX'}
+                </button>
+              </div>
             </div>
+
+            <div className="space-y-1.5">
+              {(optRes.headlines_by_angle && Object.keys(optRes.headlines_by_angle).length > 0
+                ? Object.entries(optRes.headlines_by_angle)
+                : optRes.headlines.map((h, i) => [`angle_${i + 1}`, h] as [string, string])
+              ).map(([angleKey, h], i) => {
+                const angleLabels: Record<string, string> = {
+                  local_georgia: isKa ? '🇬🇪 თბილისი / საქართველო' : '🇬🇪 Tbilisi / Georgia Local',
+                  remote_eu_emea: isKa ? '🇪🇺 დისტანციური EU / EMEA' : '🇪🇺 Remote EU / EMEA',
+                  remote_us_global_b2b: isKa ? '🌍 US / Global B2B კონტრაქტორი' : '🌍 Remote US / Global B2B',
+                  part_time_or_pivot: isKa ? '⏱ ნახევარი განაკვეთი / Pivot' : '⏱ Part-Time / Advisory / Pivot',
+                  direct_role: isKa ? 'პირდაპირი როლი' : 'Direct Role',
+                  graduate_pivot: isKa ? 'აკადემიური / Pivot' : 'Graduate / Pivot',
+                  international_remote: isKa ? 'საერთაშორისო დისტანციური' : 'International Remote',
+                };
+                return (
+                  <div key={`${angleKey}-${i}`} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-sky-300">
+                        {angleLabels[angleKey] || `Option ${i + 1}`}
+                      </span>
+                      <button type="button" onClick={() => copyText(`hl-${i}`, h)} className="text-cyan-400 flex items-center gap-1 text-[10px] font-semibold">
+                        {copiedKey === `hl-${i}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedKey === `hl-${i}` ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'კოპირება' : 'Copy')}</span>
+                      </button>
+                    </div>
+                    <div className="text-slate-200">{h}</div>
+                  </div>
+                );
+              })}
+            </div>
+
             <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase text-emerald-300">About Section</span>
-                <button type="button" onClick={() => copyText('about', optRes.about_section)} className="text-emerald-400 flex items-center gap-1">
-                  {copiedKey === 'about' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy
+                <span className="text-[10px] font-bold uppercase text-emerald-300">
+                  {isKa ? 'About / შეჯამების სექცია' : 'About Section (Grounded + Remote B2B Ready)'}
+                </span>
+                <button type="button" onClick={() => copyText('about', optRes.about_section)} className="text-emerald-400 flex items-center gap-1 text-[10px] font-semibold">
+                  {copiedKey === 'about' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'about' ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'კოპირება' : 'Copy')}</span>
                 </button>
               </div>
               <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">{optRes.about_section}</p>
             </div>
-            {optRes.top_15_skills.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {optRes.top_15_skills.map((s) => (
-                  <span key={s} className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-200 text-[11px]">
-                    {s}
-                  </span>
-                ))}
+
+            {/* Experience Bullet Upgrades */}
+            {optRes.experience_bullet_upgrades && optRes.experience_bullet_upgrades.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[10px] font-bold uppercase text-amber-300">
+                  {isKa ? 'გამოცდილების პუნქტების გაძლიერება (ფაქტებზე დაფუძნებული)' : 'Experience Bullet Upgrades (Zero Fabricated Metrics)'}
+                </div>
+                {optRes.experience_bullet_upgrades.map((exp, idx) => {
+                  const joined = exp.upgraded_bullets.map((b) => `• ${b}`).join('\n');
+                  return (
+                    <div key={`${exp.company}-${idx}`} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">
+                          {exp.role} <span className="text-slate-400">@ {exp.company}</span>
+                        </span>
+                        <button type="button" onClick={() => copyText(`exp-${idx}`, joined)} className="text-amber-300 flex items-center gap-1 text-[10px] font-semibold">
+                          {copiedKey === `exp-${idx}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedKey === `exp-${idx}` ? (isKa ? 'დაკოპირდა' : 'Copied') : (isKa ? 'კოპირება' : 'Copy')}</span>
+                        </button>
+                      </div>
+                      <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-300">
+                        {exp.upgraded_bullets.map((b, bi) => (
+                          <li key={bi}>{b}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Top Skills & Keyword Gap List */}
+            {(optRes.top_15_skills.length > 0 || optRes.skills_gap_list) && (
+              <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+                <div className="text-[10px] font-bold uppercase text-cyan-300">
+                  {isKa ? 'ტოპ 15 უნარი და საკვანძო სიტყვების პრიორიტეტები' : 'Top 15 Skills & Keyword Priorities'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {optRes.top_15_skills.map((s) => (
+                    <span key={s} className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px]">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+                {optRes.skills_gap_list?.priority_to_pin && optRes.skills_gap_list.priority_to_pin.length > 0 && (
+                  <div className="text-[11px] text-emerald-300">
+                    <strong>{isKa ? 'პინად დასამაგრებელი ტოპ-3:' : 'Pin Top 3 on LinkedIn:'}</strong>{' '}
+                    {optRes.skills_gap_list.priority_to_pin.join(' · ')}
+                  </div>
+                )}
+                {optRes.skills_gap_list?.recommended_keywords_to_highlight && optRes.skills_gap_list.recommended_keywords_to_highlight.length > 0 && (
+                  <div className="text-[11px] text-amber-200">
+                    <strong>{isKa ? 'საძიებო საკვანძო სიტყვები:' : 'Recommended Search Keywords:'}</strong>{' '}
+                    {optRes.skills_gap_list.recommended_keywords_to_highlight.join(' · ')}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Profile Visibility & Open-to-Work Checklist */}
+            {optRes.visibility_checklist && optRes.visibility_checklist.length > 0 && (
+              <div className="p-3 rounded-lg bg-slate-950 border border-emerald-900/60 space-y-2">
+                <div className="text-[10px] font-bold uppercase text-emerald-300">
+                  {isKa ? 'პროფილის ხილვადობის და Open-to-Work ჩეკლისტი' : 'Profile Visibility & Open-to-Work Checklist'}
+                </div>
+                <div className="space-y-1.5">
+                  {optRes.visibility_checklist.map((item, ci) => (
+                    <div key={ci} className="text-[11px] text-slate-300">
+                      <span className="font-semibold text-white">✓ {item.title}</span>
+                      <span className="text-slate-400"> — {item.detail}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -438,12 +551,26 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
             <span>{t('profile.telegramTitle')}</span>
           </div>
           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${tgStatus?.connected ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-slate-950 text-slate-400 border-slate-700'}`}>
-            {tgStatus?.connected ? 'Connected' : 'Not Connected'}
+            {tgStatus?.connected ? (isKa ? 'დაკავშირებულია' : 'Connected') : (isKa ? 'არ არის დაკავშირებული' : 'Not Connected')}
           </span>
         </div>
         <p className="text-slate-400">
-          Receive instant Telegram alerts when fresh high-match vacancies land or before scheduled interviews.
+          {isKa
+            ? 'მიიღეთ Telegram შეტყობინებები ახალი მაღალი თავსებადობის ვაკანსიებისა და ინტერვიუების შესახებ (პორტალის, B2B/დისტანციური სტატუსის და უნარების მითითებით).'
+            : 'Receive instant Telegram alerts with source portal, Remote/B2B tag, match %, matched/missing skills, and direct apply links.'}
         </p>
+        {tgStatus && !tgStatus.bot_configured && (
+          <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/60 text-[11px] text-amber-200 space-y-1">
+            <div className="font-semibold">
+              {isKa ? 'Telegram ბოტი ჯერ არ არის კონფიგურირებული (.env):' : 'Telegram bot token not configured yet:'}
+            </div>
+            <div>
+              {isKa
+                ? '1) შექმენით ბოტი @BotFather-ით და დაამატეთ TELEGRAM_BOT_TOKEN ფაილში backend/.env. 2) გაუგზავნეთ /start ბოტს Chat ID-ის მისაღებად და ჩასვით ქვემოთ.'
+                : '1) Create a bot via @BotFather and set TELEGRAM_BOT_TOKEN in backend/.env. 2) Send /start to your bot to get your Chat ID and paste it below.'}
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="space-y-1">
             <span className="text-[10px] uppercase text-slate-400 font-semibold">Telegram Chat ID</span>
@@ -455,7 +582,9 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
             />
           </label>
           <label className="space-y-1">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Min Match Score ({minScore}%)</span>
+            <span className="text-[10px] uppercase text-slate-400 font-semibold">
+              {isKa ? `მინ. თავსებადობა (${minScore}%)` : `Min Match Score (${minScore}%)`}
+            </span>
             <input
               type="range"
               min={50}
@@ -474,7 +603,7 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
             onClick={handleSaveTelegram}
             className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
           >
-            Save Telegram Settings
+            {isKa ? 'Telegram პარამეტრების შენახვა' : 'Save Telegram Settings'}
           </button>
           <button
             type="button"
@@ -482,7 +611,7 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
             onClick={handleTestTelegram}
             className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1 disabled:opacity-50"
           >
-            <Send className="w-3.5 h-3.5" /> Send Test
+            <Send className="w-3.5 h-3.5" /> {isKa ? 'ტესტის გაგზავნა' : 'Send Test'}
           </button>
         </div>
         {tgNotice && <div className="text-emerald-300 text-[11px]">{tgNotice}</div>}

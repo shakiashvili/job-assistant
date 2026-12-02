@@ -405,3 +405,196 @@ def test_telegram_webhook_secret_enforcement_and_contact_idor_protection(monkeyp
         },
     )
     assert idor_resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Product-Level Completeness Regressions (Phases 1–6)
+# ---------------------------------------------------------------------------
+
+
+def test_cv_parser_georgian_headers_portfolio_soft_skills_and_preferences_roundtrip():
+    from app.services.cv_parser_service import cv_parser_service
+
+    client = TestClient(app)
+    _, headers = _register_and_headers(client, "audit_prefs_user@example.com", "Nino Kapanadze")
+
+    ka_raw = "ნინო კაპანაძე\nშეჯამება\nგამოცდილი ანალიტიკოსი\nუნარები\nSQL, Python\nსამუშაო გამოცდილება\nანალიტიკოსი\nგანათლება\nთსუ\nენები\nქართული, ინგლისური"
+    norm = cv_parser_service._normalize_extracted_plain_text(ka_raw)
+    assert "## Summary" in norm
+    assert "## Core Skills" in norm
+    assert "## Work Experience" in norm
+    assert "## Education" in norm
+    assert "## Languages" in norm
+
+    md_cv = (
+        "# Nino Kapanadze\n"
+        "Email: audit_prefs_user@example.com\n"
+        "Location: Tbilisi, Georgia\n"
+        "Portfolio: https://nino.dev\n\n"
+        "## Headline\n"
+        "Backend Python Developer\n\n"
+        "## Summary\n"
+        "Building reliable APIs and analytics pipelines from Tbilisi.\n\n"
+        "## Core Skills\n"
+        "- Python, FastAPI, PostgreSQL, Docker\n\n"
+        "## Soft Skills\n"
+        "- Async Remote Communication, Technical Writing\n"
+    )
+    up = client.post("/api/skills-md", headers=headers, json={"content": md_cv})
+    assert up.status_code == 200, up.text
+
+    gt = client.get("/api/ground-truth", headers=headers).json()
+    gt["preferences"] = {
+        **(gt.get("preferences") or {}),
+        "target_markets": ["georgia_onsite_hybrid", "eu_emea_remote", "us_global_remote"],
+        "employment_types": ["FULL_TIME", "CONTRACT_B2B", "PART_TIME"],
+        "seniority_level": "MID",
+        "years_of_experience": 3.5,
+        "search_queries_en": ["Backend Python Engineer", "FastAPI Developer"],
+        "search_queries_ka": ["ბექენდ დეველოპერი"],
+        "negative_keywords": ["PHP", "WordPress"],
+    }
+    gt["skills"]["soft"] = ["Async Remote Communication", "Technical Writing"]
+    saved = client.put("/api/ground-truth", headers=headers, json=gt)
+    assert saved.status_code == 200, saved.text
+
+    reloaded = client.get("/api/ground-truth", headers=headers).json()
+    assert reloaded["preferences"]["target_markets"] == ["georgia_onsite_hybrid", "eu_emea_remote", "us_global_remote"]
+    assert reloaded["preferences"]["employment_types"] == ["FULL_TIME", "CONTRACT_B2B", "PART_TIME"]
+    assert reloaded["preferences"]["search_queries_en"] == ["Backend Python Engineer", "FastAPI Developer"]
+    assert reloaded["preferences"]["negative_keywords"] == ["PHP", "WordPress"]
+    assert "Async Remote Communication" in reloaded["skills"]["soft"]
+
+    intel = client.get("/api/profile/intelligence", headers=headers).json()
+    assert "missing_field_items" in intel
+    assert isinstance(intel["missing_field_items"], list)
+
+
+def test_four_strategy_boolean_and_xray_queries_and_linkedin_optimization_export():
+    client = TestClient(app)
+    _, headers = _register_and_headers(client, "audit_li_opt@example.com", "Giorgi Beridze")
+    client.post(
+        "/api/skills-md",
+        headers=headers,
+        json={
+            "content": (
+                "# Giorgi Beridze\n"
+                "Email: audit_li_opt@example.com\n"
+                "Location: Tbilisi, Georgia\n\n"
+                "## Headline\n"
+                "QA Automation Engineer (SDET)\n\n"
+                "## Core Skills\n"
+                "- Playwright, Python, Pytest, REST API, SQL, CI/CD\n\n"
+                "## Work Experience\n"
+                "### QA Automation Engineer | FinTech Georgia (2023 - Present)\n"
+                "- Built Playwright E2E and Pytest API suites covering checkout flows.\n"
+            )
+        },
+    )
+
+    q_resp = client.get("/api/jobs/linkedin-boolean-queries", headers=headers)
+    assert q_resp.status_code == 200, q_resp.text
+    q_data = q_resp.json()
+    strategies = {q.get("strategy") for q in q_data.get("queries", [])}
+    assert {"georgia_local", "eu_emea_remote", "us_global_b2b", "part_time_freelance"} <= strategies
+    xray_strats = {x.get("strategy") for x in q_data.get("xray_queries", [])}
+    assert {"georgia_local", "eu_emea_remote", "us_global_b2b", "part_time_freelance"} <= xray_strats
+    assert q_data.get("georgian_portal_urls"), "Expected direct Georgian portal URLs"
+
+    opt_resp = client.post(
+        "/api/profile/optimize-linkedin",
+        headers=headers,
+        json={"target_role": "QA Automation Engineer", "language": "en"},
+    )
+    assert opt_resp.status_code == 200, opt_resp.text
+    opt = opt_resp.json()
+    assert len(opt["headlines"]) >= 4
+    assert "local_georgia" in opt["headlines_by_angle"]
+    assert "remote_us_global_b2b" in opt["headlines_by_angle"]
+    assert opt["experience_bullet_upgrades"]
+    assert opt["skills_gap_list"]["priority_to_pin"]
+    assert len(opt["visibility_checklist"]) >= 4
+
+    md_exp = client.post(
+        "/api/profile/optimize-linkedin/export",
+        headers=headers,
+        json={"format": "md", "optimization": opt},
+    )
+    assert md_exp.status_code == 200 and "# LinkedIn Profile Optimization" in md_exp.text
+
+    docx_exp = client.post(
+        "/api/profile/optimize-linkedin/export",
+        headers=headers,
+        json={"format": "docx", "optimization": opt},
+    )
+    assert docx_exp.status_code == 200 and docx_exp.content.startswith(b"PK")
+
+
+def test_interview_prep_from_pasted_jd_and_telegram_b2b_card_format():
+    from app.services.telegram_service import telegram_service
+
+    client = TestClient(app)
+    _, headers = _register_and_headers(client, "audit_jd_prep@example.com", "Ana Maisuradze")
+    resp = client.post(
+        "/api/applications/prepare-interview-from-jd",
+        headers=headers,
+        json={
+            "company": "Nordic SaaS EU",
+            "role": "Data Analyst",
+            "job_description": "Remote EU/EMEA B2B contractor role requiring SQL, Python, and Power BI.",
+            "round_type": "HR_SCREEN",
+            "language": "en",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert isinstance(body["application_id"], int) and body["application_id"] > 0
+    assert body["company_dossier"]["business_model"]
+    assert any("Georgia" in q["question"] or "B2B" in q["question"] for q in body["predicted_questions"])
+
+    mock_resp = client.post(
+        f"/api/applications/{body['application_id']}/interviews/{body['round_id']}/mock-answer",
+        headers=headers,
+        json={
+            "question_id": body["predicted_questions"][0]["id"],
+            "answer_text": "At my previous analytics project I built SQL queries and Power BI dashboards to resolve reporting delays.",
+            "language": "en",
+        },
+    )
+    assert mock_resp.status_code == 200, mock_resp.text
+    ev = mock_resp.json()["evaluation"]
+    assert 1.0 <= ev["score_out_of_10"] <= 10.0
+
+    tg_en = telegram_service.format_vacancy_alert(
+        {
+            "title": "Senior Python Engineer",
+            "company": "CloudPay EU",
+            "portal": "greenhouse.io",
+            "suitability_score": 88,
+            "remote_type": "REMOTE",
+            "employment_type": "CONTRACT_B2B",
+            "geo_eligibility": "Europe Remote",
+            "matched_skills": ["Python", "FastAPI"],
+            "missing_skills": ["Kubernetes"],
+            "url": "https://boards.greenhouse.io/cloudpay/jobs/1",
+        },
+        language="en",
+    )
+    assert "Contractor / B2B" in tg_en and "Europe Remote" in tg_en and "greenhouse.io" in tg_en
+
+    tg_ka = telegram_service.format_vacancy_alert(
+        {
+            "title": "ფინანსური ანალიტიკოსი",
+            "company": "TBC Bank",
+            "portal": "jobs.ge",
+            "suitability_score": 91,
+            "remote_type": "HYBRID",
+            "employment_type": "PART_TIME",
+            "geo_eligibility": "Georgia Local",
+            "matched_skills": ["IFRS", "Excel"],
+            "missing_skills": ["Power BI"],
+            "url": "https://jobs.ge/ge/?view=jobs&id=1",
+        },
+        language="ka",
+    )
+    assert "ჰიბრიდული" in tg_ka and "ნახევარი განაკვეთი" in tg_ka and "jobs.ge" in tg_ka

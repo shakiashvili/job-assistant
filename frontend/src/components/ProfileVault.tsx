@@ -83,6 +83,7 @@ export const ProfileVault: React.FC = () => {
 
   // New skill, FAQ, work history, education & certification inputs
   const [newSkill, setNewSkill] = useState('');
+  const [newSoftSkill, setNewSoftSkill] = useState('');
   const [newSkillTier, setNewSkillTier] = useState<SkillVerificationTier>('self_declared');
   const [newSkillProficiency, setNewSkillProficiency] = useState('proficient');
   const [newFaqTrigger, setNewFaqTrigger] = useState('');
@@ -532,6 +533,17 @@ export const ProfileVault: React.FC = () => {
   };
 
   const candidate = data.candidate || ({} as GroundTruth['candidate']);
+  const locationObj = candidate.location || { city: '', country: '', open_to_relocation: false, remote_preference: 'Remote' };
+  const preferences = data.preferences || {};
+  const skillsSoft = Array.isArray(data.skills?.soft) ? data.skills.soft : [];
+  const updatePreferences = (patch: Partial<NonNullable<GroundTruth['preferences']>>) => {
+    setData({ ...data, preferences: { ...preferences, ...patch } });
+  };
+  const togglePrefArray = (key: 'target_markets' | 'employment_types', val: string) => {
+    const current = Array.isArray(preferences[key]) ? (preferences[key] as string[]) : [];
+    const next = current.includes(val) ? current.filter((item) => item !== val) : [...current, val];
+    updatePreferences({ [key]: next });
+  };
   const links = candidate.links || { linkedin: '', github: '', portfolio: '' };
   const workAuth = candidate.work_authorization || {
     citizenship: [],
@@ -672,13 +684,44 @@ export const ProfileVault: React.FC = () => {
                   </span>
                 )}
               </div>
-              {completeness.missing.length > 0 ? (
-                <p className="text-[11px] text-amber-300">
-                  Missing fields (never guessed or fabricated): {completeness.missing.join(', ')}
-                </p>
+              {completeness.missing.length > 0 || (intelligence?.missing_field_items?.length || 0) > 0 ? (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] text-amber-300">
+                    {isKa
+                      ? 'შეუვსებელი ველები (სისტემა არასოდეს იგონებს მონაცემებს — დააჭირეთ შესავსებად):'
+                      : 'Missing or unparsed fields (never guessed or fabricated — click to edit):'}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(intelligence?.missing_field_items && intelligence.missing_field_items.length > 0
+                      ? intelligence.missing_field_items
+                      : completeness.missing.map((m) => ({
+                          field: m,
+                          tab: m === 'skills' ? 'skills' : m === 'work_history' ? 'history' : m === 'education' ? 'education' : 'personal',
+                          label_en: m.replace(/_/g, ' '),
+                          label_ka: m.replace(/_/g, ' '),
+                          severity: 'recommended',
+                        }))
+                    ).map((item) => (
+                      <button
+                        key={item.field}
+                        type="button"
+                        onClick={() => setActiveTab(item.tab as any)}
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-colors ${
+                          item.severity === 'required'
+                            ? 'bg-rose-950/60 border-rose-700/70 text-rose-200 hover:bg-rose-900/70'
+                            : 'bg-amber-950/50 border-amber-700/60 text-amber-200 hover:bg-amber-900/60'
+                        }`}
+                      >
+                        + {isKa ? item.label_ka : item.label_en}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
                 <p className="text-[11px] text-slate-400">
-                  All core identity, skills, history, and education fields are verified in your vault.
+                  {isKa
+                    ? 'პროფილის ყველა ძირითადი ველი და სამუშაო პრეფერენცია შევსებულია.'
+                    : 'All core identity, skills, history, education, and market preference fields are verified in your vault.'}
                 </p>
               )}
             </div>
@@ -1089,12 +1132,106 @@ export const ProfileVault: React.FC = () => {
               </div>
             ))}
             <div className="md:col-span-2">
-              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Professional Summary</label>
+              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">
+                {isKa ? 'პროფესიული შეჯამება' : 'Professional Summary'}
+              </label>
               <textarea
                 rows={3}
-                placeholder="Brief summary of your verified background, domain strengths, and target roles..."
+                placeholder={
+                  isKa
+                    ? 'მოკლე შეჯამება თქვენი გამოცდილების, ძირითადი უნარებისა და სასურველი როლების შესახებ...'
+                    : 'Brief summary of your verified background, domain strengths, and target roles...'
+                }
                 value={String(candidate.summary || '')}
                 onChange={(e) => setData({ ...data, candidate: { ...candidate, summary: e.target.value } })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">
+                {isKa ? 'ქალაქი' : 'City'}
+              </label>
+              <input
+                type="text"
+                placeholder={isKa ? 'მაგ. თბილისი' : 'e.g. Tbilisi'}
+                value={locationObj.city || ''}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    candidate: { ...candidate, location: { ...locationObj, city: e.target.value } },
+                  })
+                }
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">
+                {isKa ? 'ქვეყანა' : 'Country'}
+              </label>
+              <input
+                type="text"
+                placeholder={isKa ? 'მაგ. საქართველო' : 'e.g. Georgia'}
+                value={locationObj.country || ''}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    candidate: { ...candidate, location: { ...locationObj, country: e.target.value } },
+                  })
+                }
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">
+                {isKa ? 'სენიორულობის დონე' : 'Seniority Level'}
+              </label>
+              <select
+                value={preferences.seniority_level || 'JUNIOR'}
+                onChange={(e) => updatePreferences({ seniority_level: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="INTERN">{isKa ? 'სტაჟიორი / დამწყები' : 'Intern / Entry-Level'}</option>
+                <option value="JUNIOR">{isKa ? 'ჯუნიორი (Junior)' : 'Junior (0–2 yrs)'}</option>
+                <option value="MID">{isKa ? 'საშუალო (Mid-Level)' : 'Mid-Level (2–5 yrs)'}</option>
+                <option value="SENIOR">{isKa ? 'უფროსი (Senior)' : 'Senior (5–8 yrs)'}</option>
+                <option value="LEAD">{isKa ? 'ლიდი / პრინციპალი (Lead)' : 'Lead / Principal (8+ yrs)'}</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">
+                {isKa ? 'გამოცდილების წლები (ჯამური)' : 'Total Years of Experience'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={40}
+                step={0.5}
+                placeholder="e.g. 3.5"
+                value={preferences.years_of_experience ?? ''}
+                onChange={(e) =>
+                  updatePreferences({
+                    years_of_experience: e.target.value === '' ? null : Number(e.target.value),
+                  })
+                }
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">
+                {isKa ? 'სამიზნე პოზიციები (მძიმით გამოყოფილი)' : 'Target Job Titles (comma-separated)'}
+              </label>
+              <input
+                type="text"
+                placeholder={isKa ? 'მაგ. Backend Developer, Python Engineer, QA Automation' : 'e.g. Backend Python Developer, QA Automation Engineer, Data Analyst'}
+                value={(preferences.target_roles || []).join(', ')}
+                onChange={(e) =>
+                  updatePreferences({
+                    target_roles: e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -1254,12 +1391,128 @@ export const ProfileVault: React.FC = () => {
               </p>
             </div>
 
+            <div className="md:col-span-2 space-y-4 pt-3 border-t border-slate-800">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-emerald-300 mb-2">
+                  {isKa ? 'სამიზნე ბაზრები და მუშაობის ფორმატი' : 'Target Markets & Work Modes (Georgia + Global Remote)'}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {([
+                    { id: 'georgia_onsite_hybrid', labelEn: 'Tbilisi / Georgia Onsite & Hybrid', labelKa: 'თბილისი / საქართველო (ოფისი / ჰიბრიდული)' },
+                    { id: 'georgia_remote', labelEn: 'Remote from Georgia', labelKa: 'დისტანციური საქართველოდან' },
+                    { id: 'eu_emea_remote', labelEn: 'Remote EU / EMEA', labelKa: 'დისტანციური EU / EMEA' },
+                    { id: 'us_global_remote', labelEn: 'Remote US / Global B2B', labelKa: 'დისტანციური US / გლობალური B2B' },
+                  ] as const).map((m) => {
+                    const active = (preferences.target_markets || []).includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => togglePrefArray('target_markets', m.id)}
+                        className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-emerald-950/60 border-emerald-500/70 text-emerald-200'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {isKa ? m.labelKa : m.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-cyan-300 mb-2">
+                  {isKa ? 'კონტრაქტის და დასაქმების ტიპები' : 'Employment & Contract Types'}
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    { id: 'FULL_TIME', labelEn: 'Full-Time', labelKa: 'სრული განაკვეთი' },
+                    { id: 'PART_TIME', labelEn: 'Part-Time', labelKa: 'ნახევარი განაკვეთი' },
+                    { id: 'CONTRACT_B2B', labelEn: 'Contractor / B2B (IE 1%)', labelKa: 'კონტრაქტორი / B2B (ინდ. მეწარმე 1%)' },
+                    { id: 'FREELANCE', labelEn: 'Freelance / Project', labelKa: 'ფრილანსი / პროექტული' },
+                  ] as const).map((et) => {
+                    const active = (preferences.employment_types || []).includes(et.id);
+                    return (
+                      <button
+                        key={et.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => togglePrefArray('employment_types', et.id)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-cyan-950/60 border-cyan-500/70 text-cyan-200'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {isKa ? et.labelKa : et.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                    {isKa ? 'AI ძიების საკვანძო სიტყვები (EN)' : 'AI Search Queries (EN, comma-separated)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={(preferences.search_queries_en || []).join(', ')}
+                    onChange={(e) =>
+                      updatePreferences({
+                        search_queries_en: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                      })
+                    }
+                    placeholder="e.g. Backend Python Developer, FastAPI Engineer"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                    {isKa ? 'AI ძიების საკვანძო სიტყვები (KA)' : 'AI Search Queries (KA, comma-separated)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={(preferences.search_queries_ka || []).join(', ')}
+                    onChange={(e) =>
+                      updatePreferences({
+                        search_queries_ka: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                      })
+                    }
+                    placeholder="მაგ. ბექენდ დეველოპერი, ანალიტიკოსი"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
+                    {isKa ? 'გამოსარიცხი სიტყვები (Negative)' : 'Negative Keywords (Exclude)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={(preferences.negative_keywords || []).join(', ')}
+                    onChange={(e) =>
+                      updatePreferences({
+                        negative_keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                      })
+                    }
+                    placeholder="e.g. PHP, WordPress, Onsite US-only"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold uppercase text-slate-400 mb-2">Compensation & Notice Preferences</label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 {([
                   { key: 'expected_salary_eur' as const, label: 'Expected Salary (EUR)', numeric: true },
                   { key: 'expected_salary_usd' as const, label: 'Expected Salary (USD)', numeric: true },
+                  { key: 'expected_salary_gel' as const, label: 'Expected Salary (GEL)', numeric: true },
                   { key: 'notice_period' as const, label: 'Notice Period', numeric: false, placeholder: 'e.g. Immediate / 2 weeks notice' },
                 ]).map((f) => (
                   <div key={f.key} className="bg-slate-950 p-3 rounded-lg border border-slate-800">
@@ -1414,6 +1667,80 @@ export const ProfileVault: React.FC = () => {
                 </span>
               );
             })}
+          </div>
+
+          {/* Soft Skills Editor */}
+          <div className="pt-4 border-t border-slate-800 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h4 className="text-sm font-semibold text-white">
+                  {isKa ? `რბილი უნარები (${skillsSoft.length})` : `Soft Skills & Cross-Functional Strengths (${skillsSoft.length})`}
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  {isKa
+                    ? 'კომუნიკაცია, გუნდური მუშაობა, პროექტის კოორდინაცია, კლიენტებთან ურთიერთობა.'
+                    : 'Communication, stakeholder alignment, async remote collaboration, leadership.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder={isKa ? 'დაამატეთ რბილი უნარი...' : 'Add soft skill...'}
+                  value={newSoftSkill}
+                  onChange={(e) => setNewSoftSkill(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newSoftSkill.trim()) {
+                      e.preventDefault();
+                      const clean = newSoftSkill.trim();
+                      if (!skillsSoft.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+                        setData({ ...data, skills: { ...data.skills, soft: [...skillsSoft, clean] } });
+                      }
+                      setNewSoftSkill('');
+                    }
+                  }}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = newSoftSkill.trim();
+                    if (!clean) return;
+                    if (!skillsSoft.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+                      setData({ ...data, skills: { ...data.skills, soft: [...skillsSoft, clean] } });
+                    }
+                    setNewSoftSkill('');
+                  }}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded-lg text-xs font-semibold border border-slate-700"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            {skillsSoft.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {skillsSoft.map((ss) => (
+                  <span
+                    key={ss}
+                    className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-lg text-xs text-slate-200"
+                  >
+                    <span>{ss}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setData({
+                          ...data,
+                          skills: { ...data.skills, soft: skillsSoft.filter((item) => item !== ss) },
+                        })
+                      }
+                      aria-label={`Remove ${ss}`}
+                      className="text-slate-400 hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
