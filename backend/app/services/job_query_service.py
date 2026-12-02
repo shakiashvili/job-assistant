@@ -57,7 +57,7 @@ EMPLOYMENT_PATTERNS: Dict[str, List[str]] = {
 }
 
 B2B_PORTALS = [
-    "remotive.com", "himalayas.app", "remoteok.com", "weworkremotely.com", "wellfound.com",
+    "linkedin.com", "remotive.com", "himalayas.app", "remoteok.com", "weworkremotely.com", "wellfound.com",
     "djinni.co", "dou.ua", "justjoin.it", "greenhouse.io", "lever.co",
     "ashbyhq.com", "workable.com", "smartrecruiters.com", "recruitee.com", "bamboohr.com",
 ]
@@ -458,6 +458,23 @@ def _maybe_rescore_first_time(session: Session, uid: int, owner: Optional[str]) 
     return False
 
 
+def _assign_effective_display_tier(item: Dict[str, Any]) -> str:
+    """Assigns a strictly mutually exclusive display tier to prevent double-counting across DIRECT, ADJACENT, and PUBLIC_INTERNSHIP."""
+    portal = str(item.get("portal") or "").strip().lower()
+    mt = str(item.get("match_tier") or "").strip().upper()
+    emp = str(item.get("employment_type") or "").strip().upper()
+    if portal == "hr.gov.ge" or mt == "PUBLIC_INTERNSHIP" or emp == "INTERNSHIP":
+        eff = "PUBLIC_INTERNSHIP"
+    elif mt == "ADJACENT":
+        eff = "ADJACENT"
+    else:
+        eff = "DIRECT"
+    item["_effective_display_tier"] = eff
+    item["display_tier"] = eff
+    item["match_tier"] = eff
+    return eff
+
+
 def _query_geo_eligible(
     session: Session,
     f: JobFilters,
@@ -472,114 +489,78 @@ def _query_geo_eligible(
     stmt: Any = select(JobPosting, UserJobMatch).join(UserJobMatch, join_cond) if use_user_matches else select(JobPosting)
     if base_conds:
         stmt = stmt.where(*base_conds)
+    raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
+    if use_user_matches and not raw_rows and not f.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
+        raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
+
     items_geo = [
         d
-        for e in session.exec(stmt.order_by(*order_clauses)).all()
+        for e in raw_rows
         if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")
         and not is_vacancy_deadline_expired(d.get("deadline_text"))
     ]
-    if use_user_matches and not items_geo and not f.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
-        items_geo = [
-            d
-            for e in session.exec(stmt.order_by(*order_clauses)).all()
-            if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")
-            and not is_vacancy_deadline_expired(d.get("deadline_text"))
-        ]
+
+    deduped_active = cluster_cross_portal_jobs(items_geo)
+    for it in deduped_active:
+        _assign_effective_display_tier(it)
+
+    all_cnt = len(deduped_active)
+    direct_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "DIRECT")
+    adjacent_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "ADJACENT")
+    public_intern_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "PUBLIC_INTERNSHIP")
+    staged_cnt = sum(1 for it in deduped_active if it.get("status") == "STAGED")
+    audited_cnt = sum(1 for it in deduped_active if it.get("status") == "AUDITED")
 
     tier_counts = {
-        "ALL": len(items_geo),
-        "DIRECT": sum(1 for it in items_geo if it.get("match_tier") == "DIRECT"),
-        "ADJACENT": sum(1 for it in items_geo if it.get("match_tier") == "ADJACENT"),
-        "PUBLIC_INTERNSHIP": sum(1 for it in items_geo if it.get("match_tier") == "PUBLIC_INTERNSHIP" or it.get("portal") == "hr.gov.ge"),
+        "ALL": all_cnt,
+        "DIRECT": direct_cnt,
+        "ADJACENT": adjacent_cnt,
+        "PUBLIC_INTERNSHIP": public_intern_cnt,
     }
     status_counts = {
-        "ALL": len(items_geo),
-        "STAGED": sum(1 for it in items_geo if it.get("status") == "STAGED"),
-        "AUDITED": sum(1 for it in items_geo if it.get("status") == "AUDITED"),
+        "ALL": all_cnt,
+        "STAGED": staged_cnt,
+        "AUDITED": audited_cnt,
     }
+
     t_low = (f.tier or "").strip().lower()
     filtered = [
-        it for it in items_geo
+        it for it in deduped_active
         if (not f.status or f.status.upper() == "ALL" or it.get("status") == f.status)
         and (
             not t_low or t_low == "all"
-            or (t_low == "direct" and it.get("match_tier") == "DIRECT")
-            or (t_low == "adjacent" and it.get("match_tier") == "ADJACENT")
-            or (t_low in ("internship", "public_internship") and (it.get("match_tier") == "PUBLIC_INTERNSHIP" or it.get("portal") == "hr.gov.ge"))
+            or (t_low == "direct" and it["_effective_display_tier"] == "DIRECT")
+            or (t_low == "adjacent" and it["_effective_display_tier"] == "ADJACENT")
+            or (t_low in ("internship", "public_internship") and it["_effective_display_tier"] == "PUBLIC_INTERNSHIP")
         )
     ]
+    total = len(filtered)
     offset = (f.page - 1) * f.limit
-    deduped = cluster_cross_portal_jobs(filtered)
     return {
-        "items": deduped[offset : offset + f.limit],
-        "total": len(deduped),
+        "items": filtered[offset : offset + f.limit],
+        "total": total,
         "page": f.page,
         "limit": f.limit,
-        "total_pages": max(1, math.ceil(len(deduped) / f.limit)),
+        "total_pages": max(1, math.ceil(total / f.limit)),
         "requires_profile": False,
         "tier_counts": tier_counts,
         "status_counts": status_counts,
     }
 
 
-def _canonical_job_url_key(url: Any) -> str:
-    raw = str(url or "").strip().lower()
-    if not raw:
-        return ""
-    raw = re.sub(r"^https?://(?:www\.)?", "", raw).rstrip("/")
-    m_jge = _JOBS_GE_ID_RE.search(raw)
-    if m_jge:
-        return f"jobs.ge/id={m_jge.group(1)}"
-    return raw
-
-
-def _canonical_company_title_key(company: Any, title: Any) -> Optional[Tuple[str, str]]:
-    comp = _LEGAL_SUFFIX_RE.sub("", str(company or "").lower())
-    comp = re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", comp).strip()
-    t = re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", str(title or "").lower()).strip()
-    if not comp or not t or comp in ("hiring company", "unknown", "confidential", "company", "employer"):
-        return None
-    return (comp, t)
-
-
-def cluster_cross_portal_jobs(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """
-    Deduplicates vacancies by canonical URL (including jobs.ge /ge/ vs /en/) AND normalized (company, title).
-    Preserves target_email/EMAIL channel and higher suitability_score when merging duplicates.
-    """
-    clustered: List[Dict[str, Any]] = []
-    by_url: Dict[str, Dict[str, Any]] = {}
-    by_ct: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    for raw in items:
-        item = dict(raw)
-        item.setdefault("also_on_portals", [])
-        portal = str(item.get("portal") or "").strip()
-        url_key = _canonical_job_url_key(item.get("url"))
-        ct_key = _canonical_company_title_key(item.get("company"), item.get("title"))
-
-        primary = by_url.get(url_key) if url_key else None
-        if primary is None and ct_key is not None:
-            primary = by_ct.get(ct_key)
-
-        if primary is None:
-            clustered.append(item)
-            if url_key:
-                by_url[url_key] = item
-            if ct_key is not None:
-                by_ct[ct_key] = item
-        else:
-            if portal and portal != primary.get("portal") and portal not in primary["also_on_portals"]:
-                primary["also_on_portals"].append(portal)
-            if not primary.get("target_email") and item.get("target_email"):
-                primary["target_email"] = item["target_email"]
-                primary["delivery_channel"] = "EMAIL"
-            if float(item.get("suitability_score") or 0.0) > float(primary.get("suitability_score") or 0.0):
-                primary["suitability_score"] = item["suitability_score"]
-    return clustered
+from .url_dedup import (
+    canonical_job_url_key as _canonical_job_url_key,
+    canonical_company_title_key as _canonical_company_title_key,
+    cluster_cross_portal_jobs,
+)
 
 
 def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_ready_fn: Any) -> Dict[str, Any]:
-    """Executes user-scoped paginated job discovery with single-query tier/status aggregation."""
+    """
+    Executes user-scoped paginated job discovery with single-pipeline architecture:
+    filters expired deadlines, clusters cross-portal duplicates once across full active set,
+    assigns mutually exclusive display tiers, and computes reconciliated counts.
+    """
     init_db()
     owner = current_user.email if current_user.email != "guest@talentflow.local" else None
     uid = current_user.id if owner else None
@@ -610,61 +591,74 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
         if filters.geo_eligible_only:
             return _query_geo_eligible(session, filters, base_conds, order_clauses, use_um, uid, owner, parsed_skills)
 
-        agg_stmt: Any = sa_select(
-            func.count().label("all_cnt"),
-            func.sum(case((tier_col == "DIRECT", 1), else_=0)).label("direct_cnt"),
-            func.sum(case((tier_col == "ADJACENT", 1), else_=0)).label("adjacent_cnt"),
-            func.sum(case((or_(tier_col == "PUBLIC_INTERNSHIP", col(JobPosting.portal) == "hr.gov.ge"), 1), else_=0)).label("intern_cnt"),
-            func.sum(case((status_col == "STAGED", 1), else_=0)).label("staged_cnt"),
-            func.sum(case((status_col == "AUDITED", 1), else_=0)).label("audited_cnt"),
-        ).select_from(JobPosting)
-        if use_um:
-            agg_stmt = agg_stmt.join(UserJobMatch, join_cond)
-        if base_conds:
-            agg_stmt = agg_stmt.where(*base_conds)
-
-        agg_row = session.exec(agg_stmt).one()
-        if use_um and int(agg_row.all_cnt or 0) == 0 and not filters.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
-            agg_row = session.exec(agg_stmt).one()
-
-        all_cnt = int(agg_row[0] or 0)
-        conditions = list(base_conds)
-        extra = False
-        if filters.status and filters.status.upper() != "ALL":
-            conditions.append(status_col == filters.status)
-            extra = True
-        t_low = (filters.tier or "").strip().lower()
-        if t_low and t_low != "all":
-            extra = True
-            if t_low == "direct":
-                conditions.append(tier_col == "DIRECT")
-            elif t_low == "adjacent":
-                conditions.append(tier_col == "ADJACENT")
-            elif t_low in ("internship", "public_internship"):
-                conditions.append(or_(tier_col == "PUBLIC_INTERNSHIP", col(JobPosting.portal) == "hr.gov.ge"))
-
-        if extra:
-            c_stmt: Any = select(func.count()).select_from(JobPosting)
-            if use_um:
-                c_stmt = c_stmt.join(UserJobMatch, join_cond)
-            total = int(session.exec(c_stmt.where(*conditions)).one() or 0)
-        else:
-            total = all_cnt
-
+        # Unified Single Pipeline: Fetch candidate active jobs once
         stmt: Any = select(JobPosting, UserJobMatch).join(UserJobMatch, join_cond) if use_um else select(JobPosting)
-        rows = session.exec(stmt.where(*conditions).order_by(*order_clauses).offset((filters.page - 1) * filters.limit).limit(filters.limit)).all()
-        active_serialized = [
+        if base_conds:
+            stmt = stmt.where(*base_conds)
+
+        raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
+        if use_um and not raw_rows and not filters.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
+            raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
+
+        # Step 1: Filter expired vacancies and serialize
+        active_list: List[Dict[str, Any]] = [
             d
-            for e in rows
+            for e in raw_rows
             if not is_vacancy_deadline_expired((d := _serialize_job_row(e, use_um, parsed_skills)).get("deadline_text"))
         ]
+
+        # Step 2: Deduplicate across portals once on full candidate active set
+        deduped_active = cluster_cross_portal_jobs(active_list)
+
+        # Step 3: Assign strictly mutually exclusive effective display tier
+        for it in deduped_active:
+            _assign_effective_display_tier(it)
+
+        # Step 4: Compute guaranteed reconciliated counts
+        all_cnt = len(deduped_active)
+        direct_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "DIRECT")
+        adjacent_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "ADJACENT")
+        public_intern_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "PUBLIC_INTERNSHIP")
+        staged_cnt = sum(1 for it in deduped_active if it.get("status") == "STAGED")
+        audited_cnt = sum(1 for it in deduped_active if it.get("status") == "AUDITED")
+
+        tier_counts = {
+            "ALL": all_cnt,
+            "DIRECT": direct_cnt,
+            "ADJACENT": adjacent_cnt,
+            "PUBLIC_INTERNSHIP": public_intern_cnt,
+        }
+        status_counts = {
+            "ALL": all_cnt,
+            "STAGED": staged_cnt,
+            "AUDITED": audited_cnt,
+        }
+
+        # Step 5: Filter by tab status or tier if selected
+        filtered_items = deduped_active
+        if filters.status and filters.status.upper() != "ALL":
+            filtered_items = [it for it in filtered_items if it.get("status") == filters.status]
+
+        t_low = (filters.tier or "").strip().lower()
+        if t_low and t_low != "all":
+            if t_low == "direct":
+                filtered_items = [it for it in filtered_items if it["_effective_display_tier"] == "DIRECT"]
+            elif t_low == "adjacent":
+                filtered_items = [it for it in filtered_items if it["_effective_display_tier"] == "ADJACENT"]
+            elif t_low in ("internship", "public_internship"):
+                filtered_items = [it for it in filtered_items if it["_effective_display_tier"] == "PUBLIC_INTERNSHIP"]
+
+        total = len(filtered_items)
+        offset = (filters.page - 1) * filters.limit
+        paginated_items = filtered_items[offset : offset + filters.limit]
+
         return {
-            "items": cluster_cross_portal_jobs(active_serialized),
+            "items": paginated_items,
             "total": total,
             "page": filters.page,
             "limit": filters.limit,
             "total_pages": max(1, math.ceil(total / filters.limit)),
             "requires_profile": False,
-            "tier_counts": {"ALL": all_cnt, "DIRECT": int(agg_row[1] or 0), "ADJACENT": int(agg_row[2] or 0), "PUBLIC_INTERNSHIP": int(agg_row[3] or 0)},
-            "status_counts": {"ALL": all_cnt, "STAGED": int(agg_row[4] or 0), "AUDITED": int(agg_row[5] or 0)},
+            "tier_counts": tier_counts,
+            "status_counts": status_counts,
         }

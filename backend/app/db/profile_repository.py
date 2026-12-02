@@ -320,11 +320,28 @@ class ProfileRepository:
                         return prof_by_uid
 
                 if target:
+                    try:
+                        prof_by_email = session.exec(
+                            select(CandidateProfile)
+                            .where(CandidateProfile.email == target)
+                            .order_by(CandidateProfile.updated_at.desc())
+                        ).first()
+                        if prof_by_email and (prof_by_email.full_name or prof_by_email.raw_markdown):
+                            if resolved_uid is not None and prof_by_email.user_id is None:
+                                prof_by_email.user_id = resolved_uid
+                                session.add(prof_by_email)
+                                session.commit()
+                                session.refresh(prof_by_email)
+                            return prof_by_email
+                    except Exception:
+                        pass
+
                     profiles = session.exec(
-                        select(CandidateProfile).order_by(CandidateProfile.updated_at.desc())
+                        select(CandidateProfile).order_by(CandidateProfile.updated_at.desc()).limit(50)
                     ).all()
                     for prof in profiles:
-                        if str((prof.parsed_skills or {}).get("owner_email") or "").strip().lower() == target:
+                        prof_owner = str((prof.parsed_skills or {}).get("owner_email") or "").strip().lower()
+                        if prof_owner == target or str(prof.email or "").strip().lower() == target:
                             if prof.full_name or prof.raw_markdown:
                                 if resolved_uid is not None and prof.user_id is None:
                                     prof.user_id = resolved_uid

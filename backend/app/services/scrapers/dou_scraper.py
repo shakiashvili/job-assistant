@@ -16,7 +16,6 @@ class DouScraper(BasePortalScraper):
 
     portal_name = "dou.ua"
     market = "UA_REMOTE"
-    SEARCH_URL = "https://jobs.dou.ua/vacancies/?category=QA&remote"
 
     def parse_html_listings(
         self,
@@ -123,12 +122,10 @@ class DouScraper(BasePortalScraper):
         search_url: Optional[str] = None,
         candidate_languages: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        if not allow_network:
+        if not allow_network or not search_url:
             return []
-        target_url = search_url or self.SEARCH_URL
+        target_url = search_url
         urls = [target_url]
-        if "category=QA" in target_url and "search=" not in target_url:
-            urls.append("https://jobs.dou.ua/vacancies/?category=QA&search=Automation&remote")
         return await self.scrape_and_enrich_urls(
             urls,
             lambda html: self.parse_html_listings(html, candidate_languages=candidate_languages),

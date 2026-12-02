@@ -17,7 +17,6 @@ class JustJoinScraper(BasePortalScraper):
 
     portal_name = "justjoin.it"
     market = "GLOBAL_REMOTE"
-    SEARCH_URL = "https://justjoin.it/job-offers/all-locations/testing?workplace=remote"
 
     def parse_html_listings(self, html: str) -> List[Dict[str, Any]]:
         soup = self.make_soup(html)
@@ -171,9 +170,9 @@ class JustJoinScraper(BasePortalScraper):
         search_url: Optional[str] = None,
         candidate_languages: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        if not allow_network:
+        if not allow_network or not search_url:
             return []
-        target_url = search_url or self.SEARCH_URL
+        target_url = search_url
         urls = [target_url]
         if "experience-level=" not in target_url:
             urls.append(f"{target_url}&experience-level=junior,mid")

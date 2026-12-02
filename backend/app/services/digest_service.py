@@ -71,23 +71,10 @@ def get_local_digest_date(now_utc: Optional[datetime] = None, tz_name: Optional[
     return local_dt.strftime("%Y-%m-%d")
 
 
-def _norm_url(url: Optional[str]) -> str:
-    raw = (url or "").strip().lower()
-    if not raw:
-        return ""
-    raw = re.sub(r"^https?://(?:www\.)?", "", raw).rstrip("/")
-    m_jge = re.search(r"jobs\.ge/(?:ge|en)/?\?.*?\bid=(\d+)", raw, re.I)
-    if m_jge:
-        return f"jobs.ge/id={m_jge.group(1)}"
-    return raw
-
-
-def _norm_company_title_key(company: Optional[str], title: Optional[str]) -> Optional[Tuple[str, str]]:
-    c = _NON_ALNUM_RE.sub(" ", str(company or "").lower()).strip()
-    t = _NON_ALNUM_RE.sub(" ", str(title or "").lower()).strip()
-    if not c or not t or c in ("unknown", "company", "confidential", "hiring company"):
-        return None
-    return (c, t)
+from .url_dedup import (
+    canonical_company_title_key as _norm_company_title_key,
+    canonical_job_url_key as _norm_url,
+)
 
 
 def _job_matches_saved_filter(
@@ -367,19 +354,27 @@ def _load_previously_sent_and_yesterday(
     today_date: str,
     progressed_ids: Set[int],
     progressed_urls: Set[str],
+    channel: Optional[str] = None,
 ) -> Tuple[Set[int], Set[str], Set[Tuple[str, str]], List[Dict[str, Any]]]:
     """
     Returns (sent_job_ids, sent_urls, sent_company_title_keys, exact_yesterday_reminders).
     STRICT: Only vacancies delivered literally yesterday (today - 1 day) appear in yesterday_reminders.
     Jobs sent 2+ days ago are NEVER included in yesterday_reminders.
+    Channel-scoped: When channel is passed (e.g. 'email' or 'telegram'), only logs delivered to that channel
+    are counted as sent, so sending to Telegram never blocks email delivery.
     """
     prev_logs = session.exec(
         select(DigestDeliveryLog)
         .where(col(DigestDeliveryLog.user_id) == user_id)
         .order_by(col(DigestDeliveryLog.sent_at).desc())
     ).all()
+    target_ch = channel.strip().lower() if channel else None
+    matching_logs = [
+        lg for lg in prev_logs
+        if not target_ch or target_ch in [c.strip().lower() for c in (lg.channels or "").split(",") if c.strip()]
+    ]
     sent_job_ids: Set[int] = {
-        int(lg.job_posting_id) for lg in prev_logs if lg.job_posting_id is not None
+        int(lg.job_posting_id) for lg in matching_logs if lg.job_posting_id is not None
     }
     sent_urls: Set[str] = set()
     sent_ct_keys: Set[Tuple[str, str]] = set()
@@ -404,7 +399,7 @@ def _load_previously_sent_and_yesterday(
 
     yest_job_ids = [
         int(lg.job_posting_id)
-        for lg in prev_logs
+        for lg in matching_logs
         if lg.digest_date == yesterday_date and lg.job_posting_id is not None
     ]
     if not yest_job_ids:
@@ -568,6 +563,7 @@ def collect_saved_search_digest(
     language: str = "en",
     fresh_only: bool = True,
     max_age_days: int = 30,
+    channel: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Collects ONLY fresh (never previously sent by ID, URL, or company+title) vacancies,
@@ -591,7 +587,7 @@ def collect_saved_search_digest(
         )
         progressed_ids, progressed_urls = _load_progressed_applications(session, user_id)
         sent_job_ids, sent_urls, sent_ct_keys, yesterday_reminders = _load_previously_sent_and_yesterday(
-            session, user_id, today_date, progressed_ids, progressed_urls
+            session, user_id, today_date, progressed_ids, progressed_urls, channel=channel
         )
 
         raw_rows = list(
@@ -931,21 +927,26 @@ def _record_delivered_digest(
         session.commit()
 
 
-def has_daily_digest_run_today(user_id: int, digest_date: Optional[str] = None) -> bool:
-    """Checks whether today's digest run has already been logged for user_id."""
+def has_daily_digest_run_today(user_id: int, digest_date: Optional[str] = None, channel: Optional[str] = None) -> bool:
+    """Checks whether today's digest run has already been logged for user_id (optionally channel-scoped)."""
     init_db()
     target_date = digest_date or get_local_digest_date()
+    target_ch = channel.strip().lower() if channel else None
     with Session(engine) as session:
-        hit = session.exec(
-            select(DigestDeliveryLog.id)
+        logs = session.exec(
+            select(DigestDeliveryLog)
             .where(
                 col(DigestDeliveryLog.user_id) == user_id,
                 col(DigestDeliveryLog.digest_date) == target_date,
                 col(DigestDeliveryLog.job_posting_id).is_(None),
             )
-            .limit(1)
-        ).first()
-    return hit is not None
+        ).all()
+        if not target_ch:
+            return len(logs) > 0
+        return any(
+            target_ch in [c.strip().lower() for c in (lg.channels or "").split(",") if c.strip()]
+            for lg in logs
+        )
 
 
 def get_user_digest_status(user_id: int) -> Dict[str, Any]:
@@ -1006,6 +1007,7 @@ def dispatch_saved_search_digest(
     eff_min_score = min_score if min_score is not None else float(getattr(user, "digest_min_score", 55.0) or 55.0)
     default_channels = [c.strip().lower() for c in str(getattr(user, "digest_channels", "in_app,email,telegram") or "in_app,email,telegram").split(",") if c.strip()]
     active_channels = [c.lower() for c in (channels if channels is not None else default_channels)]
+    target_channel_for_scope = active_channels[0] if len(active_channels) == 1 else None
 
     digest = collect_saved_search_digest(
         user.id,
@@ -1013,6 +1015,7 @@ def dispatch_saved_search_digest(
         include_all_vacancies=include_all_vacancies,
         digest_date=digest_date,
         language=lang,
+        channel=target_channel_for_scope,
     )
     body_text = format_digest_text(digest, lang=lang)
     email_html = format_digest_email_html(digest, lang=lang)

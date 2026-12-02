@@ -1336,3 +1336,31 @@ export const optimizeLinkedInProfile = (
     body: { target_role, language },
     errorMessage: 'Failed to optimize LinkedIn profile',
   });
+
+export interface LinkedInBooleanQueryItem {
+  id: string;
+  label: string;
+  region: string;
+  geo_id: string;
+  employment_types: string[];
+  f_jt: string;
+  f_wt: string;
+  experience_filter: string;
+  experience_label: string;
+  boolean_query: string;
+  search_url: string;
+  guest_api_url: string;
+}
+
+export interface LinkedInBooleanQueriesResponse {
+  requires_profile: boolean;
+  target_role: string;
+  detected_industry?: string;
+  queries: LinkedInBooleanQueryItem[];
+  message?: string;
+}
+
+export const fetchLinkedInBooleanQueries = (): Promise<LinkedInBooleanQueriesResponse> =>
+  apiJson('/jobs/linkedin-boolean-queries', {
+    fallbackValue: { requires_profile: true, target_role: '', queries: [] },
+  });

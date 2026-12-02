@@ -161,7 +161,7 @@ def generate_b2b_contractor_proposal(
         f"Hi {req.target_company} Team,\n\n"
         f"I am reaching out regarding your {req.target_role} opening as a remote B2B specialist with hands-on experience in {skills_str}.\n\n"
         f"Why B2B engagement is frictionless with me:\n"
-        f"- Timezone Overlap: Based in Tbilisi (UTC+4, DST-free), providing full daily overlap with {req.client_region} standups and code/QA reviews.\n"
+        f"- Timezone Overlap: Based in Tbilisi (UTC+4, DST-free), providing full daily overlap with {req.client_region} standups and deliverable reviews.\n"
         f"- Zero Sponsorship Overhead: Registered independent B2B contractor in Georgia billing cleanly via monthly invoice (USD/EUR SWIFT, Wise, Payoneer, or Deel/Remote).\n"
         f"{rate_line}\n"
         f"Happy to share work samples or jump on a brief intro call this week.\n\n"

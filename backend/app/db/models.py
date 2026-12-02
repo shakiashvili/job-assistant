@@ -227,6 +227,7 @@ class UserJobMatch(SQLModel, table=True):
     skill_overlap_pct: Optional[int] = Field(default=None)
     matched_skills: List[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     missing_skills: List[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    mismatch_gap_summary: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
     match_breakdown: Dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     status: str = Field(default="STAGED", index=True)  # DISCOVERED, STAGED, AUDITED, FILTERED_OUT, APPLIED, IGNORED
     filter_out_reason: Optional[str] = Field(default=None)

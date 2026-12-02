@@ -131,9 +131,9 @@ def test_link_validator_and_deadline_expiration():
     assert is_expired is False
 
     # 3. English deadline format (ISO and day-first/month-first named months)
-    text_en = "Apply before: 2026-11-30. Seniority: Mid-level."
+    text_en = "Apply before: 2027-11-30. Seniority: Mid-level."
     dl_date, dl_str, is_expired = parse_vacancy_deadline(text_en)
-    assert dl_str == "2026-11-30"
+    assert dl_str == "2027-11-30"
     assert is_expired is False
 
     dl_date, dl_str, is_expired = parse_vacancy_deadline("Apply before 15 January 2024")

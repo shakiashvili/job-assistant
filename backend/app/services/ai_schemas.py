@@ -64,6 +64,20 @@ class SemanticRerankBatchSchema(BaseModel):
     rankings: List[SemanticRerankItemSchema] = Field(default_factory=list)
 
 
+class SingleVacancyAIMatch(BaseModel):
+    vacancy_id: str = Field(..., description="ID or unique key of the vacancy")
+    is_role_match: bool = Field(default=True, description="False if this job is an entirely different profession/domain")
+    semantic_score: float = Field(default=50.0, ge=0.0, le=100.0, description="Semantic match score between 0 and 100")
+    matched_skills: List[str] = Field(default_factory=list, description="Candidate skills explicitly relevant to this job")
+    missing_skills: List[str] = Field(default_factory=list, description="Requirements from the JD not found in candidate profile")
+    mismatch_gap_summary: str = Field(default="", max_length=500, description="1-2 sentence grounded summary of role alignment or gaps")
+    role_alignment_category: str = Field(default="DIRECT", description="DIRECT, ADJACENT, or IRRELEVANT")
+
+
+class BatchVacancyAIMatchSchema(BaseModel):
+    matches: List[SingleVacancyAIMatch] = Field(default_factory=list)
+
+
 class CVLocalizedWorkItemSchema(BaseModel):
     role: str = Field(default="", max_length=200)
     highlights: List[str] = Field(default_factory=list)

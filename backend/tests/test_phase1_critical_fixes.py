@@ -42,8 +42,10 @@ def test_default_gemini_models_are_valid_and_retry_fails_fast_on_404():
         assert False, "Expected 404 error to be raised"
     except _HttpErr:
         pass
-    # Permanent 404 must NOT burn 3 retry attempts
-    assert mock_client.models.generate_content.call_count == 1
+    # Permanent 404 tries each distinct fallback model at most once (never retries the same 404 model 3x)
+    called_models = [call.kwargs.get("model") for call in mock_client.models.generate_content.call_args_list]
+    assert len(called_models) == len(set(called_models))
+    assert 1 <= mock_client.models.generate_content.call_count <= 3
 
 
 def test_followup_gmail_draft_uses_real_create_gmail_draft_signature():

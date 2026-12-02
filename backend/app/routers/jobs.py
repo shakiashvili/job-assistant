@@ -58,9 +58,36 @@ class SalaryEstimateRequest(BaseModel):
     portal: str = "generic"
 
 
-def _is_profile_uploaded_for_user(profile: Optional[CandidateProfile], user_email: str) -> bool:
-    """Returns True when the user has EITHER an uploaded CV/skills file OR a ready manually completed profile."""
+def _is_draft_qa_placeholder(profile: Optional[CandidateProfile]) -> bool:
+    """Returns True if a profile is an unconfirmed draft or sample QA Engineer placeholder that must never be treated as valid."""
     if not profile:
+        return True
+    ps = profile.parsed_skills or {}
+    status = str(ps.get("profile_status") or "").strip().lower()
+    user_uploaded = bool(ps.get("user_uploaded", False))
+    email_low = str(profile.email or "").strip().lower()
+    name_low = str(profile.full_name or "").strip().lower()
+    raw_md = str(profile.raw_markdown or "").strip()
+
+    # Any un-uploaded draft profile is not valid until user uploads a CV or completes & marks profile ready
+    if status == "draft" and not user_uploaded:
+        raw_vault = ps.get("ground_truth_vault")
+        vault: Dict[str, Any] = raw_vault if isinstance(raw_vault, dict) else {}
+        has_real_content = bool((ps.get("all_skills") or []) or (vault.get("work_history") or []) or (vault.get("education") or []))
+        if not has_real_content:
+            return True
+        if email_low == "qa.candidate@example.com" or "sample qa" in name_low or "sample qa automation" in raw_md.lower():
+            return True
+    if not user_uploaded and not raw_md and (email_low == "qa.candidate@example.com" or "sample qa" in name_low):
+        return True
+    return False
+
+
+def _is_profile_uploaded_for_user(profile: Optional[CandidateProfile], user_email: str) -> bool:
+    """Returns True when the user has EITHER an uploaded CV/skills file OR a ready manually completed profile (never a QA draft)."""
+    if not profile:
+        return False
+    if _is_draft_qa_placeholder(profile):
         return False
     ps = profile.parsed_skills or {}
     owner = str(ps.get("owner_email") or "").strip().lower()
@@ -303,6 +330,33 @@ def get_job_sources_health(current_user: User = Depends(get_current_user)) -> Di
     return {
         "sources": scraper_orchestrator.get_source_health(),
         "default_portals": list(scraper_orchestrator.DEFAULT_PORTALS),
+    }
+
+
+@router.get("/jobs/linkedin-boolean-queries")
+def get_linkedin_boolean_queries(current_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    """
+    Returns personalized LinkedIn Boolean job searches for European Union & EMEA
+    (Remote B2B/Contractor, Part-Time, Full-Time) filtered to the candidate's real role and experience band.
+    Never returns QA defaults for blank or draft profiles.
+    """
+    owner = current_user.email if current_user.email != "guest@talentflow.local" else None
+    profile = ground_truth_store.get_profile_record(owner_email=owner, user_id=current_user.id)
+    if not _is_profile_uploaded_for_user(profile, current_user.email):
+        return {
+            "requires_profile": True,
+            "target_role": "",
+            "queries": [],
+            "message": "Upload your CV or complete your profile to generate personalized EU/EMEA LinkedIn Boolean searches.",
+        }
+    parsed_skills = dict(profile.parsed_skills) if isinstance(profile.parsed_skills, dict) else {}
+    headline = str(parsed_skills.get("headline") or parsed_skills.get("primary_role") or "").strip()
+    search_cfg = profile_service.get_search_queries_for_profile(parsed_skills, headline=headline)
+    return {
+        "requires_profile": False,
+        "target_role": search_cfg.get("target_role") or headline,
+        "detected_industry": search_cfg.get("detected_industry") or "",
+        "queries": search_cfg.get("linkedin_boolean_queries") or [],
     }
 
 
@@ -660,6 +714,46 @@ def send_saved_search_digest(
     return dispatch_saved_search_digest(
         current_user,
         channels=body.channels,
+        telegram_chat_id=body.telegram_chat_id,
+        min_score=body.min_score,
+        include_all_vacancies=body.include_all_vacancies,
+        language=body.language,
+        dry_run=body.dry_run,
+    )
+
+
+@router.post("/saved-searches/send-digest/telegram")
+def send_telegram_digest_now(
+    req: Optional[SavedSearchDigestRequest] = None,
+    current_user: User = Depends(get_current_user),
+):
+    """Dispatches digest strictly to Telegram."""
+    from ..services.digest_service import dispatch_saved_search_digest
+
+    body = req or SavedSearchDigestRequest()
+    return dispatch_saved_search_digest(
+        current_user,
+        channels=["telegram"],
+        telegram_chat_id=body.telegram_chat_id,
+        min_score=body.min_score,
+        include_all_vacancies=body.include_all_vacancies,
+        language=body.language,
+        dry_run=body.dry_run,
+    )
+
+
+@router.post("/saved-searches/send-digest/email")
+def send_email_digest_now(
+    req: Optional[SavedSearchDigestRequest] = None,
+    current_user: User = Depends(get_current_user),
+):
+    """Dispatches digest strictly to Email/Gmail."""
+    from ..services.digest_service import dispatch_saved_search_digest
+
+    body = req or SavedSearchDigestRequest()
+    return dispatch_saved_search_digest(
+        current_user,
+        channels=["email"],
         telegram_chat_id=body.telegram_chat_id,
         min_score=body.min_score,
         include_all_vacancies=body.include_all_vacancies,

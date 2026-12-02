@@ -48,7 +48,19 @@ DOMAIN_SHORT_CODES: Dict[str, str] = {
 
 def normalize_domain_key(industry: str) -> str:
     low = (industry or "general_professional").strip().lower()
-    return CANONICAL_DOMAIN_ALIASES.get(low, low or "general_professional")
+    if not low or low == "general_professional":
+        return "general_professional"
+    if low in CANONICAL_DOMAIN_ALIASES:
+        return CANONICAL_DOMAIN_ALIASES[low]
+    if low in DOMAIN_SHORT_CODES:
+        return low
+    # Normalize human-readable AI industry strings (e.g. "Customer Support & Operations" -> "customer_service")
+    if "customer" in low or "client care" in low or "call center" in low or "მომხმარებელ" in low:
+        return "customer_service"
+    for domain_key, keywords in DOMAIN_DETECTION_RULES:
+        if any(kw in low for kw in keywords):
+            return domain_key
+    return low
 
 
 # Ordered specificity rules used to classify a target vacancy title/description into a canonical domain
@@ -176,7 +188,7 @@ DOMAIN_PROFILE_CATALOG: List[Dict[str, Any]] = [
         "target_industry": "customer_service",
         "detected_industry": "Customer Support & Client Success",
         "primary_role": "Customer Service & Client Care Specialist",
-        "adjacent_roles": ["Technical Support Specialist L1/L2", "Client Onboarding Coordinator", "Manual QA / Support Specialist", "Operations Assistant"],
+        "adjacent_roles": ["Technical Support Specialist L1/L2", "Client Onboarding Coordinator", "Client Experience / Service Quality Specialist", "Operations Assistant"],
         "signals": ["customer service", "client care", "zendesk", "intercom", "omnichannel support", "მომხმარებელთა მხარდაჭერა"],
     },
     {

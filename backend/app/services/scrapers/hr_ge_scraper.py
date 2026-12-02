@@ -35,7 +35,7 @@ class HrGeScraper(BasePortalScraper):
 
     portal_name = "hr.ge"
     market = "GE_DOMESTIC"
-    CATEGORY_IT_QA_URL = "https://www.hr.ge/search-posting?q=QA"
+    DEFAULT_SEARCH_URL = "https://www.hr.ge/search-posting"
 
     def parse_html_listings(
         self,
@@ -195,7 +195,7 @@ class HrGeScraper(BasePortalScraper):
     ) -> List[Dict[str, Any]]:
         if not allow_network:
             return []
-        urls = search_urls or ([search_url] if search_url else [self.CATEGORY_IT_QA_URL])
+        urls = search_urls or ([search_url] if search_url else [self.DEFAULT_SEARCH_URL])
         return await self.scrape_and_enrich_urls(
             urls,
             lambda html: self.parse_html_listings(html, domain_keywords=domain_keywords),
