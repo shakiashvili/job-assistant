@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { LanguageProvider } from '../contexts/LanguageContext';
 import { B2BMarketHub } from '../components/B2BMarketHub';
+import { DiscoveryFeed } from '../components/DiscoveryFeed';
 import { InterviewPrepModal } from '../components/InterviewPrepModal';
 import * as api from '../services/api';
 
@@ -189,5 +190,42 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
       expect(screen.getByText(/88\/100/i)).toBeInTheDocument();
     });
     expect(api.prepareInterview).toHaveBeenCalled();
+  });
+
+  it('DiscoveryFeed exposes Active <=30d Ghost-Hidden badge and Junior / Middle / Junior+Middle quick filters', () => {
+    const onAdvancedFiltersChange = vi.fn();
+    render(
+      <LanguageProvider>
+        <DiscoveryFeed
+          candidateProfile={{ headline: 'Python Developer', primary_role: 'Python Developer' }}
+          visibleJobs={[]}
+          profileUploaded={true}
+          requiresProfile={false}
+          isScraping={false}
+          selectedPortalFilter="ALL"
+          onSelectPortalFilter={() => {}}
+          dbStatusFilter="ALL"
+          onSelectStatusFilter={() => {}}
+          scrapeStats={null}
+          preparedEmailPkg={null}
+          onDismissEmailPkg={() => {}}
+          draftingJobId={null}
+          onRunScrapers={() => {}}
+          onUploadClick={() => {}}
+          onSelectJob={() => {}}
+          onDraftInGmail={() => {}}
+          advancedFilters={{}}
+          onAdvancedFiltersChange={onAdvancedFiltersChange}
+        />
+      </LanguageProvider>
+    );
+
+    expect(screen.getByText(/Active ≤30d · Ghost Hidden/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Junior$/i }));
+    expect(onAdvancedFiltersChange).toHaveBeenCalledWith({ experience_level: 'junior' });
+    fireEvent.click(screen.getByRole('button', { name: /^Middle$/i }));
+    expect(onAdvancedFiltersChange).toHaveBeenCalledWith({ experience_level: 'middle' });
+    fireEvent.click(screen.getByRole('button', { name: /^Junior \+ Middle$/i }));
+    expect(onAdvancedFiltersChange).toHaveBeenCalledWith({ experience_level: 'junior_mid' });
   });
 });

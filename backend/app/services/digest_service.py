@@ -23,8 +23,13 @@ from ..db.models import (
     utc_now,
 )
 from ..db.profile_repository import ground_truth_store
+from .company_validator import MAX_ACTIVE_JOB_AGE_DAYS, company_validator
 from .gmail_service import gmail_service
-from .job_query_service import POST_DISCOVERED_MATCH_STATUSES, PRE_APPLIED_TRACKER_STATUSES
+from .job_query_service import (
+    POST_DISCOVERED_MATCH_STATUSES,
+    PRE_APPLIED_TRACKER_STATUSES,
+    matches_experience_level_filter,
+)
 from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
@@ -93,6 +98,17 @@ def _job_matches_saved_filter(
         haystack = f"{job.title or ''} {job.company or ''} {job.description_raw or ''}".lower()
         if search_q not in haystack:
             return False
+    exp_lvl = str(filters.get("experience_level") or "").strip()
+    if exp_lvl and exp_lvl.lower() != "all" and not matches_experience_level_filter(
+        {
+            "title": job.title or "",
+            "description_raw": job.description_raw or "",
+            "employment_type": job.employment_type,
+            "experience_min_years": job.experience_min_years,
+        },
+        exp_lvl,
+    ):
+        return False
     return not (filters.get("b2b_only") and not job.is_remote)
 
 
@@ -608,16 +624,35 @@ def collect_saved_search_digest(
                 .limit(250)
             ).all()
         )
+        effective_age_cap = min(max(1, max_age_days), MAX_ACTIVE_JOB_AGE_DAYS)
+        stale_cutoff = datetime.now(UTC) - timedelta(days=effective_age_cap)
         rows: List[Tuple[JobPosting, UserJobMatch]] = []
         for jp, um in raw_rows:
             if _is_progressed(jp, progressed_ids, progressed_urls):
                 continue
             if is_vacancy_deadline_expired(jp.deadline_text, jp.description_raw):
                 continue
-            if fresh_only and jp.published_at is not None:
-                p_dt = jp.published_at if jp.published_at.tzinfo else jp.published_at.replace(tzinfo=UTC)
+            ref_dt = jp.published_at or jp.scraped_at
+            if fresh_only and ref_dt is not None:
+                p_dt = ref_dt if ref_dt.tzinfo else ref_dt.replace(tzinfo=UTC)
                 if p_dt < stale_cutoff:
                     continue
+            trust_check = company_validator.compute_vacancy_trust_score(
+                {
+                    "company": jp.company,
+                    "title": jp.title,
+                    "description_raw": jp.description_raw,
+                    "portal": jp.portal,
+                    "market": jp.market,
+                    "target_email": jp.target_email,
+                    "published_at": jp.published_at,
+                    "scraped_at": jp.scraped_at,
+                    "salary_min": jp.salary_min,
+                    "salary_max": jp.salary_max,
+                }
+            )
+            if trust_check.get("is_ghosted") or trust_check.get("trust_badge") == "GHOST_RISK":
+                continue
             rows.append((jp, um))
 
         if include_all_vacancies:

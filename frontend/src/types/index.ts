@@ -285,6 +285,9 @@ export interface DbJobPosting {
   status: 'DISCOVERED' | 'FILTERED_OUT' | 'AUDITED' | 'STAGED' | 'APPLIED' | 'REJECTED' | string;
   deadline_text?: string | null;
   is_link_live?: boolean;
+  experience_level_band?: 'INTERN' | 'JUNIOR' | 'MIDDLE' | 'SENIOR' | string;
+  is_ghosted?: boolean;
+  is_stale_over_30d?: boolean;
   delivery_channel?: string | null;
   target_email?: string | null;
   email_subject?: string | null;

@@ -9,7 +9,7 @@ from sqlmodel import Session, and_, col, or_, select
 from ..db.database import engine, init_db
 from ..db.models import ApplicationRecord, ApplicationTracker, JobPosting, SavedJob, User, UserJobMatch, utc_now
 from ..db.profile_repository import ground_truth_store
-from .company_validator import company_validator
+from .company_validator import MAX_ACTIVE_JOB_AGE_DAYS, company_validator
 from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
@@ -43,11 +43,198 @@ INDUSTRY_KEYWORDS: Dict[str, List[str]] = {
 }
 
 EXPERIENCE_PATTERNS: Dict[str, List[str]] = {
-    "intern": ["intern", "trainee", "სტაჟირ", "graduate", "entry"],
-    "junior": ["junior", "entry", "associate", "0-2", "1-2", "1+ year"],
-    "mid": ["mid", "middle", "2-4", "3-5", "3+ year", "regular"],
-    "senior": ["senior", "lead", "principal", "staff", "5+ year", "architect"],
+    "intern": ["intern", "trainee", "სტაჟირ", "სტაჟიორ", "graduate", "entry"],
+    "junior": ["junior", "jr.", "entry", "associate", "უმცროსი", "დამწყები", "ჯუნიორ", "0-2", "1-2", "1+ year"],
+    "mid": ["mid", "middle", "mid-level", "regular", "intermediate", "საშუალო", "2-4", "2-5", "3-5", "2+ year", "3+ year"],
+    "middle": ["mid", "middle", "mid-level", "regular", "intermediate", "საშუალო", "2-4", "2-5", "3-5", "2+ year", "3+ year"],
+    "senior": ["senior", "sr.", "lead", "principal", "staff", "5+ year", "architect", "უფროსი"],
 }
+
+_TITLE_SENIOR_RE = re.compile(
+    r"(?:\b(?:senior|sr\.?|lead|team\s+lead|tech\s+lead|principal|staff|architect|head\s+of|director|vp|chief)\b|უფროსი)",
+    re.I,
+)
+_TITLE_INTERN_RE = re.compile(
+    r"(?:\b(?:intern|internship|trainee|apprentice|graduate\s+program)\b|სტაჟირ|სტაჟიორ)",
+    re.I,
+)
+_TITLE_JUNIOR_RE = re.compile(
+    r"(?:\b(?:junior|jr\.?|entry[\s-]?level|associate|grad(?:uate)?)\b|უმცროსი|დამწყები|ჯუნიორ)",
+    re.I,
+)
+_TITLE_MIDDLE_RE = re.compile(
+    r"(?:\b(?:middle|mid[\s-]?level|mid|regular|intermediate|specialist)\b|საშუალო|მიდლ)",
+    re.I,
+)
+_JD_JUNIOR_YRS_RE = re.compile(r"\b(?:0\s*[-–]\s*[12]|1\s*[-–]\s*2|up\s+to\s+2|1\+?)\s*(?:years?|yrs?|წელი|წლიანი)\b", re.I)
+_JD_MIDDLE_YRS_RE = re.compile(r"\b(?:2\s*[-–]\s*[45]|3\s*[-–]\s*5|[234]\+?)\s*(?:years?|yrs?|წელი|წლიანი)\b", re.I)
+_JD_SENIOR_YRS_RE = re.compile(r"\b(?:[5-9]|1[0-5])\s*\+?\s*(?:years?|yrs?|წელი|წლიანი)\b", re.I)
+
+
+_EXPLICIT_MIDDLE_TITLE_RE = re.compile(r"\b(?:middle|mid[\s-]?level|mid)\b|საშუალო|მიდლ", re.I)
+
+_EXPERIENCE_TARGET_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "junior_mid": ("junior", "middle"),
+    "junior_middle": ("junior", "middle"),
+    "junior-mid": ("junior", "middle"),
+    "junior-middle": ("junior", "middle"),
+    "jr_mid": ("junior", "middle"),
+    "mid": ("middle",),
+    "middle": ("middle",),
+    "mid_level": ("middle",),
+    "mid-level": ("middle",),
+    "regular": ("middle",),
+    "intermediate": ("middle",),
+    "junior": ("junior",),
+    "jr": ("junior",),
+    "entry": ("junior",),
+    "entry_level": ("junior",),
+    "entry-level": ("junior",),
+    "intern": ("intern",),
+    "internship": ("intern",),
+    "trainee": ("intern",),
+    "graduate": ("intern",),
+    "senior": ("senior",),
+    "sr": ("senior",),
+    "lead": ("senior",),
+    "principal": ("senior",),
+    "staff": ("senior",),
+}
+
+
+def _parse_exp_years(raw: Any) -> Optional[float]:
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _band_from_years_or_desc(exp_years: Optional[float], desc: str) -> str:
+    if exp_years is not None:
+        if exp_years <= 0.5:
+            return "INTERN"
+        if exp_years <= 2.0:
+            return "JUNIOR"
+        return "MIDDLE" if exp_years < 5.0 else "SENIOR"
+    if _JD_SENIOR_YRS_RE.search(desc) and not _JD_JUNIOR_YRS_RE.search(desc):
+        return "SENIOR"
+    if _JD_MIDDLE_YRS_RE.search(desc):
+        return "MIDDLE"
+    return "JUNIOR" if _JD_JUNIOR_YRS_RE.search(desc) else "MIDDLE"
+
+
+def classify_experience_level_band(job_dict: Dict[str, Any]) -> str:
+    """Classifies a vacancy into INTERN, JUNIOR, MIDDLE, or SENIOR using title + structured years + JD cues."""
+    title = str(job_dict.get("title") or "")
+    desc = str(job_dict.get("description_raw") or "")
+    emp = str(job_dict.get("employment_type") or "").upper()
+    exp_years = _parse_exp_years(job_dict.get("experience_min_years"))
+
+    if _TITLE_SENIOR_RE.search(title):
+        return "SENIOR"
+    if emp == "INTERNSHIP" or _TITLE_INTERN_RE.search(title):
+        return "INTERN"
+    if _TITLE_JUNIOR_RE.search(title):
+        return "JUNIOR"
+    if _TITLE_MIDDLE_RE.search(title):
+        if exp_years is not None and exp_years >= 5.0:
+            return "SENIOR"
+        if exp_years is not None and exp_years <= 1.5 and not _EXPLICIT_MIDDLE_TITLE_RE.search(title):
+            return "JUNIOR"
+        return "MIDDLE"
+    return _band_from_years_or_desc(exp_years, desc)
+
+
+def _expand_experience_targets(raw: str) -> set[str]:
+    targets: set[str] = set()
+    for tok in re.split(r"[,+/|]+", raw):
+        clean = tok.strip()
+        if clean:
+            targets.update(_EXPERIENCE_TARGET_ALIASES.get(clean, (clean,)))
+    return targets
+
+
+def _matches_junior(title: str, desc: str, band: str, exp_years: Optional[float]) -> bool:
+    if _TITLE_SENIOR_RE.search(title) or (exp_years is not None and exp_years >= 3.0):
+        return False
+    if band == "JUNIOR" or _TITLE_JUNIOR_RE.search(title):
+        return True
+    if _EXPLICIT_MIDDLE_TITLE_RE.search(title):
+        return False
+    if exp_years is not None and 0.0 < exp_years <= 2.5:
+        return True
+    return bool(_JD_JUNIOR_YRS_RE.search(desc) and not _JD_SENIOR_YRS_RE.search(desc))
+
+
+def _matches_middle(title: str, desc: str, band: str, exp_years: Optional[float]) -> bool:
+    if _TITLE_SENIOR_RE.search(title) or _TITLE_INTERN_RE.search(title):
+        return False
+    if exp_years is not None and (exp_years >= 5.0 or exp_years < 1.5):
+        return False
+    has_mid_title = _EXPLICIT_MIDDLE_TITLE_RE.search(title) is not None
+    if _TITLE_JUNIOR_RE.search(title) and not has_mid_title:
+        return False
+    if band == "MIDDLE" or has_mid_title or (exp_years is not None and 1.5 <= exp_years < 5.0):
+        return True
+    return bool(_JD_MIDDLE_YRS_RE.search(desc) and not _JD_SENIOR_YRS_RE.search(desc))
+
+
+def _matches_single_experience_target(
+    target: str,
+    title: str,
+    desc: str,
+    band: str,
+    exp_years: Optional[float],
+) -> bool:
+    if target == "intern":
+        return not _TITLE_SENIOR_RE.search(title) and (band == "INTERN" or _TITLE_INTERN_RE.search(title) is not None)
+    if target == "junior":
+        return _matches_junior(title, desc, band, exp_years)
+    if target == "middle":
+        return _matches_middle(title, desc, band, exp_years)
+    if target == "senior":
+        return band == "SENIOR" or _TITLE_SENIOR_RE.search(title) is not None or (exp_years is not None and exp_years >= 5.0)
+    return target in f"{title} {desc}".lower()
+
+
+def matches_experience_level_filter(job_dict: Dict[str, Any], experience_level: Optional[str]) -> bool:
+    """Accurately filters vacancies for Intern, Junior, Middle, Junior+Middle, or Senior without title/JD leaks."""
+    raw = (experience_level or "").strip().lower()
+    if not raw or raw == "all":
+        return True
+    title = str(job_dict.get("title") or "")
+    desc = str(job_dict.get("description_raw") or "")
+    band = str(job_dict.get("experience_level_band") or classify_experience_level_band(job_dict)).upper()
+    exp_years = _parse_exp_years(job_dict.get("experience_min_years"))
+    return any(
+        _matches_single_experience_target(t, title, desc, band, exp_years)
+        for t in _expand_experience_targets(raw)
+    )
+
+
+def is_excluded_ghost_or_stale_job(
+    dumped: Dict[str, Any],
+    *,
+    max_age_days: int = MAX_ACTIVE_JOB_AGE_DAYS,
+) -> bool:
+    """Returns True if a vacancy is ghosted, expired, or active for more than max_age_days (default 30)."""
+    if (
+        dumped.get("is_expired")
+        or str(dumped.get("trust_badge") or "").upper() == "GHOST_RISK"
+        or dumped.get("is_ghosted")
+        or dumped.get("is_stale_over_30d")
+    ):
+        return True
+    age = dumped.get("posting_age_days")
+    if age is not None:
+        try:
+            if int(age) > max_age_days:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return is_vacancy_deadline_expired(dumped.get("deadline_text"), dumped.get("description_raw"))
 
 EMPLOYMENT_PATTERNS: Dict[str, List[str]] = {
     "full_time": ["full-time", "full time", "სრული განაკვეთ"],
@@ -188,8 +375,6 @@ def _add_location_and_scope_conds(conds: List[Any], f: JobFilters, user_id: Opti
         conds.append((col(JobPosting.is_remote) == True) if rt_up == "REMOTE" else (col(JobPosting.remote_type) == rt_up))
     if f.salary_min is not None and f.salary_min > 0:
         conds.append(col(JobPosting.salary_max) >= f.salary_min)
-    if f.experience_level and f.experience_level.strip().lower() not in ("all", ""):
-        conds.append(_or_title_desc(EXPERIENCE_PATTERNS.get(f.experience_level.strip().lower(), [f.experience_level.strip().lower()])))
     if f.employment_type and f.employment_type.strip().lower() not in ("all", ""):
         et_key = f.employment_type.strip().lower()
         et_col_map = {
@@ -217,7 +402,10 @@ def _add_location_and_scope_conds(conds: List[Any], f: JobFilters, user_id: Opti
                 col(JobPosting.employment_type) == "CONTRACT_B2B",
             )
         )
-    if f.posted_within_days is not None:
+    if not f.include_filtered:
+        effective_max_days = min(f.posted_within_days, MAX_ACTIVE_JOB_AGE_DAYS) if f.posted_within_days is not None else MAX_ACTIVE_JOB_AGE_DAYS
+        conds.append(func.coalesce(col(JobPosting.published_at), col(JobPosting.scraped_at)) >= utc_now() - timedelta(days=effective_max_days))
+    elif f.posted_within_days is not None:
         conds.append(func.coalesce(col(JobPosting.published_at), col(JobPosting.scraped_at)) >= utc_now() - timedelta(days=f.posted_within_days))
 
 
@@ -450,9 +638,12 @@ def _serialize_job_row(
     trust_info = company_validator.compute_vacancy_trust_score(dumped)
     dumped["trust_score"] = trust_info["trust_score"]
     dumped["trust_badge"] = trust_info["trust_badge"]
+    dumped["is_ghosted"] = trust_info.get("is_ghosted", False)
+    dumped["is_stale_over_30d"] = trust_info.get("is_stale_over_30d", False)
     dumped["ghost_job_flags"] = trust_info["ghost_job_flags"]
     dumped["posting_age_days"] = trust_info["posting_age_days"]
     dumped["verify_links"] = trust_info["verify_links"]
+    dumped["experience_level_band"] = classify_experience_level_band(dumped)
     dumped["recommendation_breakdown"] = {
         "overall_relevance_score": round(float(dumped.get("suitability_score") or 0.0), 1),
         "score_disclaimer": "Heuristic profile-to-vacancy fit score (not a hiring probability).",
@@ -512,11 +703,20 @@ def _query_geo_eligible(
     if use_user_matches and not raw_rows and not f.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
         raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
 
+    effective_max_days = (
+        min(f.posted_within_days, MAX_ACTIVE_JOB_AGE_DAYS)
+        if f.posted_within_days is not None
+        else MAX_ACTIVE_JOB_AGE_DAYS
+    )
     items_geo = [
         d
         for e in raw_rows
         if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")
-        and not is_vacancy_deadline_expired(d.get("deadline_text"))
+        and (
+            f.include_filtered
+            or not is_excluded_ghost_or_stale_job(d, max_age_days=effective_max_days)
+        )
+        and matches_experience_level_filter(d, f.experience_level)
     ]
 
     deduped_active = cluster_cross_portal_jobs(items_geo)
@@ -567,6 +767,30 @@ def _query_geo_eligible(
     }
 
 
+def _serialize_and_filter_rows(
+    raw_rows: List[Any],
+    filters: JobFilters,
+    use_um: bool,
+    parsed_skills: Optional[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    effective_max_days = (
+        min(filters.posted_within_days, MAX_ACTIVE_JOB_AGE_DAYS)
+        if filters.posted_within_days is not None
+        else MAX_ACTIVE_JOB_AGE_DAYS
+    )
+    active_list: List[Dict[str, Any]] = []
+    for e in raw_rows:
+        d = _serialize_job_row(e, use_um, parsed_skills)
+        if filters.include_filtered:
+            if is_vacancy_deadline_expired(d.get("deadline_text"), d.get("description_raw")):
+                continue
+        elif is_excluded_ghost_or_stale_job(d, max_age_days=effective_max_days):
+            continue
+        if matches_experience_level_filter(d, filters.experience_level):
+            active_list.append(d)
+    return active_list
+
+
 def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_ready_fn: Any) -> Dict[str, Any]:
     """
     Executes user-scoped paginated job discovery with single-pipeline architecture:
@@ -611,12 +835,8 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
         if use_um and not raw_rows and not filters.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
             raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
 
-        # Step 1: Filter expired vacancies and serialize
-        active_list: List[Dict[str, Any]] = [
-            d
-            for e in raw_rows
-            if not is_vacancy_deadline_expired((d := _serialize_job_row(e, use_um, parsed_skills)).get("deadline_text"))
-        ]
+        # Step 1: Exclude ghosted, >30-day stale, or expired vacancies and apply accurate experience_level filter
+        active_list = _serialize_and_filter_rows(raw_rows, filters, use_um, parsed_skills)
 
         # Step 2: Deduplicate across portals once on full candidate active set
         deduped_active = cluster_cross_portal_jobs(active_list)

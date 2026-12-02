@@ -598,3 +598,142 @@ def test_interview_prep_from_pasted_jd_and_telegram_b2b_card_format():
         language="ka",
     )
     assert "ჰიბრიდული" in tg_ka and "ნახევარი განაკვეთი" in tg_ka and "jobs.ge" in tg_ka
+
+
+def test_ghost_and_over_30_day_jobs_excluded_and_junior_middle_filters_accurate():
+    from datetime import timedelta
+    import uuid
+    from sqlmodel import Session
+    from app.db.database import engine
+    from app.db.models import JobPosting, UserJobMatch, utc_now
+    from app.services.digest_service import collect_saved_search_digest
+
+    client = TestClient(app)
+    uid, headers = _register_and_headers(client, "audit_ghost_lvl@example.com", "Luka Beridze")
+    client.post(
+        "/api/skills-md",
+        headers=headers,
+        json={
+            "content": (
+                "# Luka Beridze\n"
+                "Email: audit_ghost_lvl@example.com\n"
+                "Location: Tbilisi, Georgia\n\n"
+                "## Headline\n"
+                "Backend Python Developer\n\n"
+                "## Core Skills\n"
+                "- Python, FastAPI, PostgreSQL, Docker, SQL\n"
+            )
+        },
+    )
+
+    now = utc_now()
+    tag = uuid.uuid4().hex[:8]
+    with Session(engine) as session:
+        specs = [
+            (
+                f"Junior Python Developer {tag}",
+                "TBC Bank",
+                "Build reliable Python FastAPI services for Tbilisi banking squads with code reviews and SQL testing. Detailed role for entry engineers." * 2,
+                1.0,
+                now - timedelta(days=4),
+                None,
+            ),
+            (
+                f"Middle Python Backend Engineer {tag}",
+                "Space International",
+                "Own Python FastAPI microservices and PostgreSQL pipelines with 3+ years of production backend engineering in digital banking." * 2,
+                3.0,
+                now - timedelta(days=9),
+                None,
+            ),
+            (
+                f"Senior Principal Python Lead {tag}",
+                "EPAM",
+                "Lead platform architecture and mentor junior engineers across distributed Python services with 6+ years of experience." * 2,
+                6.0,
+                now - timedelta(days=2),
+                None,
+            ),
+            (
+                f"Junior Python Developer Stale35 {tag}",
+                "TBC Bank",
+                "Stale active listing open for 35 days that should already be hired and excluded automatically from discovery." * 2,
+                1.0,
+                now - timedelta(days=35),
+                None,
+            ),
+            (
+                f"Middle Python Engineer Ghost {tag}",
+                "Unknown",
+                "Pay registration fee upfront fee and contact on WhatsApp only for unlimited income!",
+                3.0,
+                now - timedelta(days=2),
+                "recruiter123@gmail.com",
+            ),
+        ]
+        for idx, (title, company, desc, exp_yrs, pub_dt, target_email) in enumerate(specs):
+            jp = JobPosting(
+                portal="jobs.ge",
+                external_id=f"ghost-lvl-{tag}-{idx}",
+                title=title,
+                company=company,
+                url=f"https://jobs.ge/ge/?view=jobs&id=990{idx}{tag}",
+                market="GE_DOMESTIC",
+                is_remote=False,
+                description_raw=desc,
+                experience_min_years=exp_yrs,
+                target_email=target_email,
+                published_at=pub_dt,
+                scraped_at=pub_dt,
+                suitability_score=88.0,
+                status="STAGED",
+            )
+            session.add(jp)
+            session.flush()
+            session.add(
+                UserJobMatch(
+                    user_id=uid,
+                    job_posting_id=jp.id,
+                    suitability_score=88.0,
+                    match_score=88.0,
+                    match_tier="DIRECT",
+                    status="STAGED",
+                )
+            )
+        session.commit()
+
+    # 1. Default feed excludes both >30d stale job and GHOST_RISK job
+    res_all = client.get(f"/api/jobs?search={tag}&min_score=0&limit=50", headers=headers)
+    assert res_all.status_code == 200, res_all.text
+    titles_all = [it["title"] for it in res_all.json()["items"]]
+    assert f"Junior Python Developer {tag}" in titles_all
+    assert f"Middle Python Backend Engineer {tag}" in titles_all
+    assert f"Senior Principal Python Lead {tag}" in titles_all
+    assert f"Junior Python Developer Stale35 {tag}" not in titles_all
+    assert f"Middle Python Engineer Ghost {tag}" not in titles_all
+
+    # 2. Junior filter returns ONLY fresh Junior role (never Senior mentioning "mentor junior", never stale >30d)
+    res_jr = client.get(f"/api/jobs?search={tag}&experience_level=junior&min_score=0&limit=50", headers=headers)
+    assert res_jr.status_code == 200
+    titles_jr = [it["title"] for it in res_jr.json()["items"]]
+    assert titles_jr == [f"Junior Python Developer {tag}"], titles_jr
+
+    # 3. Middle filter (both 'middle' and 'mid') returns ONLY fresh Middle role (never Ghost, never Senior)
+    for mid_param in ("middle", "mid"):
+        res_mid = client.get(f"/api/jobs?search={tag}&experience_level={mid_param}&min_score=0&limit=50", headers=headers)
+        assert res_mid.status_code == 200
+        titles_mid = [it["title"] for it in res_mid.json()["items"]]
+        assert titles_mid == [f"Middle Python Backend Engineer {tag}"], titles_mid
+
+    # 4. Combined Junior + Middle filter returns both fresh Junior & Middle and excludes Senior/Ghost/Stale
+    res_jm = client.get(f"/api/jobs?search={tag}&experience_level=junior_mid&min_score=0&limit=50", headers=headers)
+    assert res_jm.status_code == 200
+    titles_jm = set(it["title"] for it in res_jm.json()["items"])
+    assert titles_jm == {f"Junior Python Developer {tag}", f"Middle Python Backend Engineer {tag}"}, titles_jm
+
+    # 5. Daily digest also excludes >30d stale and ghosted vacancies
+    digest = collect_saved_search_digest(uid, min_score_override=0, include_all_vacancies=True)
+    digest_titles = [m["title"] for grp in digest["groups"] for m in grp["matches"]]
+    assert f"Junior Python Developer Stale35 {tag}" not in digest_titles
+    assert f"Middle Python Engineer Ghost {tag}" not in digest_titles
+    assert f"Junior Python Developer {tag}" in digest_titles

@@ -777,6 +777,53 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
 
             {onAdvancedFiltersChange && (
               <>
+                <span className="text-[10px] font-bold uppercase text-slate-300 ml-1 mr-0.5">
+                  {isKa ? 'დონე:' : 'Level:'}
+                </span>
+                {[
+                  { id: 'ALL', label: isKa ? 'ყველა' : 'All Levels' },
+                  { id: 'junior', label: isKa ? 'ჯუნიორი' : 'Junior' },
+                  { id: 'middle', label: isKa ? 'მიდლი (Middle)' : 'Middle' },
+                  { id: 'junior_mid', label: isKa ? 'ჯუნიორი + მიდლი' : 'Junior + Middle' },
+                  { id: 'intern', label: isKa ? 'სტაჟიორი' : 'Intern' },
+                  { id: 'senior', label: isKa ? 'სენიორი' : 'Senior' },
+                ].map((lvl) => {
+                  const currentLvl = (advancedFilters?.experience_level || 'ALL').toLowerCase();
+                  const isActive =
+                    (lvl.id === 'ALL' && (!advancedFilters?.experience_level || currentLvl === 'all')) ||
+                    currentLvl === lvl.id ||
+                    (lvl.id === 'middle' && currentLvl === 'mid');
+                  return (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() =>
+                        onAdvancedFiltersChange({
+                          experience_level: lvl.id === 'ALL' ? undefined : lvl.id,
+                        })
+                      }
+                      className={`text-[11px] px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                        isActive
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      {lvl.label}
+                    </button>
+                  );
+                })}
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-emerald-950/60 border border-emerald-800/70 text-emerald-300"
+                  title={
+                    isKa
+                      ? 'ავტომატურად იმალება Ghost ვაკანსიები და 30 დღეზე მეტი ხნის განცხადებები (სავარაუდოდ უკვე დაქირავებულია).'
+                      : 'Automatically excludes ghosted listings and jobs active for more than 30 days (likely already hired).'
+                  }
+                >
+                  <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                  <span>{isKa ? 'აქტიური ≤30 დღე · Ghost დამალულია' : 'Active ≤30d · Ghost Hidden'}</span>
+                </span>
                 <select
                   aria-label="Filter by posted date"
                   value={advancedFilters?.posted_within_days ? String(advancedFilters.posted_within_days) : ''}
@@ -787,10 +834,11 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   }
                   className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-950 text-slate-200 border border-slate-700 focus:border-emerald-400 focus:outline-none"
                 >
-                  <option value="">{isKa ? 'თარიღი: ნებისმიერი' : 'Date: Any'}</option>
+                  <option value="">{isKa ? 'თარიღი: ≤ 30 დღე (ნაგულისხმევი)' : 'Date: Active ≤ 30 Days'}</option>
                   <option value="1">{isKa ? 'ბოლო 24 სთ' : 'Last 24h'}</option>
                   <option value="3">{isKa ? 'ბოლო 3 დღე' : 'Last 3 Days'}</option>
                   <option value="7">{isKa ? 'ბოლო 7 დღე' : 'Last 7 Days'}</option>
+                  <option value="14">{isKa ? 'ბოლო 14 დღე' : 'Last 14 Days'}</option>
                   <option value="30">{isKa ? 'ბოლო 30 დღე' : 'Last 30 Days'}</option>
                 </select>
                 <select
@@ -868,7 +916,8 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   ['ALL', isKa ? 'ნებისმიერი დონე' : 'Any Experience Level'],
                   ['intern', isKa ? 'სტაჟიორი' : 'Intern / Trainee'],
                   ['junior', isKa ? 'ჯუნიორი / დამწყები' : 'Junior / Entry'],
-                  ['mid', isKa ? 'საშუალო (Mid)' : 'Mid-Level'],
+                  ['middle', isKa ? 'მიდლი (Middle)' : 'Middle (Mid-Level)'],
+                  ['junior_mid', isKa ? 'ჯუნიორი + მიდლი' : 'Junior + Middle'],
                   ['senior', isKa ? 'უფროსი (Senior / Lead)' : 'Senior / Lead'],
                 ],
               },
@@ -1689,6 +1738,22 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                       return (
                         <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-900 text-slate-200 border border-slate-700">
                           {etLabel}
+                        </span>
+                      );
+                    })()}
+                    {job.experience_level_band && (() => {
+                      const b = String(job.experience_level_band).toUpperCase();
+                      const bLabel =
+                        b === 'JUNIOR'
+                          ? isKa ? 'ჯუნიორი' : 'Junior'
+                          : b === 'MIDDLE'
+                          ? isKa ? 'მიდლი' : 'Middle'
+                          : b === 'INTERN'
+                          ? isKa ? 'სტაჟიორი' : 'Intern'
+                          : isKa ? 'სენიორი' : 'Senior';
+                      return (
+                        <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md bg-indigo-950/80 text-indigo-200 border border-indigo-700/60">
+                          {bLabel}
                         </span>
                       );
                     })()}
