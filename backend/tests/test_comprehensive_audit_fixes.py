@@ -188,7 +188,7 @@ def test_portal_detector_identifies_all_23_portals_and_json_ld():
 def test_groundedness_guard_anti_hallucination_and_anti_exaggeration():
     """Verify groundedness_guard flags inflation of years, headcount, metrics, and certifications."""
     ground_truth = {
-        "candidate": {"full_name": "Giorgi Shakiashvili"},
+        "candidate": {"full_name": "Alex Example"},
         "experience_years": 3.0,
         "max_allowed_years": 3.0,
         "verified_skills": ["Customer Support", "Zendesk", "SQL"],
@@ -257,6 +257,20 @@ def test_telegram_format_vacancy_alert_bilingual_and_links():
     assert "FastTech Inc." in alert_ka
     assert "Zendesk" in alert_ka
     assert "https://jobs.ge/ge/?view=jobs&amp;id=778899" in alert_ka
+
+
+def test_telegram_alert_does_not_invent_work_mode_or_employment_type():
+    from app.services.telegram_service import telegram_service
+
+    alert = telegram_service.format_vacancy_alert(
+        {"title": "Junior QA Tester", "company": "Example Co", "portal": "linkedin.com", "url": "https://linkedin.com/jobs/view/123"},
+        language="en",
+    )
+
+    assert "Unknown" in alert
+    assert "Full-Time" not in alert
+    assert "Onsite" not in alert
+    assert "Contractor / B2B" not in alert
 
 
 # ============================================================================

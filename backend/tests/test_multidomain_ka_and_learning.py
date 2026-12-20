@@ -204,10 +204,10 @@ def test_feedback_learning_loop_boosts_interviewed_patterns_and_penalizes_dismis
 def test_georgian_public_analytics_intern_generates_georgian_education_first_cv_without_qa_noise():
     giorgi_vault = {
         "candidate": {
-            "full_name": "Giorgi Shakiashvili",
+            "full_name": "Alex Example",
             "headline": "QA Engineer (Test Design & API Quality)",
-            "email": "giorgi@example.com",
-            "phone": "+995 571 15 68 07",
+            "email": "alex.example@example.com",
+            "phone": "+995 599 00 00 00",
             "location": {"city": "Tbilisi", "country": "Georgia"},
             "languages": [{"language": "Georgian", "level": "Native"}, {"language": "English", "level": "Professional"}],
         },
@@ -347,8 +347,8 @@ def test_universal_language_detector_purity_validator_and_single_source_of_truth
 
     # 3. Single Source of Truth + Zero Hardcoded QA Fallback + No 4x org repetition
     four_company_md = (
-        "# Giorgi Shakiashvili\n"
-        "QA Engineer | Tbilisi, Georgia | +995 571 15 68 07 | giorgi@example.com\n\n"
+        "# Alex Example\n"
+        "QA Engineer | Tbilisi, Georgia | +995 599 00 00 00 | alex.example@example.com\n\n"
         "## Core Skills\n"
         "- Playwright, Selenium, PyTest, UAT, TypeScript, Postman, SQL, PostgreSQL, Python, Requirements Analysis, Jira\n\n"
         "## Work Experience\n"
@@ -403,10 +403,10 @@ def test_universal_language_detector_purity_validator_and_single_source_of_truth
     assert "Professional Working Proficiency" not in pkg["rendered_html"]
     assert "მშობლიური" in pkg["rendered_html"]
     assert "პროფესიული სამუშაო დონე" in pkg["rendered_html"]
-    # Candidate signature in Georgian Cover Letter & CV uses Georgian script ('გიორგი შაკიაშვილი'), NOT Latin ALL CAPS!
-    assert "გიორგი შაკიაშვილი" in letter
-    assert "GIORGI SHAKIASHVILI" not in letter
-    assert "გიორგი შაკიაშვილი" in pkg["rendered_html"]
+    # Candidate signature in Georgian Cover Letter & CV uses Georgian script ('ალეხ ექამპლე'), NOT Latin ALL CAPS!
+    assert "ალეხ ექამპლე" in letter
+    assert "ALEX EXAMPLE" not in letter
+    assert "ალეხ ექამპლე" in pkg["rendered_html"]
 
 
 def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfill():
@@ -416,12 +416,12 @@ def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfi
 
     test_client = TestClient(app)
 
-    assert transliterate_name_to_ka("GIORGI SHAKIASHVILI") == "გიორგი შაკიაშვილი"
+    assert transliterate_name_to_ka("ALEX EXAMPLE") == "ალეხ ექამპლე"
 
     draft, _mode = build_georgian_profile_draft(
         {
             "candidate": {
-                "full_name": "GIORGI SHAKIASHVILI",
+                "full_name": "ALEX EXAMPLE",
                 "headline": "QA Engineer",
                 "location": {"city": "Tbilisi", "country": "Georgia"},
                 "languages": [
@@ -451,7 +451,7 @@ def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfi
         },
         use_llm=False,
     )
-    assert draft["full_name"] == "გიორგი შაკიაშვილი"
+    assert draft["full_name"] == "ალეხ ექამპლე"
     assert draft["location"] == "თბილისი, საქართველო"
     assert draft["languages"] == [
         {"language": "ქართული", "proficiency": "მშობლიური"},
@@ -472,12 +472,12 @@ def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfi
         cv_language="ka",
         cv_style="tailored",
         vault_override={
-            "candidate": {"full_name": "GIORGI SHAKIASHVILI", "email": "g@example.com"},
+            "candidate": {"full_name": "ALEX EXAMPLE", "email": "g@example.com"},
             "skills": {"core": ["SQL", "Python"]},
             "work_history": [],
             "education": [],
             "profile_ka": {
-                "full_name": "გიორგი შაკიაშვილი",
+                "full_name": "ალეხ ექამპლე",
                 "headline": "ეკონომიკის მაგისტრანტი | ანალიტიკა",
                 "location": "თბილისი, საქართველო",
                 "summary": "თსუ ეკონომიკის მაგისტრანტი მონაცემთა ანალიზის გამოცდილებით.",
@@ -504,7 +504,7 @@ def test_georgian_profile_auto_translate_editable_and_audit_title_company_backfi
         },
         job_description="ანალიტიკური სამსახურის სტაჟიორი. მონაცემთა დამუშავება და სტატისტიკური ანალიზი.",
     )
-    assert "გიორგი შაკიაშვილი" in cv["rendered_html"]
+    assert "ალეხ ექამპლე" in cv["rendered_html"]
     assert "მონაცემთა ვალიდაციის სტაჟიორი" in cv["rendered_html"]
     assert "მონაცემთა ბაზის ჩანაწერების შემოწმება PostgreSQL-ში." in cv["rendered_html"]
 

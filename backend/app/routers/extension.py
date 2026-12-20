@@ -180,7 +180,8 @@ class PrepareGmailDraftRequest(BaseModel):
     pdf_filename: Optional[str] = None
     docx_filename: Optional[str] = None
     salary_offered: Optional[str] = None
-    mark_applied: bool = True
+    # Kept for wire compatibility with older extensions; draft creation never marks submitted.
+    mark_applied: bool = False
 
 
 @router.get("/profile")
@@ -874,20 +875,6 @@ def prepare_extension_gmail_draft(
     gmail_draft_saved = bool(draft_res.get("draft_created"))
     open_url = draft_res.get("drafts_url") if (gmail_draft_saved and draft_res.get("drafts_url")) else gmail_compose_url
 
-    tracker_result = None
-    if req.mark_applied:
-        tracker_result = tracker_store.upsert_external_application(
-            user_id=current_user.id,
-            company_name=req.company_name,
-            job_title=req.job_title,
-            job_url=req.job_url,
-            portal=req.portal or "custom",
-            status="APPLIED",
-            salary_offered=req.salary_offered,
-            cv_pdf_path=req.pdf_filename or attached_filename,
-            cover_letter_text=body_text,
-        )
-
     return {
         "status": "ready",
         "recipient_email": recipient,
@@ -899,7 +886,8 @@ def prepare_extension_gmail_draft(
         "attached_filename": attached_filename,
         "draft_mode_used": draft_res.get("mode_used"),
         "draft_error": draft_res.get("error"),
-        "tracker": tracker_result,
+        "tracker": None,
+        "application_recorded": False,
     }
 
 

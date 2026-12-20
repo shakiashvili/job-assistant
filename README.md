@@ -30,12 +30,21 @@ Multi-industry job discovery, grounded bilingual CV studio, application tracker,
   - **Take-Home Assessment Copilot & Networking CRM:** AI task breakdown + draft rubric review + Calendar deadline sync (`/api/applications/{id}/assessments/*`), plus Recruiter/Referral CRM (`/api/contacts/*`).
 - **Chrome Extension Copilot (Manifest V3, v3.2.0):**
   - Shared, unit-tested DOM extractors (`extension/shared/extractors.js`) for `jobs.ge`, `hr.ge`, `headhunter.ge`, `hr.gov.ge`, `linkedin.com`, Greenhouse, Workday, Ashby, Workable, SmartRecruiters, BambooHR, and Recruitee with zero `.innerHTML` DOM construction.
-  - Duplicate-application & already-applied CV lock, editable cover letter, 1-click **Open Gmail Draft & Mark Applied**, and native `chrome.downloads` for tailored `.pdf`/`.docx` CVs. See [docs/DECISIONS.md](docs/DECISIONS.md).
+  - Duplicate-application & already-applied CV lock, editable cover letter, Gmail draft preparation, and native `chrome.downloads` for tailored `.pdf`/`.docx` CVs. Draft creation does not mark an application submitted. See [docs/DECISIONS.md](docs/DECISIONS.md).
 - **Georgia Remote B2B Hub (Feature-Flagged via `ENABLE_B2B_HUB`):** Compares Georgian Tax Code Article 90 (1% up to 500,000 GEL / 3% above threshold, informational only — not tax advice) against standard employment, live/fallback NBG FX rates, and a DST-aware Tbilisi (`UTC+4`) overlap matrix.
 - **Database Auto-Healing, Resilience & Application Security (`alembic` head `c3f8b12e5d40`):**
   - Self-healing startup (`init_db()` runs Alembic upgrades + SQLite column auto-healing), per-user AI rate limiting (`429` + `Retry-After`), persistent `refresh_token_sessions` `jti` rotation & replay revocation, global CSP header, sandboxed CV preview iframe, `.docx` zip-bomb & path-traversal validation, DNS-pinned SSRF guard, PII redaction, and OpenAPI-generated TypeScript types (`backend/scripts/generate_openapi_types.py` → `frontend/src/types/openapi.generated.d.ts`).
 
 ---
+
+## LinkedIn, Saved Jobs & Submission Safety
+
+- LinkedIn guest search is disabled by default (`ENABLE_LINKEDIN_PUBLIC_SCRAPE=false`). Personalized LinkedIn search links remain available; use the extension on a supported listing or paste the vacancy URL and job description into the web audit form when public retrieval is unavailable.
+- The LinkedIn request budget is controlled by `LINKEDIN_QUERY_BUDGET` (default `6`, bounded to 1–20). Queries reserve room for Georgia, EMEA, worldwide B2B, and worldwide part-time/freelance searches. Card query filters are not treated as evidence of a job's location, work mode, or contract type. Missing listing details remain unknown.
+- Bookmarks are durable in the Saved Jobs list and are also shown in the Tracker's Saved opportunities section. A failed saved-job fetch shows a retry action.
+- Creating or opening a Gmail draft never marks an application as submitted, including requests from older extension versions. Confirm the actual submission separately in the Tracker.
+- Scheduled digests use enabled channels one at a time, retry channels without a success record, and honor saved searches by default. Telegram alerts leave missing work mode and employment values unknown.
+- Gmail, Telegram, AI providers, and live job-board responses require their respective credentials and provider access. Offline unit tests do not verify live provider access. Do not treat a role as Georgia-eligible or B2B unless the listing itself supplies supporting evidence.
 
 ## Quickstart
 
@@ -117,5 +126,13 @@ npx tsc --noEmit
 npm test
 npm run build
 ```
+
+Build a clean source ZIP (excludes local data, environment secrets, installed packages, and build caches):
+
+```bash
+python backend/scripts/package_release.py
+```
+
+See [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md) and [VERIFICATION_RESULTS.md](VERIFICATION_RESULTS.md) for the delivered scope and the exact results from this checkout.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/DECISIONS.md), and [docs/AI_SAFETY_AND_CONSENT.md](docs/AI_SAFETY_AND_CONSENT.md) for architecture details and trade-offs.

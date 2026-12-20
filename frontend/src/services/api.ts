@@ -1002,7 +1002,7 @@ export const unsaveJob = (jobId: number): Promise<{ status: string; job_posting_
   apiJson(`/jobs/${jobId}/save`, { method: 'DELETE', errorMessage: 'Failed to remove job bookmark' });
 
 export const fetchSavedJobs = (): Promise<{ items: Array<{ saved_id: number; notes: string; saved_at: string; job: DbJobPosting }> }> =>
-  apiJson('/jobs/saved', { fallbackValue: { items: [] } });
+  apiJson('/jobs/saved');
 
 export const submitJobFeedback = (
   jobId: number,

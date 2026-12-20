@@ -11,7 +11,7 @@ from app.services.gemini_service import gemini_service
 from app.services.gmail_service import GMAIL_SCOPES, gmail_service
 
 client = TestClient(app)
-FIXTURE_SKILLS_MD = Path(__file__).resolve().parent / "fixtures" / "tsu_candidate_skills.md"
+FIXTURE_SKILLS_MD = Path(__file__).resolve().parent / "fixtures" / "sample_candidate_skills.md"
 
 
 def _auth_headers(email_prefix: str = "qa_tester") -> dict:
@@ -20,7 +20,7 @@ def _auth_headers(email_prefix: str = "qa_tester") -> dict:
     password = "StrongPassword123!"
     reg = client.post(
         "/api/auth/register",
-        json={"email": email, "password": password, "full_name": "Giorgi Test"},
+        json={"email": email, "password": password, "full_name": "Alex Example"},
     )
     if reg.status_code in (200, 201):
         token = reg.json()["access_token"]
@@ -42,17 +42,17 @@ def test_education_grouping_certifications_and_no_fabricated_honors():
 
     msc = edu[0]
     assert "Master of Science" in msc["degree"]
-    assert "Tbilisi State University" in msc["institution"]
+    assert "Example University" in msc["institution"]
     assert "Macroeconomic Policy" in msc["modules"]
 
     bsc = edu[1]
     assert "Bachelor of Science" in bsc["degree"]
-    assert bsc["gpa"] == "3.13 / 4.00"
+    assert bsc["gpa"] == "3.20 / 4.00"
     assert "Applied Econometrics" in bsc["modules"]
 
     certs = parsed.get("certifications", [])
     assert len(certs) >= 3
-    assert certs[0].startswith("Fullstack QA Lab Program — Vention Development")
+    assert certs[0].startswith("Fullstack QA Lab Program — Example Training")
 
 
 def test_spoken_languages_never_leak_programming_languages():
@@ -86,21 +86,21 @@ def test_spoken_languages_never_leak_programming_languages():
 
 def test_foreign_script_stripping_and_georgian_sylfaen_docx_pdf(tmp_path):
     """Strips accidental Cyrillic script from EN/KA CVs and applies Sylfaen font in Georgian Word/PDF builds."""
-    assert _clean_foreign_script_text("STARTRIBE LTD. Разработка", "en") == "STARTRIBE LTD."
+    assert _clean_foreign_script_text("STARTRIBE LTD. \u0420\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u043a\u0430", "en") == "STARTRIBE LTD."
     narratives = gemini_service.craft_human_tone_narratives(
         job_details={
             "title": "Junior QA Engineer",
-            "company": "STARTRIBE LTD. Разработка",
+            "company": "STARTRIBE LTD. Example Development",
             "description": "Manual and automated API testing using Postman, Playwright, SQL.",
         },
         skills_md=FIXTURE_SKILLS_MD.read_text(encoding="utf-8"),
         matched_skills=["Playwright", "Postman", "SQL"],
         missing_skills=[],
         cv_language="en",
-        candidate_name="Giorgi Shakiashvili",
+        candidate_name="Alex Example",
     )
     combined_nar = " ".join(v for v in narratives.values() if isinstance(v, str))
-    assert "Разработка" not in combined_nar
+    assert "Ð Ð°Ð·Ñ€Ð°Ð±Ð¾Ñ‚ÐºÐ°" not in combined_nar
     assert "tailored for" not in combined_nar.lower()
     assert "one week" not in combined_nar.lower()
     assert narratives.get("cover_letter") and narratives.get("dou_motivational_letter")
@@ -109,15 +109,15 @@ def test_foreign_script_stripping_and_georgian_sylfaen_docx_pdf(tmp_path):
     cv_generator_service._build_docx_cv(
         filepath=ka_docx,
         candidate={
-            "full_name": "გიორგი შაკიაშვილი",
-            "email": "giorgi@example.com",
+            "full_name": "áƒáƒšáƒ”áƒ® áƒ”áƒ¥áƒáƒ›áƒžáƒšáƒ”",
+            "email": "alex.example@example.com",
             "phone": "+995 555 00 00 00",
-            "location": "თბილისი, საქართველო",
+            "location": "áƒ—áƒ‘áƒ˜áƒšáƒ˜áƒ¡áƒ˜, áƒ¡áƒáƒ¥áƒáƒ áƒ—áƒ•áƒ”áƒšáƒ",
             "languages": [{"language": "Georgian", "proficiency": "Native"}],
         },
         target_role="Junior QA Engineer",
         target_company="ExampleTech",
-        human_summary="QA ინჟინერი ტესტირების ავტომატიზაციის გამოცდილებით.",
+        human_summary="QA áƒ˜áƒœáƒŸáƒ˜áƒœáƒ”áƒ áƒ˜ áƒ¢áƒ”áƒ¡áƒ¢áƒ˜áƒ áƒ”áƒ‘áƒ˜áƒ¡ áƒáƒ•áƒ¢áƒáƒ›áƒáƒ¢áƒ˜áƒ–áƒáƒªáƒ˜áƒ˜áƒ¡ áƒ’áƒáƒ›áƒáƒªáƒ“áƒ˜áƒšáƒ”áƒ‘áƒ˜áƒ—.",
         display_skills=["Playwright", "Python", "PyTest"],
         work_history=[
             {
@@ -125,15 +125,15 @@ def test_foreign_script_stripping_and_georgian_sylfaen_docx_pdf(tmp_path):
                 "company": "ExampleTech",
                 "start_date": "2025",
                 "end_date": "Present",
-                "highlights": ["შექმნა ავტომატური ტესტები Playwright-ზე."],
+                "highlights": ["áƒ¨áƒ”áƒ¥áƒ›áƒœáƒ áƒáƒ•áƒ¢áƒáƒ›áƒáƒ¢áƒ£áƒ áƒ˜ áƒ¢áƒ”áƒ¡áƒ¢áƒ”áƒ‘áƒ˜ Playwright-áƒ–áƒ”."],
             }
         ],
         education=[
             {
                 "degree": "Bachelor of Science in Economics (BSc)",
                 "institution": "Ivane Javakhishvili Tbilisi State University (TSU)",
-                "dates": "2022 – 2026",
-                "gpa": "3.13 / 4.00",
+                "dates": "2022 â€“ 2026",
+                "gpa": "3.20 / 4.00",
                 "modules": ["Applied Econometrics", "Corporate Finance"],
             }
         ],
@@ -153,22 +153,22 @@ def test_foreign_script_stripping_and_georgian_sylfaen_docx_pdf(tmp_path):
     cv_generator_service._build_reportlab_single_column_pdf(
         filepath=ka_pdf,
         candidate={
-            "full_name": "გიორგი შაკიაშვილი",
-            "email": "giorgi@example.com",
-            "location": "თბილისი",
+            "full_name": "áƒáƒšáƒ”áƒ® áƒ”áƒ¥áƒáƒ›áƒžáƒšáƒ”",
+            "email": "alex.example@example.com",
+            "location": "áƒ—áƒ‘áƒ˜áƒšáƒ˜áƒ¡áƒ˜",
             "languages": [{"language": "Georgian", "proficiency": "Native"}],
         },
         target_role="Junior QA Engineer",
         target_company="ExampleTech",
-        human_summary="QA ინჟინერი.",
+        human_summary="QA áƒ˜áƒœáƒŸáƒ˜áƒœáƒ”áƒ áƒ˜.",
         display_skills=["Playwright", "PyTest"],
         work_history=[],
         education=[
             {
                 "degree": "BSc in Economics",
                 "institution": "TSU",
-                "dates": "2022 – 2026",
-                "gpa": "3.13 / 4.00",
+                "dates": "2022 â€“ 2026",
+                "gpa": "3.20 / 4.00",
                 "modules": ["Applied Econometrics"],
             }
         ],
@@ -324,3 +324,4 @@ def test_profile_updates_automatically_sync_to_saved_and_generated_cvs():
     assert "+995 599 88 77 66" in docx2_text
     assert "Cypress E2E" in docx2_text
     assert "French" in docx2_text
+

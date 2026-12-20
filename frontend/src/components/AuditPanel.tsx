@@ -86,6 +86,9 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
   const [isLoadingJobs, setIsLoadingJobs] = useState<boolean>(false);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [savedJobIds, setSavedJobIds] = useState<Set<number>>(new Set());
+  const [savedJobsLoadError, setSavedJobsLoadError] = useState<string | null>(null);
+  const savedJobIdsRef = useRef<Set<number>>(new Set());
+  const savingJobIdsRef = useRef<Set<number>>(new Set());
   const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [sourceHealth, setSourceHealth] = useState<ScraperSourceHealthItem[]>([]);
@@ -315,21 +318,27 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
   }, []);
 
   const handleToggleSaveJob = async (job: DbJobPosting) => {
+    if (savingJobIdsRef.current.has(job.id)) return;
+    savingJobIdsRef.current.add(job.id);
+    const wasSaved = savedJobIdsRef.current.has(job.id);
     try {
-      const next = new Set(savedJobIds);
-      if (next.has(job.id)) {
+      if (wasSaved) {
         await unsaveJob(job.id);
-        next.delete(job.id);
       } else {
         await saveJob(job.id);
-        next.add(job.id);
       }
+      const next = new Set(savedJobIdsRef.current);
+      if (wasSaved) next.delete(job.id);
+      else next.add(job.id);
+      savedJobIdsRef.current = next;
       setSavedJobIds(next);
       if (filtersRef.current.only_saved) {
         await loadPagedJobs({ page: 1 });
       }
     } catch (err) {
-      console.error('Could not toggle saved job:', err);
+      setError(getErrorMessage(err, 'Could not update saved jobs. Please retry.'));
+    } finally {
+      savingJobIdsRef.current.delete(job.id);
     }
   };
 
@@ -338,14 +347,20 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
     try {
       const [mdData, savedRes, ssList, notifList, healthRes] = await Promise.all([
         fetchSkillsMd(),
-        fetchSavedJobs().catch(() => ({ items: [] })),
+        fetchSavedJobs().catch((err) => {
+          setSavedJobsLoadError(getErrorMessage(err, 'Saved jobs could not be loaded.'));
+          return { items: [] };
+        }),
         fetchSavedSearches().catch(() => []),
         fetchNotifications().catch(() => []),
         fetchScraperSourceHealth().catch(() => ({ sources: [], default_portals: [] })),
       ]);
       setSkillsMdContent(mdData.content);
       setSkillsFilename(mdData.filename);
-      setSavedJobIds(new Set((savedRes.items || []).map((it) => it.job.id)));
+      const savedIds = new Set((savedRes.items || []).map((it) => it.job.id));
+      savedJobIdsRef.current = savedIds;
+      setSavedJobIds(savedIds);
+      if (savedRes.items) setSavedJobsLoadError(null);
       setSavedSearches(ssList);
       setNotifications(notifList);
       setSourceHealth(healthRes.sources || []);
@@ -736,6 +751,23 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
       </div>
 
       {/* 2. Universal Multi-Tier Optimal Opportunity Feed */}
+      {savedJobsLoadError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-800/70 bg-amber-950/30 px-4 py-3 text-sm text-amber-200">
+          <span>Saved jobs are unavailable: {savedJobsLoadError}</span>
+          <button
+            type="button"
+            className="shrink-0 underline underline-offset-2"
+            onClick={() => void fetchSavedJobs().then((res) => {
+              const ids = new Set((res.items || []).map((item) => item.job.id));
+              savedJobIdsRef.current = ids;
+              setSavedJobIds(ids);
+              setSavedJobsLoadError(null);
+            }).catch((err) => setSavedJobsLoadError(getErrorMessage(err, 'Saved jobs could not be loaded.')))}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <DiscoveryFeed
         candidateProfile={candidateProfile}
         visibleJobs={visibleJobs}

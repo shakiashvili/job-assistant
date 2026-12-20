@@ -294,6 +294,10 @@ def test_user_job_match_isolation():
 
 @pytest.mark.asyncio
 async def test_remote_b2b_scrapers_deterministic_parsing(monkeypatch):
+    # Feed responses are mocked; keep URL safety validation but provide a deterministic
+    # public-host resolution result instead of depending on external DNS in this test.
+    monkeypatch.setattr("app.services.audit_service._resolve_host_ips", lambda host: ["8.8.8.8"])
+
     class _FakeResp:
         def __init__(self, data):
             self.status_code = 200

@@ -14,7 +14,15 @@ from app.services.link_validator import parse_vacancy_deadline, verify_vacancy_l
 client = TestClient(app)
 
 
-def test_passwordless_otp_flow():
+def test_passwordless_otp_flow(monkeypatch):
+    from app.services.gmail_service import gmail_service
+
+    # Exercise OTP persistence and verification without sending a live email.
+    monkeypatch.setattr(
+        gmail_service,
+        "send_otp_email",
+        lambda **kwargs: {"delivered": True, "smtp_configured": True, "provider": "fake", "otp_available": True, "error": None},
+    )
     init_db()
     email = "otp.test.candidate@example.com"
 
@@ -61,7 +69,7 @@ def test_candidate_profile_extraction_domain_agnostic():
     skills_md = """# KLIPY Sticker Search API — QA Case Study
 
 **Portfolio project for a QA Engineer application**  
-**Author:** Giorgi Shakiashvili  
+**Author:** Alex Example  
 **Status:** Test-design starter
 
 ## Objective
@@ -72,7 +80,7 @@ Demonstrate a structured QA approach to a REST API.
 - Playwright, Python, PyTest, Git
 """
     profile = profile_service.extract_structured_profile(skills_md)
-    assert profile.full_name == "Giorgi Shakiashvili"
+    assert profile.full_name == "Alex Example"
     assert profile.experience_years is None
     assert profile.experience_status == "internship_or_project"
     assert profile.max_allowed_years <= 2.0

@@ -292,13 +292,22 @@ def test_scenario_f_query_count_optimizations():
                 user_id=uid,
             )
 
-        # 2. Tracker get_all() must execute in 1 single JOIN query regardless of application count
+        # 2. Tracker reads use two bounded queries (records + metadata), independent of row count.
         queries.clear()
         apps = tracker_store.get_all(user_id=uid, is_guest=False)
         tracker_query_count = len(queries)
         assert len(apps) >= 5
         assert all(a.applied_date is None for a in apps)
-        assert tracker_query_count == 1, f"Expected 1 JOIN query in tracker_store.get_all(), got {tracker_query_count}"
+        assert tracker_query_count == 2, f"Expected two bounded reads in tracker_store.get_all(), got {tracker_query_count}"
+        for i in range(10):
+            tracker_store.create(
+                ApplicationCreate(company=f"ScaleCo {i}", role=f"QA Engineer scale {i}", portal="djinni.co", status="Saved"),
+                user_id=uid,
+            )
+        queries.clear()
+        scaled_apps = tracker_store.get_all(user_id=uid, is_guest=False)
+        assert len(scaled_apps) >= len(apps) + 10
+        assert len(queries) == tracker_query_count, "Tracker query count must not grow with the number of applications"
 
         # 3. GET /api/jobs must execute in <= 4 queries (down from 10)
         queries.clear()

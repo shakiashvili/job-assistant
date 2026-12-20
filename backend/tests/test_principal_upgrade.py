@@ -44,7 +44,9 @@ def _register_and_auth(prefix: str) -> tuple[str, dict[str, str], TestClient]:
 # ---------------------------------------------------------------------------
 
 def test_pillar1_partial_llm_preservation_and_skip_letters_flag(monkeypatch):
-    svc = GeminiService(api_key="fake-key", openrouter_api_key="")
+    # Mock the provider availability boundary without constructing a real SDK client.
+    svc = GeminiService(api_key="", openrouter_api_key="")
+    svc._client = object()
     monkeypatch.setattr(svc, "_run_guarded_cv_tailor", lambda *a, **kw: {
         "headline_suggestion": "Junior Financial Analyst — Economics & IFRS",
         "human_tone_summary": "Economics graduate skilled in IFRS financial analysis and Excel modeling.",

@@ -167,7 +167,7 @@ def test_extension_requires_uploaded_profile_no_sample_cv_and_tailored_letter_no
     user_b = f"other_{uuid.uuid4().hex[:8]}@example.com"
     pw = "StrongPassword123!"
 
-    reg_a = client.post("/api/auth/register", json={"email": user_a, "password": pw, "full_name": "Giorgi Shakiashvili"})
+    reg_a = client.post("/api/auth/register", json={"email": user_a, "password": pw, "full_name": "Alex Example"})
     assert reg_a.status_code == 201
     hdr_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
 
@@ -185,10 +185,10 @@ def test_extension_requires_uploaded_profile_no_sample_cv_and_tailored_letter_no
     assert "PROFILE_REQUIRED" in blocked.json()["detail"]
 
     # Upload rich markdown directly through the extension endpoint
-    sample_md = """# Giorgi Shakiashvili
+    sample_md = """# Alex Example
 
 **QA Engineer • Tech & FinTech Testing • QA Automation**
-Tbilisi, Georgia • +995 571-15-68-07 • [giorgishakiashvili21@gmail.com](mailto:giorgishakiashvili21@gmail.com)
+Tbilisi, Georgia • +995 599 00 00 00 • [alex.example@example.com](mailto:alex.example@example.com)
 [LinkedIn Profile](https://linkedin.com/in/george-shakiashvili) • [GitHub Portfolio](https://github.com/GiorgiShakiashvili)
 
 ## Experience (1.5 Years Total)
@@ -211,7 +211,7 @@ Tbilisi, Georgia • +995 571-15-68-07 • [giorgishakiashvili21@gmail.com](mail
     up_a = client.post("/api/extension/upload-skills", headers=hdr_a, json={"content": sample_md, "filename": "skills.md"})
     assert up_a.status_code == 200
     assert up_a.json()["profile_uploaded"] is True
-    assert up_a.json()["full_name"] == "Giorgi Shakiashvili"
+    assert up_a.json()["full_name"] == "Alex Example"
 
     # Registering User B MUST NOT wipe User A's uploaded profile!
     reg_b = client.post("/api/auth/register", json={"email": user_b, "password": pw, "full_name": "Other Candidate"})
@@ -242,7 +242,7 @@ Tbilisi, Georgia • +995 571-15-68-07 • [giorgishakiashvili21@gmail.com](mail
     assert "notice period" not in letter.lower()
     assert "EPAM Systems" in letter or "Vention Development" in letter
     assert "Playwright" in letter or "REST API" in letter
-    assert "Giorgi Shakiashvili" in letter
+    assert "Alex Example" in letter
 
     # Verify User A can download their generated PDF, DOCX, and HTML preview while User B is blocked (403/404)
     pdf_resp = client.get(body["tailored_cv"]["pdf_url"], headers=hdr_a)
@@ -257,12 +257,12 @@ Tbilisi, Georgia • +995 571-15-68-07 • [giorgishakiashvili21@gmail.com](mail
     docx_text = "\n".join(p.text for p in Document(io.BytesIO(docx_resp.content)).paragraphs)
     html_text = html_resp.text
     for rendered in (docx_text, html_text):
-        assert "Giorgi Shakiashvili" in rendered
+        assert "Alex Example" in rendered
         assert "Sample QA Candidate" not in rendered
         assert ", |" not in rendered
         assert "| ," not in rendered
         assert "Tbilisi, Georgia" in rendered
-        assert "+995 571-15-68-07" in rendered
+        assert "+995 599 00 00 00" in rendered
         assert "1 week after offer" not in rendered.lower()
         assert "notice period" not in rendered.lower()
         assert "(None)" not in rendered

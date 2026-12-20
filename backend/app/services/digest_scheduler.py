@@ -70,8 +70,6 @@ def run_due_daily_digests(now_local: Optional[datetime] = None) -> int:
     for user in users:
         if user.id is None or user.id not in profile_user_ids:
             continue
-        if has_daily_digest_run_today(user.id, digest_date=today_str):
-            continue
         try:
             user_channels = [
                 c.strip().lower()
@@ -80,26 +78,39 @@ def run_due_daily_digests(now_local: Optional[datetime] = None) -> int:
             ] or ["in_app", "email", "telegram"]
             user_min_score = float(getattr(user, "digest_min_score", 55.0) if getattr(user, "digest_min_score", None) is not None else 55.0)
             user_lang = (getattr(user, "digest_language", None) or getattr(user, "preferred_language", None) or "en").strip().lower()
-            res = dispatch_saved_search_digest(
-                user,
-                channels=user_channels,
-                telegram_chat_id=(user.telegram_chat_id or "").strip() or None,
-                include_all_vacancies=True,
-                min_score=user_min_score,
-                language="ka" if user_lang.startswith("ka") else "en",
-                allow_global_telegram_fallback=False,
-                dry_run=False,
-                digest_date=today_str,
-            )
-            logger.info(
-                "Daily 09:00 digest sent for user_id=%s date=%s status=%s matches=%s delivery=%s",
-                user.id,
-                today_str,
-                res.get("status"),
-                (res.get("digest") or {}).get("total_matches"),
-                res.get("delivery"),
-            )
-            dispatched += 1
+            user_channels = list(dict.fromkeys(c for c in user_channels if c in {"in_app", "email", "telegram"}))
+            pending_channels = [
+                channel
+                for channel in user_channels
+                if not has_daily_digest_run_today(user.id, digest_date=today_str, channel=channel)
+            ]
+            user_dispatched = False
+            for channel in pending_channels:
+                res = dispatch_saved_search_digest(
+                    user,
+                    channels=[channel],
+                    telegram_chat_id=(user.telegram_chat_id or "").strip() or None,
+                    include_all_vacancies=False,
+                    min_score=user_min_score,
+                    language="ka" if user_lang.startswith("ka") else "en",
+                    allow_global_telegram_fallback=False,
+                    dry_run=False,
+                    digest_date=today_str,
+                )
+                delivery = res.get("delivery") or {}
+                sent = bool((delivery.get(channel) or {}).get("sent"))
+                user_dispatched = user_dispatched or sent
+                logger.info(
+                    "Daily 09:00 digest channel user_id=%s date=%s channel=%s status=%s matches=%s delivery=%s",
+                    user.id,
+                    today_str,
+                    channel,
+                    res.get("status"),
+                    (res.get("digest") or {}).get("total_matches"),
+                    delivery.get(channel),
+                )
+            if user_dispatched:
+                dispatched += 1
         except Exception as exc:
             logger.warning("Daily 09:00 digest failed for user_id=%s: %s", user.id, exc)
     return dispatched

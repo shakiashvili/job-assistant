@@ -42,6 +42,8 @@ import {
   downloadAuthorizedFile,
   generateCvEdition,
   prepareInterviewFromJd,
+  fetchSavedJobs,
+  unsaveJob,
 } from '../services/api';
 import { ApplicationItem, GoogleCalendarEventResponse, GoogleCalendarStatus } from '../types';
 import { InterviewPrepModal } from './InterviewPrepModal';
@@ -84,6 +86,8 @@ export type KanbanStage = typeof KANBAN_STAGES[number];
 export const ApplicationTracker: React.FC = () => {
   const { lang, t } = useLanguage();
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
+  const [savedJobs, setSavedJobs] = useState<Array<{ saved_id: number; notes: string; saved_at: string; job: { id: number; title: string; company: string; url: string; portal: string } }>>([]);
+  const [savedJobsError, setSavedJobsError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'board' | 'contacts'>('board');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
@@ -178,10 +182,24 @@ export const ApplicationTracker: React.FC = () => {
   }, []);
 
   const loadApps = async () => {
+    const [appsResult, savedResult] = await Promise.allSettled([fetchApplications(), fetchSavedJobs()]);
+    if (appsResult.status === 'fulfilled') setApplications(appsResult.value);
+    else console.error(appsResult.reason);
+    if (savedResult.status === 'fulfilled') {
+      setSavedJobs(savedResult.value.items);
+      setSavedJobsError(null);
+    } else {
+      setSavedJobsError(savedResult.reason instanceof Error ? savedResult.reason.message : 'Could not load saved jobs.');
+    }
+  };
+
+  const handleUnsave = async (jobId: number) => {
     try {
-      setApplications(await fetchApplications());
+      await unsaveJob(jobId);
+      setSavedJobs((items) => items.filter((item) => item.job.id !== jobId));
+      setSavedJobsError(null);
     } catch (err) {
-      console.error(err);
+      setSavedJobsError(err instanceof Error ? err.message : 'Could not update saved jobs. Please retry.');
     }
   };
 
@@ -644,6 +662,32 @@ export const ApplicationTracker: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {activeView === 'board' && (
+        <section aria-label={lang === 'ka' ? 'შენახული ვაკანსიები' : 'Saved jobs'} className="rounded-2xl border border-amber-800/50 bg-slate-900/70 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="font-semibold text-amber-200">{lang === 'ka' ? 'შენახული ვაკანსიები' : 'Saved opportunities'} ({savedJobs.length})</h3>
+            {savedJobsError && <button type="button" onClick={() => void loadApps()} className="text-xs underline text-amber-200">{lang === 'ka' ? 'ხელახლა ცდა' : 'Retry'}</button>}
+          </div>
+          {savedJobsError ? (
+            <p role="alert" className="text-sm text-rose-300">{savedJobsError}</p>
+          ) : savedJobs.length ? (
+            <ul className="space-y-2">
+              {savedJobs.map(({ job }) => (
+                <li key={job.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <a href={job.url} target="_blank" rel="noopener noreferrer" className="font-medium text-white hover:text-emerald-300">{job.title}</a>
+                    <p className="text-xs text-slate-400">{job.company} · {job.portal}</p>
+                  </div>
+                  <button type="button" onClick={() => void handleUnsave(job.id)} className="text-xs text-amber-200 hover:text-white">{lang === 'ka' ? 'ამოშლა' : 'Unsave'}</button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-slate-500">{lang === 'ka' ? 'შენახული ვაკანსიები აქ გამოჩნდება.' : 'Saved jobs will appear here.'}</p>
+          )}
+        </section>
+      )}
 
       {/* 5+ Day Stale-Application Follow-Up Reminder Banner */}
       {staleApps.length > 0 && activeView === 'board' && (

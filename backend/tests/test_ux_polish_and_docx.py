@@ -421,7 +421,7 @@ def test_clickable_docx_hyperlinks_english_tech_cv_no_email_footer_and_mime_atta
     init_db()
     client.post("/api/profile/upload-skills", data={
         "content": (
-            "# Giorgi Test — QA Automation Engineer\n"
+            "# Alex Example — QA Automation Engineer\n"
             "Email: candidate@example.com | Phone: +995 555 112233\n"
             "GitHub: https://github.com/testqa | LinkedIn: https://linkedin.com/in/testqa\n\n"
             "## Core Skills\n"
@@ -607,7 +607,7 @@ def test_universal_domain_agnostic_ingestion_query_builder_hr_gov_and_multi_tier
     assert sal_gel["min_salary"] == 720.0
 
     # 3d. QA resume mentioning Exactpro Financial Systems / audit MUST remain qa_tech (not finance_accounting)
-    qa_exactpro_md = """# Giorgi Shakiashvili — QA Automation Engineer
+    qa_exactpro_md = """# Alex Example — QA Automation Engineer
 ## Core Skills
 - Playwright, Selenium, PyTest, Robot Framework, Exploratory Testing, Test Plans, REST API, Postman, Docker, SQL
 ## Work Experience

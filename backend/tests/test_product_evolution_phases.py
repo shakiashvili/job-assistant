@@ -217,7 +217,7 @@ def test_phase4_5_6_blank_duplicate_cv_immutable_app_snapshot_and_mock_interview
         headers=headers,
         json={
             "content": (
-                "# Giorgi Test — QA Automation Engineer\n"
+                "# Alex Example — QA Automation Engineer\n"
                 "## Skills\n- Playwright, Python, SQL, REST API, Jira\n"
                 "## Work Experience\n"
                 "### QA Engineer | TechLab | Jan 2025 - Jan 2026\n"

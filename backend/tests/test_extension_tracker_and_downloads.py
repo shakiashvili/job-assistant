@@ -14,7 +14,7 @@ def _register_with_skills(prefix: str):
     email = f"{prefix}_{uuid.uuid4().hex[:8]}@example.com"
     reg = client.post(
         "/api/auth/register",
-        json={"email": email, "password": "TestPassword123!", "full_name": "Giorgi Test"},
+        json={"email": email, "password": "TestPassword123!", "full_name": "Alex Example"},
     )
     assert reg.status_code == 201, reg.text
     token = reg.json()["access_token"]
@@ -25,7 +25,7 @@ def _register_with_skills(prefix: str):
         json={
             "filename": "skills.md",
             "content": (
-                "# Giorgi Test\n"
+                "# Alex Example\n"
                 "Headline: Junior QA Engineer\n"
                 "1.0 years experience\n"
                 "## Experience\n"
