@@ -175,6 +175,8 @@ def _expand_experience_targets(raw: str) -> set[str]:
 def _matches_junior(title: str, desc: str, band: str, exp_years: Optional[float]) -> bool:
     if _TITLE_SENIOR_RE.search(title) or (exp_years is not None and exp_years >= 3.0):
         return False
+    if band in ("SENIOR", "LEAD") or (_JD_SENIOR_YRS_RE.search(desc) and not _JD_JUNIOR_YRS_RE.search(desc)):
+        return False
     if band == "JUNIOR" or _TITLE_JUNIOR_RE.search(title):
         return True
     if _EXPLICIT_MIDDLE_TITLE_RE.search(title):
@@ -204,8 +206,10 @@ def _matches_single_experience_target(
     band: str,
     exp_years: Optional[float],
 ) -> bool:
+    if band == "LEAD" or _TITLE_LEAD_EXEC_RE.search(title):
+        return target == "lead"
     if target == "intern":
-        return not _TITLE_SENIOR_RE.search(title) and (band == "INTERN" or _TITLE_INTERN_RE.search(title) is not None)
+        return band == "INTERN" and not _TITLE_SENIOR_RE.search(title)
     if target == "junior":
         return _matches_junior(title, desc, band, exp_years)
     if target == "middle":
@@ -263,11 +267,19 @@ EMPLOYMENT_PATTERNS: Dict[str, List[str]] = {
     "internship": ["intern", "internship", "სტაჟირ"],
 }
 
-B2B_PORTALS = [
-    "linkedin.com", "remotive.com", "himalayas.app", "remoteok.com", "weworkremotely.com", "wellfound.com",
-    "djinni.co", "dou.ua", "justjoin.it", "greenhouse.io", "lever.co",
-    "ashbyhq.com", "workable.com", "smartrecruiters.com", "recruitee.com", "bamboohr.com",
+# Old LinkedIn captures can contain a synthetic "Matched Query" description.
+B2B_EXCLUSIONS = [
+    "matched query:", "no contractors", "no b2b", "no c2c", "w2 only", "w-2 only",
+    "not remote", "non-remote", "no remote", "onsite only", "on-site only", "hybrid only",
 ]
+
+
+def is_remote_b2b(job: JobPosting) -> bool:
+    text = f"{job.title} {job.description_raw}".lower()
+    return bool(
+        job.is_remote and job.remote_type == "REMOTE" and job.employment_type == "CONTRACT_B2B"
+        and not any(term in text for term in B2B_EXCLUSIONS)
+    )
 
 
 class JobFilters:
@@ -392,7 +404,9 @@ def _add_location_and_scope_conds(conds: List[Any], f: JobFilters, user_id: Opti
         conds.append(or_(col(JobPosting.city).ilike(city_kw, escape="\\"), and_(or_(col(JobPosting.city).is_(None), col(JobPosting.city) == ""), or_(col(JobPosting.market).ilike(city_kw, escape="\\"), col(JobPosting.description_raw).ilike(city_kw, escape="\\")))))
     if f.remote_type and f.remote_type.upper() != "ALL":
         rt_up = f.remote_type.strip().upper()
-        conds.append((col(JobPosting.is_remote) == True) if rt_up == "REMOTE" else (col(JobPosting.remote_type) == rt_up))
+        conds.append(col(JobPosting.remote_type) == rt_up)
+        if rt_up == "REMOTE":
+            conds.append(col(JobPosting.is_remote) == True)
     if f.salary_min is not None and f.salary_min > 0:
         conds.append(col(JobPosting.salary_max) >= f.salary_min)
     if f.employment_type and f.employment_type.strip().lower() not in ("all", ""):
@@ -415,13 +429,13 @@ def _add_location_and_scope_conds(conds: List[Any], f: JobFilters, user_id: Opti
     if f.only_new and user_id is not None:
         conds.append(col(JobPosting.id).not_in(select(ApplicationRecord.job_posting_id).where(col(ApplicationRecord.user_id) == user_id, col(ApplicationRecord.job_posting_id).is_not(None))))
     if f.b2b_only:
-        conds.append(
-            or_(
-                col(JobPosting.portal).in_(B2B_PORTALS),
-                col(JobPosting.market).in_(["GLOBAL_REMOTE", "INT_REMOTE", "EU_REMOTE"]),
-                col(JobPosting.employment_type) == "CONTRACT_B2B",
-            )
-        )
+        # Apply before pagination and counts. Neither portal nor market is evidence.
+        conds.extend([
+            col(JobPosting.is_remote) == True,
+            col(JobPosting.remote_type) == "REMOTE",
+            col(JobPosting.employment_type) == "CONTRACT_B2B",
+            ~_or_title_desc(B2B_EXCLUSIONS),
+        ])
     if not f.include_filtered:
         effective_max_days = min(f.posted_within_days, MAX_ACTIVE_JOB_AGE_DAYS) if f.posted_within_days is not None else MAX_ACTIVE_JOB_AGE_DAYS
         conds.append(func.coalesce(col(JobPosting.published_at), col(JobPosting.scraped_at)) >= utc_now() - timedelta(days=effective_max_days))
@@ -489,22 +503,22 @@ def _build_base_conditions(f: JobFilters, use_user_matches: bool, score_col: Any
     return conds
 
 
-def _build_order_clauses(sort_by: str, score_col: Any) -> tuple[Any, Any]:
+def _build_order_clauses(sort_by: str, score_col: Any) -> tuple[Any, ...]:
     freshness = func.coalesce(col(JobPosting.published_at), col(JobPosting.scraped_at))
     norm = (sort_by or "newest").strip().lower()
     if norm == "newest":
-        return (freshness.desc(), score_col.desc())
+        return (freshness.desc(), score_col.desc(), col(JobPosting.id).desc())
     if norm == "deadline_soon":
         has_deadline = case(
             (and_(col(JobPosting.deadline_text).is_not(None), col(JobPosting.deadline_text) != ""), 0),
             else_=1,
         )
-        return (has_deadline.asc(), func.coalesce(col(JobPosting.deadline_text), "9999-99-99").asc())
+        return (has_deadline.asc(), func.coalesce(col(JobPosting.deadline_text), "9999-99-99").asc(), col(JobPosting.id).desc())
     if norm == "salary_desc":
-        return (func.coalesce(col(JobPosting.salary_max), col(JobPosting.salary_min), -1).desc(), freshness.desc())
+        return (func.coalesce(col(JobPosting.salary_max), col(JobPosting.salary_min), -1).desc(), freshness.desc(), col(JobPosting.id).desc())
     if norm == "company_asc":
-        return (col(JobPosting.company).asc(), freshness.desc())
-    return (score_col.desc(), freshness.desc())
+        return (col(JobPosting.company).asc(), freshness.desc(), col(JobPosting.id).desc())
+    return (score_col.desc(), freshness.desc(), col(JobPosting.id).desc())
 
 
 def _normalize_djinni_and_salary(dumped: Dict[str, Any]) -> None:
@@ -705,88 +719,6 @@ def _assign_effective_display_tier(item: Dict[str, Any]) -> str:
     return eff
 
 
-def _query_geo_eligible(
-    session: Session,
-    f: JobFilters,
-    base_conds: List[Any],
-    order_clauses: tuple[Any, Any],
-    use_user_matches: bool,
-    uid: Optional[int],
-    owner: Optional[str],
-    parsed_skills: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    join_cond = and_(col(UserJobMatch.job_posting_id) == col(JobPosting.id), col(UserJobMatch.user_id) == uid)
-    stmt: Any = select(JobPosting, UserJobMatch).join(UserJobMatch, join_cond) if use_user_matches else select(JobPosting)
-    if base_conds:
-        stmt = stmt.where(*base_conds)
-    raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
-    if use_user_matches and not raw_rows and not f.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
-        raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
-
-    effective_max_days = (
-        min(f.posted_within_days, MAX_ACTIVE_JOB_AGE_DAYS)
-        if f.posted_within_days is not None
-        else MAX_ACTIVE_JOB_AGE_DAYS
-    )
-    items_geo = [
-        d
-        for e in raw_rows
-        if (d := _serialize_job_row(e, use_user_matches, parsed_skills)).get("georgia_eligible")
-        and (
-            f.include_filtered
-            or not is_excluded_ghost_or_stale_job(d, max_age_days=effective_max_days)
-        )
-        and matches_experience_level_filter(d, f.experience_level)
-    ]
-
-    deduped_active = cluster_cross_portal_jobs(items_geo)
-    for it in deduped_active:
-        _assign_effective_display_tier(it)
-
-    all_cnt = len(deduped_active)
-    direct_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "DIRECT")
-    adjacent_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "ADJACENT")
-    public_intern_cnt = sum(1 for it in deduped_active if it["_effective_display_tier"] == "PUBLIC_INTERNSHIP")
-    staged_cnt = sum(1 for it in deduped_active if it.get("status") == "STAGED")
-    audited_cnt = sum(1 for it in deduped_active if it.get("status") == "AUDITED")
-
-    tier_counts = {
-        "ALL": all_cnt,
-        "DIRECT": direct_cnt,
-        "ADJACENT": adjacent_cnt,
-        "PUBLIC_INTERNSHIP": public_intern_cnt,
-    }
-    status_counts = {
-        "ALL": all_cnt,
-        "STAGED": staged_cnt,
-        "AUDITED": audited_cnt,
-    }
-
-    t_low = (f.tier or "").strip().lower()
-    filtered = [
-        it for it in deduped_active
-        if (not f.status or f.status.upper() == "ALL" or it.get("status") == f.status)
-        and (
-            not t_low or t_low == "all"
-            or (t_low == "direct" and it["_effective_display_tier"] == "DIRECT")
-            or (t_low == "adjacent" and it["_effective_display_tier"] == "ADJACENT")
-            or (t_low in ("internship", "public_internship") and it["_effective_display_tier"] == "PUBLIC_INTERNSHIP")
-        )
-    ]
-    total = len(filtered)
-    offset = (f.page - 1) * f.limit
-    return {
-        "items": filtered[offset : offset + f.limit],
-        "total": total,
-        "page": f.page,
-        "limit": f.limit,
-        "total_pages": max(1, math.ceil(total / f.limit)),
-        "requires_profile": False,
-        "tier_counts": tier_counts,
-        "status_counts": status_counts,
-    }
-
-
 def _serialize_and_filter_rows(
     raw_rows: List[Any],
     filters: JobFilters,
@@ -801,6 +733,8 @@ def _serialize_and_filter_rows(
     active_list: List[Dict[str, Any]] = []
     for e in raw_rows:
         d = _serialize_job_row(e, use_um, parsed_skills)
+        if filters.geo_eligible_only and not d.get("georgia_eligible"):
+            continue
         if filters.include_filtered:
             if is_vacancy_deadline_expired(d.get("deadline_text"), d.get("description_raw")):
                 continue
@@ -843,15 +777,19 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
         parsed_skills = _resolve_parsed_skills(profile)
         base_conds = _build_base_conditions(filters, use_um, score_col, status_col, current_user.id)
         order_clauses = _build_order_clauses(filters.sort_by, score_col)
-        if filters.geo_eligible_only:
-            return _query_geo_eligible(session, filters, base_conds, order_clauses, use_um, uid, owner, parsed_skills)
 
         # Unified Single Pipeline: Fetch candidate active jobs once
         stmt: Any = select(JobPosting, UserJobMatch).join(UserJobMatch, join_cond) if use_um else select(JobPosting)
         if base_conds:
             stmt = stmt.where(*base_conds)
 
-        raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
+        # Portal-scoped queries cannot contain cross-portal duplicates. Push paging into
+        # SQL there; broad queries retain full-set clustering to preserve exact totals.
+        portal_isolated = bool(filters.portal and filters.portal.upper() != "ALL")
+        sql_paged = portal_isolated and not filters.experience_level and not filters.geo_eligible_only and not filters.include_filtered and not use_um
+        if sql_paged:
+            stmt = stmt.order_by(*order_clauses).offset((filters.page - 1) * filters.limit).limit(filters.limit)
+        raw_rows = session.exec(stmt.order_by(*order_clauses) if not portal_isolated else stmt).all()
         if use_um and not raw_rows and not filters.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
             raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
 
@@ -859,7 +797,7 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
         active_list = _serialize_and_filter_rows(raw_rows, filters, use_um, parsed_skills)
 
         # Step 2: Deduplicate across portals once on full candidate active set
-        deduped_active = cluster_cross_portal_jobs(active_list)
+        deduped_active = active_list if portal_isolated else cluster_cross_portal_jobs(active_list)
 
         # Step 3: Assign strictly mutually exclusive effective display tier
         for it in deduped_active:
@@ -901,7 +839,9 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
 
         total = len(filtered_items)
         offset = (filters.page - 1) * filters.limit
-        paginated_items = filtered_items[offset : offset + filters.limit]
+        paginated_items = filtered_items if sql_paged else filtered_items[offset : offset + filters.limit]
+        if sql_paged:
+            total = session.exec(select(func.count()).select_from(JobPosting).where(*base_conds)).one()
 
         return {
             "items": paginated_items,
