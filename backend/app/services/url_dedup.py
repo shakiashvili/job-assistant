@@ -84,3 +84,12 @@ def cluster_cross_portal_jobs(items: List[Dict[str, Any]]) -> List[Dict[str, Any
             if float(item.get("suitability_score") or 0.0) > float(primary.get("suitability_score") or 0.0):
                 primary["suitability_score"] = item["suitability_score"]
     return clustered
+
+
+def job_dedup_key(item: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """Return the stable primary key used by cross-portal clustering."""
+    url_key = canonical_job_url_key(item.get("url"))
+    if url_key:
+        return ("url", url_key)
+    company_title = canonical_company_title_key(item.get("company"), item.get("title"))
+    return ("company_title", "\0".join(company_title)) if company_title else None

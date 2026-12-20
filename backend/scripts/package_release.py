@@ -37,7 +37,7 @@ def include_file(path: Path) -> bool:
     ):
         return False
     name = path.name.lower()
-    if name == ".env" or (name.startswith(".env.") and name != ".env.example"):
+    if name == ".env" or name.startswith(".env."):
         return False
     if name.endswith((".db", ".db-shm", ".db-wal", ".sqlite", ".sqlite3", ".pyc", ".key", ".pem")):
         return False
