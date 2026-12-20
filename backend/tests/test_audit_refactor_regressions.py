@@ -824,9 +824,9 @@ description: Career coach prompt
         assert persona not in skills_low
 
     # 2. Real PDF-extracted CV with ALL-CAPS headers, \uf0b7 bullets, and pipe-separated languages parses cleanly
-    pdf_cv_md = """# GIORGI SHAKIASHVILI
+    pdf_cv_md = """# ALEX EXAMPLE
 Junior QA Specialist | Web Application Testing | API & SQL Validation
-Tbilisi, Georgia | +995 571 15 68 07 | giorgishakiashvili21@gmail.com
+Tbilisi, Georgia | +995 599 00 00 00 | alex.example@example.com
 ## Summary
 Detail-oriented Junior QA Specialist with commercial testing experience at EPAM Systems and Exactpro Systems.
 CORE COMPETENCIES & TECHNICAL SKILLS
@@ -848,7 +848,7 @@ ntitative foundation in statistics and financial logic.
 Georgian: Native | English: Professional Working Proficiency
 """
     p = profile_repository.parse_profile_from_md(pdf_cv_md)
-    assert p["full_name"] == "GIORGI SHAKIASHVILI"
+    assert p["full_name"] == "ALEX EXAMPLE"
     assert len(p["education"]) == 2
     assert "Quantitative foundation" in p["education"][1]["field_of_study"]
     assert len(p["certifications"]) == 2
@@ -870,7 +870,7 @@ Georgian: Native | English: Professional Working Proficiency
     assert len(cl) >= 480, f"Cover letter too short ({len(cl)} chars): {cl}"
     assert cl.count("\n\n") >= 4
     assert "giorgi-career-intelligence-interview-coach" not in cl.lower()
-    assert "GIORGI SHAKIASHVILI" in cl
+    assert "ALEX EXAMPLE" in cl
     assert "across" not in pkg["human_tone_summary"].lower() or pkg["human_tone_summary"].lower().count("across") <= 1
     assert "ProCredit Bank" in cl
     assert "Tbilisi State University" in cl

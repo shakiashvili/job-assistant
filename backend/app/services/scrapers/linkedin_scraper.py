@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -46,13 +47,46 @@ def _to_guest_api_url(url: str) -> str:
 
 
 def _infer_employment_type(query_meta: Optional[Dict[str, Any]], title: str, text_blob: str) -> str:
-    f_jt = str((query_meta or {}).get("f_jt") or "").upper()
+    """Infer only from listing fields; LinkedIn query filters are not job evidence."""
     blob = f"{title} {text_blob}".lower()
-    if f_jt == "C" or any(k in blob for k in ("b2b", "contractor", "contract", "freelance")):
+    if any(k in blob for k in ("b2b", "contractor", "contract", "freelance")):
         return "CONTRACT_B2B"
-    if f_jt == "P" or any(k in blob for k in ("part-time", "part time")):
+    if any(k in blob for k in ("part-time", "part time")):
         return "PART_TIME"
-    return "FULL_TIME"
+    if any(k in blob for k in ("full-time", "full time")):
+        return "FULL_TIME"
+    return "UNKNOWN"
+
+
+def _select_fair_queries(entries: List[Dict[str, Any]], budget: int) -> List[Dict[str, Any]]:
+    """Reserve budget for local, regional, global B2B and global part-time searches."""
+    if budget <= 0 or not entries:
+        return []
+    local = next((q for q in entries if q.get("strategy") == "georgia_local"), None)
+    regional = next(
+        (q for q in entries if q.get("strategy") in ("eu_emea_remote", "european_union_remote") and str(q.get("region", "")).upper() == "EMEA"),
+        None,
+    ) or next((q for q in entries if q.get("strategy") in ("eu_emea_remote", "european_union_remote")), None)
+    priorities = (
+        lambda q: q is local,
+        lambda q: q is regional,
+        lambda q: q.get("strategy") == "us_global_b2b",
+        lambda q: q.get("id") == "linkedin_global_part_time_freelance",
+    )
+    selected: List[Dict[str, Any]] = []
+    selected_ids: set[str] = set()
+    for matches in priorities:
+        item = next((q for q in entries if matches(q) and str(q.get("id")) not in selected_ids), None)
+        if item is not None and len(selected) < budget:
+            selected.append(item)
+            selected_ids.add(str(item.get("id")))
+    for item in entries:
+        if len(selected) >= budget:
+            break
+        if str(item.get("id")) not in selected_ids:
+            selected.append(item)
+            selected_ids.add(str(item.get("id")))
+    return selected
 
 
 class LinkedInScraper(BasePortalScraper):
@@ -82,7 +116,6 @@ class LinkedInScraper(BasePortalScraper):
         seen_urls: set[str] = set()
         results: List[Dict[str, Any]] = []
 
-        region_lbl = str((query_meta or {}).get("region") or "EMEA").strip()
         bool_q = str((query_meta or {}).get("boolean_query") or "").strip()
 
         for card in cards:
@@ -116,20 +149,15 @@ class LinkedInScraper(BasePortalScraper):
                 comp_el.get_text(" ", strip=True) if comp_el else "",
                 fallback="LinkedIn Employer",
             )
-            loc_text = loc_el.get_text(" ", strip=True) if loc_el else region_lbl
+            loc_text = loc_el.get_text(" ", strip=True) if loc_el else ""
             pub_raw = str(time_el.get("datetime") or time_el.get_text(" ", strip=True)) if time_el else None
             pub_dt, pub_str = parse_portal_published_at(pub_raw)
 
             emp_type = _infer_employment_type(query_meta, title, loc_text)
-            desc_summary = (
-                f"Region: {region_lbl} | Location: {loc_text} | Employment: {emp_type} | Remote (LinkedIn Boolean)\n"
-                f"Matched Query: {bool_q}"
-            ).strip()
-
             is_rem, gate_status, _, langs = evaluate_remote_and_language_gate(
                 title=title,
-                description=f"Remote {desc_summary}",
-                location_text=f"{loc_text} {region_lbl} Remote",
+                description="",
+                location_text=loc_text,
                 portal=self.portal_name,
                 candidate_languages=candidate_languages,
             )
@@ -139,22 +167,28 @@ class LinkedInScraper(BasePortalScraper):
             ext_m = re.search(r"/jobs/view/(?:[^/]+-)?(\d+)", clean_url)
             ext_id = f"linkedin-{ext_m.group(1)}" if ext_m else f"linkedin-{hashlib.md5(clean_url.encode()).hexdigest()[:12]}"
 
+            has_hybrid = bool(re.search(r"\bhybrid\b", f"{title} {loc_text}", re.I))
+            has_onsite = bool(re.search(r"\b(on[- ]?site|in[- ]office)\b", f"{title} {loc_text}", re.I))
+            remote_type = "HYBRID" if has_hybrid else ("ONSITE" if has_onsite else ("REMOTE" if is_rem else "UNKNOWN"))
             results.append({
                 "portal": self.portal_name,
                 "external_id": ext_id,
                 "title": title,
                 "company": company,
                 "url": clean_url,
-                "market": "GLOBAL_REMOTE",
-                "is_remote": bool(is_rem),
-                "remote_type": "REMOTE" if is_rem else "ONSITE",
+                "market": "UNKNOWN",
+                "is_remote": bool(is_rem or has_hybrid),
+                "remote_type": remote_type,
                 "employment_type": emp_type,
-                "location": loc_text or region_lbl,
-                "country": region_lbl,
+                "location": loc_text,
+                "country": "",
                 "channel": "WEB_FORM",
                 "detected_languages": langs,
                 "language_requirements": langs,
-                "description_raw": desc_summary,
+                "description_raw": "",
+                "matched_query": bool_q,
+                "capture_incomplete": True,
+                "field_evidence": {"location": loc_text or None, "description": None, "employment_type": None},
                 "posting_date": pub_str,
                 "published_at": pub_dt,
                 "status": "DISCOVERED",
@@ -192,10 +226,16 @@ class LinkedInScraper(BasePortalScraper):
         all_jobs: List[Dict[str, Any]] = []
         seen_ids: set[str] = set()
 
-        # Fetch up to 6 targeted EU/EMEA Boolean searches (B2B/Contractor, Part-Time, Full-Time)
+        # Keep broad strategy coverage within a configurable upstream request budget.
         # Break early if LinkedIn guest endpoint returns consecutive empty/rate-limited responses (HTTP 429)
         consecutive_empty = 0
-        for q_meta in query_entries[:6]:
+        try:
+            request_budget = int(os.getenv("LINKEDIN_QUERY_BUDGET", "6"))
+        except ValueError:
+            request_budget = 6
+        request_budget = max(1, min(20, request_budget))
+        selected_queries = _select_fair_queries(query_entries, request_budget)
+        for q_meta in selected_queries:
             api_url = str(q_meta.get("guest_api_url") or _to_guest_api_url(q_meta.get("search_url") or "")).strip()
             if not api_url:
                 continue

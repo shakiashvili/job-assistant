@@ -116,18 +116,19 @@ class TelegramService:
             or "REMOTE" in str(job.get("geo_eligibility") or "").upper()
         )
         rem_raw = str(
-            job.get("remote_type") or job.get("work_mode") or ("REMOTE" if inferred_remote else "ONSITE")
+            job.get("remote_type") or job.get("work_mode") or ("REMOTE" if inferred_remote else "UNKNOWN")
         ).upper()
-        emp_raw = str(job.get("employment_type") or ("CONTRACT_B2B" if job.get("b2b_ready") else "FULL_TIME")).upper()
+        emp_raw = str(job.get("employment_type") or ("CONTRACT_B2B" if job.get("b2b_ready") else "UNKNOWN")).upper()
         geo_raw = str(job.get("geo_eligibility") or "").strip()
         if language == "ka":
-            mode_ka = {"REMOTE": "დისტანციური", "HYBRID": "ჰიბრიდული", "ONSITE": "ოფისი"}.get(rem_raw, rem_raw)
+            mode_ka = {"REMOTE": "დისტანციური", "HYBRID": "ჰიბრიდული", "ONSITE": "ოფისი", "UNKNOWN": "უცნობი"}.get(rem_raw, rem_raw)
             emp_ka = {
                 "CONTRACT_B2B": "კონტრაქტორი / B2B",
                 "PART_TIME": "ნახევარი განაკვეთი",
                 "FREELANCE": "ფრილანსი",
                 "INTERNSHIP": "სტაჟირება",
                 "FULL_TIME": "სრული განაკვეთი",
+                "UNKNOWN": "უცნობი",
             }.get(emp_raw, emp_raw)
             work_badge = escape_telegram_html(" · ".join(p for p in (mode_ka, emp_ka, geo_raw) if p))
         else:

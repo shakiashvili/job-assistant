@@ -4,6 +4,7 @@ import re as _re
 from typing import List, Literal, Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
@@ -466,7 +467,20 @@ def save_job_bookmark(
             jd_snapshot=_build_jd_snapshot(job),
         )
         session.add(sj)
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:
+            # Retries from concurrent tabs may race on the database uniqueness constraint.
+            session.rollback()
+            existing = session.exec(
+                select(SavedJob).where(
+                    SavedJob.user_id == current_user.id,
+                    SavedJob.job_posting_id == job_id,
+                )
+            ).first()
+            if existing is None:
+                raise
+            return {"status": "saved", "id": existing.id, "job_id": job_id, "jd_snapshot": existing.jd_snapshot}
         session.refresh(sj)
         return {"status": "saved", "id": sj.id, "job_id": job_id, "jd_snapshot": sj.jd_snapshot}
 

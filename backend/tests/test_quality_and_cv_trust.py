@@ -272,10 +272,18 @@ def test_cv_parser_security_invalid_tracker_id_portal_detector_and_lifecycle():
     assert other_hr_no_url == "custom"
 
 
-def test_direct_bcrypt_long_password_422_and_otp_request_throttling():
+def test_direct_bcrypt_long_password_422_and_otp_request_throttling(monkeypatch):
     """Verifies passlib-free bcrypt, 422 rejection of >72-byte passwords, and strict /request-otp throttling."""
     import pytest
     from app.services.auth_service import reset_login_attempts, verify_password
+    from app.services.gmail_service import gmail_service
+
+    # OTP throttling is under test; keep transport hermetic and never contact SMTP.
+    monkeypatch.setattr(
+        gmail_service,
+        "send_otp_email",
+        lambda **kwargs: {"delivered": True, "smtp_configured": True, "provider": "fake", "otp_available": True, "error": None},
+    )
 
     h = hash_password("StrongPass123!")
     assert h.startswith("$2b$")

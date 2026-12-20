@@ -46,7 +46,7 @@ def test_upload_skills_endpoint_and_candidate_profile_db():
     from app.config import SKILLS_MD_FILE
     original_text = SKILLS_MD_FILE.read_text(encoding="utf-8") if SKILLS_MD_FILE.exists() else None
     try:
-        sample_skills_md = """# Giorgi Shakiashvili — QA Automation Engineer
+        sample_skills_md = """# Alex Example — QA Automation Engineer
 
 ## Summary
 QA Automation Engineer with 1.5 years of experience building scalable test suites.

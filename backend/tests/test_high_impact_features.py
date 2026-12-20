@@ -42,7 +42,14 @@ def _register_and_upload(prefix: str):
     return headers, user_id
 
 
-def test_feature1_and_2_extension_gmail_draft_and_duplicate_badge():
+def test_feature1_and_2_extension_gmail_draft_does_not_mark_applied(monkeypatch):
+    from app.services.gmail_service import gmail_service
+
+    monkeypatch.setattr(
+        gmail_service,
+        "create_gmail_draft",
+        lambda **kwargs: {"draft_created": True, "drafts_url": "https://mail.google.com/mail/u/0/#drafts", "mode_used": "fake", "error": None},
+    )
     headers, _ = _register_and_upload("feat12")
     job_url = f"https://jobs.ge/ge/?view=jobs&id={uuid.uuid4().hex[:6]}"
 
@@ -70,7 +77,7 @@ def test_feature1_and_2_extension_gmail_draft_and_duplicate_badge():
     assert len(prep_body["match_explanation"]) >= 3
     assert all("gate" in g and "passed" in g for g in prep_body["match_explanation"])
 
-    # 1-Click Prepare Gmail Draft & auto-mark APPLIED on Kanban board
+    # Draft preparation must not record a submitted application.
     gm = client.post(
         "/api/extension/prepare-gmail-draft",
         headers=headers,
@@ -91,14 +98,13 @@ def test_feature1_and_2_extension_gmail_draft_and_duplicate_badge():
     assert gm_data["recipient_email"] == "cv@cartubank.ge"
     assert "mail.google.com" in gm_data["gmail_compose_url"]
     assert gm_data["attached_filename"] == prep_body["tailored_cv"]["pdf_filename"]
-    assert gm_data["tracker"]["status"] == "created"
+    assert gm_data["tracker"] is None
+    assert gm_data["application_recorded"] is False
 
     # Now check-url detects exact URL AND cross-portal same company+role duplicate!
     chk1 = client.get("/api/extension/check-url", params={"url": job_url}, headers=headers)
     assert chk1.status_code == 200
-    assert chk1.json()["already_tracked"] is True
-    assert chk1.json()["match_reason"] == "exact_url"
-    assert chk1.json()["status"] == "Applied"
+    assert chk1.json()["already_tracked"] is False
 
     chk2 = client.get(
         "/api/extension/check-url",
@@ -106,8 +112,7 @@ def test_feature1_and_2_extension_gmail_draft_and_duplicate_badge():
         headers=headers,
     )
     assert chk2.status_code == 200
-    assert chk2.json()["already_tracked"] is True
-    assert chk2.json()["match_reason"] == "same_company_and_role"
+    assert chk2.json()["already_tracked"] is False
 
 
 def test_feature3_add_single_missing_skill_to_action_plan():
@@ -471,6 +476,43 @@ def test_daily_digest_all_tiers_dedup_mismatch_missing_skills_yesterday_reminder
     assert sched.status_code == 200
     assert sched.json()["schedule_time"] == "09:00"
     assert sched.json()["total_unique_vacancies_sent"] == 2
+
+
+def test_daily_digest_scheduler_retries_only_failed_channels_with_saved_searches(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from app.db.models import User
+    import app.services.digest_scheduler as scheduler
+
+    _headers, user_id = _register_and_upload("digestchannels")
+    with Session(engine) as session:
+        user = session.get(User, user_id)
+        user.digest_channels = "email,telegram"
+        session.add(user)
+        session.commit()
+
+    monkeypatch.setenv("DAILY_DIGEST_ENABLED", "true")
+    monkeypatch.setenv("DAILY_DIGEST_HOUR", "9")
+    monkeypatch.setenv("DAILY_DIGEST_MINUTE", "0")
+    monkeypatch.setattr(
+        scheduler,
+        "has_daily_digest_run_today",
+        lambda uid, digest_date=None, channel=None: uid != user_id or channel == "email",
+    )
+    calls = []
+
+    def fake_dispatch(user, **kwargs):
+        calls.append(kwargs)
+        return {"status": "dispatched", "digest": {"total_matches": 3}, "delivery": {"telegram": {"sent": True}}}
+
+    monkeypatch.setattr(scheduler, "dispatch_saved_search_digest", fake_dispatch)
+
+    result = scheduler.run_due_daily_digests(now_local=datetime(2026, 12, 19, 9, 0, tzinfo=ZoneInfo("Asia/Tbilisi")))
+
+    assert result == 1
+    assert len(calls) == 1
+    assert calls[0]["channels"] == ["telegram"]
+    assert calls[0]["include_all_vacancies"] is False
 
 
 def test_post_discovered_applied_and_hr_screening_hidden_from_discovery_and_digests():

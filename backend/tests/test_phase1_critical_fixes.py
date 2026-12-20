@@ -112,7 +112,7 @@ def test_generate_vacancy_cv_preserves_full_cover_letter():
         motivation_statement="Short 2-sentence ATS blurb.",
         dou_motivational_letter="Longer portal letter.",
         cover_letter=full_letter,
-        skills_md_override="# Giorgi Test\n## Skills\n- SQL, Postman, Jira\n",
+        skills_md_override="# Alex Example\n## Skills\n- SQL, Postman, Jira\n",
     )
     assert out["cover_letter"] == full_letter
     assert out["motivation_statement"] == "Short 2-sentence ATS blurb."

@@ -295,6 +295,39 @@ describe('Core Frontend Component Workflows', () => {
     await waitFor(() => expect(delSpy).toHaveBeenCalledWith('app-55'));
   });
 
+  it('ApplicationTracker shows persisted bookmarks separately from submitted applications', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'fetchApplications').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'fetchSavedJobs').mockResolvedValueOnce({
+      items: [{
+        saved_id: 9,
+        notes: '',
+        saved_at: '2026-12-19T09:00:00Z',
+        job: {
+          id: 41,
+          title: 'Junior QA Tester',
+          company: 'Example Co',
+          url: 'https://jobs.example/tester',
+          portal: 'manual',
+        } as Awaited<ReturnType<typeof api.fetchSavedJobs>>['items'][number]['job'],
+      }],
+    });
+    vi.spyOn(api, 'fetchGoogleCalendarStatus').mockResolvedValueOnce({
+      connected: false,
+      google_oauth_configured: false,
+      email: '',
+      auth_url: '',
+    });
+    const unsaveSpy = vi.spyOn(api, 'unsaveJob').mockResolvedValueOnce({ status: 'removed', job_posting_id: 41 });
+
+    render(<ApplicationTracker />);
+
+    expect(await screen.findByRole('heading', { name: /saved opportunities \(1\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Junior QA Tester' })).toHaveAttribute('href', 'https://jobs.example/tester');
+    await user.click(screen.getByRole('button', { name: 'Unsave' }));
+    await waitFor(() => expect(unsaveSpy).toHaveBeenCalledWith(41));
+  });
+
   it('B2BMarketHub distinguishes current 1% tax from 12-month Article 90 threshold projection', async () => {
     vi.spyOn(api, 'calculateB2BTax').mockResolvedValueOnce({
       currency: 'GEL',

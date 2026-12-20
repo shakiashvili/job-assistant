@@ -123,7 +123,7 @@ def test_generate_vacancy_cv_applies_verified_tailored_bullets():
         cover_letter="Dear BankCo Hiring Team, full cover letter.",
         tailored_bullets={"exp-0-b-0": "Validated 20 REST API endpoints in Postman for core banking releases."},
         vault_override={
-            "candidate": {"full_name": "Giorgi Test", "email": "giorgi@example.com"},
+            "candidate": {"full_name": "Alex Example", "email": "alex.example@example.com"},
             "skills": {"core": ["Postman", "SQL"]},
             "work_history": [
                 {
@@ -147,7 +147,7 @@ def test_prepare_email_package_defaults_pdf_skips_blank_to_and_reuses_draft_id()
     init_db()
     email = f"phase3.pkg.{uuid.uuid4().hex[:8]}@example.com"
     with Session(engine, expire_on_commit=False) as session:
-        user = User(email=email, hashed_password=hash_password("StrongPass123!"), full_name="Giorgi Test")
+        user = User(email=email, hashed_password=hash_password("StrongPass123!"), full_name="Alex Example")
         session.add(user)
         session.commit()
         session.refresh(user)

@@ -883,7 +883,6 @@
             pdf_filename: app.tailored_cv?.pdf_filename || null,
             docx_filename: app.tailored_cv?.docx_filename || null,
             salary_offered: app.salary_info?.display || null,
-            mark_applied: true,
           },
         });
         if (!res?.ok || !res.data) {
@@ -903,15 +902,15 @@
           chrome.tabs.create({ url: d.open_url });
         }
         const note = d.gmail_draft_saved
-          ? `Gmail Draft saved with ${d.attached_filename || "CV"} attached & marked APPLIED on Tracker!`
-          : `Opened Gmail Compose + downloaded CV (${app.tailored_cv?.pdf_filename || "PDF"}) & marked APPLIED on Tracker!`;
+          ? `Gmail draft created${d.attached_filename ? ` with ${d.attached_filename} attached` : ""}. Confirm submission separately in your Tracker after you send it.`
+          : `Opened Gmail Compose + downloaded CV (${app.tailored_cv?.pdf_filename || "PDF"}). Confirm submission separately in your Tracker after you send it.`;
         showStatus(note, "success");
         renderDuplicateStatus({
           already_tracked: true,
-          already_applied: true,
+          already_applied: false,
           application_id: d.tracker?.application_id || state.existingApp?.application_id,
-          status: "Applied",
-          applied_date: new Date().toISOString().slice(0, 10),
+          status: "Draft ready",
+          applied_date: null,
           portal: state.pageContext?.portal || app.portal || "jobs.ge",
           company_name: el("company-input").value.trim() || app.company_name,
           job_title: el("job-title-input").value.trim() || app.job_title,
