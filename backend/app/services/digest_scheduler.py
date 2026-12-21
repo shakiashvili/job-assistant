@@ -73,9 +73,9 @@ def run_due_daily_digests(now_local: Optional[datetime] = None) -> int:
         try:
             user_channels = [
                 c.strip().lower()
-                for c in str(getattr(user, "digest_channels", "in_app,email,telegram") or "in_app,email,telegram").split(",")
+                for c in str(getattr(user, "digest_channels", "in_app,email,telegram") or "").split(",")
                 if c.strip()
-            ] or ["in_app", "email", "telegram"]
+            ]
             user_min_score = float(getattr(user, "digest_min_score", 55.0) if getattr(user, "digest_min_score", None) is not None else 55.0)
             user_lang = (getattr(user, "digest_language", None) or getattr(user, "preferred_language", None) or "en").strip().lower()
             user_channels = list(dict.fromkeys(c for c in user_channels if c in {"in_app", "email", "telegram"}))
@@ -86,19 +86,31 @@ def run_due_daily_digests(now_local: Optional[datetime] = None) -> int:
             ]
             user_dispatched = False
             for channel in pending_channels:
-                res = dispatch_saved_search_digest(
-                    user,
-                    channels=[channel],
-                    telegram_chat_id=(user.telegram_chat_id or "").strip() or None,
-                    include_all_vacancies=False,
-                    min_score=user_min_score,
-                    language="ka" if user_lang.startswith("ka") else "en",
-                    allow_global_telegram_fallback=False,
-                    dry_run=False,
-                    digest_date=today_str,
-                )
-                delivery = res.get("delivery") or {}
-                sent = bool((delivery.get(channel) or {}).get("sent"))
+                from .delivery_claims import acquire, finish
+                key = f"digest:{user.id}:{today_str}:{channel}"
+                token = acquire(key)
+                if not token:
+                    continue
+                try:
+                    res = dispatch_saved_search_digest(
+                        user,
+                        channels=[channel],
+                        telegram_chat_id=(user.telegram_chat_id or "").strip() or None,
+                        include_all_vacancies=False,
+                        min_score=user_min_score,
+                        language="ka" if user_lang.startswith("ka") else "en",
+                        allow_global_telegram_fallback=False,
+                        dry_run=False,
+                        digest_date=today_str,
+                    )
+                    delivery = res.get("delivery") or {}
+                    sent = bool((delivery.get(channel) or {}).get("sent"))
+                except Exception:
+                    finish(key, token, "uncertain")
+                    logger.exception("Digest outcome unknown for %s", key)
+                    continue
+                outcome = delivery.get(channel) or {}
+                finish(key, token, "done" if sent else "retry" if outcome.get("retryable") else "uncertain")
                 user_dispatched = user_dispatched or sent
                 logger.info(
                     "Daily 09:00 digest channel user_id=%s date=%s channel=%s status=%s matches=%s delivery=%s",

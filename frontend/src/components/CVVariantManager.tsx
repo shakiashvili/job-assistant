@@ -26,6 +26,7 @@ import {
   aiOptimizeCvVersion,
   downloadAuthorizedFile,
   exportCoverLetterFile,
+  apiJson,
 } from '../services/api';
 import { DbJobPosting, CVVersionItem, BulletDiffItem, ATSParseReport } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -75,6 +76,9 @@ export const CVVariantManager: React.FC = () => {
   const [editProjectsText, setEditProjectsText] = useState('');
   const [editCertificationsText, setEditCertificationsText] = useState('');
   const [editLanguagesText, setEditLanguagesText] = useState('');
+  const [draft, setDraft] = useState<{version_id: number; draft: string; matched: string[]; engine: string} | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [letterError, setLetterError] = useState('');
   const [editCoverLetter, setEditCoverLetter] = useState('');
   const [editMotivationalLetter, setEditMotivationalLetter] = useState('');
   const [includeLettersForGeneric, setIncludeLettersForGeneric] = useState(false);
@@ -552,6 +556,8 @@ export const CVVariantManager: React.FC = () => {
       });
       setCvVersions((prev) => prev.map((v) => (v.id === res.version.id ? res.version : v)));
       syncEditorFromVersion(res.version);
+      setEditCoverLetter(editCoverLetter);
+      setEditMotivationalLetter(editMotivationalLetter);
       const summaryLine = (res.changes_summary || []).slice(0, 2).join(' · ');
       setDownloadBanner(
         cvLanguage === 'ka'
@@ -1454,6 +1460,30 @@ export const CVVariantManager: React.FC = () => {
                     <label className="block text-[11px] font-semibold uppercase text-slate-400 mb-1">
                       {t('cv.coverLetterLabel')}
                     </label>
+                    <button type="button" disabled={drafting || !activeVersion}
+                      className="rounded-lg px-3 py-2 bg-teal-400/10 text-teal-200 text-xs mb-2 hover:bg-teal-400/20"
+                      onClick={async () => {
+                        if (!activeVersion) return;
+                        setDrafting(true); setDraft(null); setLetterError('');
+                        try {
+                          const result = await apiJson<NonNullable<typeof draft>>('/cv-versions/'+activeVersion.id+'/letter-draft', {
+                            method: 'POST', body: { target_role: targetRole || activeVersion.target_role || editHeadline,
+                              target_company: targetCompany || activeVersion.target_company, job_description: customJobDescription,
+                              language: cvLanguage }
+                          });
+                          setDraft(result);
+                        } catch (e) { setLetterError(e instanceof Error ? e.message : 'Request failed'); }
+                        finally { setDrafting(false); }
+                      }}>{drafting ? '…' : isKa ? 'წერილი შენახული CV-დან' : 'Draft from saved CV'}</button>
+                    {letterError && <p role="alert" className="text-rose-300 text-xs">{letterError}</p>}
+                    {draft && draft.version_id === activeVersion?.id && <div className="mb-3 p-3 bg-slate-950 rounded-xl text-xs space-y-3">
+                      <div className="text-teal-300">{draft.engine === 'ai' ? (isKa ? 'AI შერჩევა' : 'AI evidence selection') : (isKa ? 'ადგილობრივი შერჩევა' : 'Local selection')} · {draft.matched.join(' · ')}</div>
+                      <p className="whitespace-pre-wrap text-slate-200">{draft.draft}</p>
+                      <button className="bg-teal-300 text-slate-950 px-3 py-2 rounded-lg" onClick={() => {
+                        setEditCoverLetter(draft.draft); setDraft(null);
+                      }}>{isKa ? 'ჩანაცვლება' : 'Replace editor text'}</button>
+                      <button className="ml-3 text-slate-300" onClick={() => setDraft(null)}>{isKa ? 'გაუქმება' : 'Discard'}</button>
+                    </div>}
                     <textarea
                       rows={4}
                       value={editCoverLetter}

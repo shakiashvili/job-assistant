@@ -711,6 +711,8 @@ def connect_telegram_alerts(
     db_user = session.get(User, current_user.id)
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found.")
+    from ..services.chat_link import check_bound
+    check_bound(db_user, req.telegram_chat_id)
     db_user.telegram_chat_id = req.telegram_chat_id.strip()
     db_user.telegram_min_score = req.telegram_min_score
     db_user.preferred_language = req.preferred_language
@@ -764,7 +766,7 @@ def handle_telegram_webhook(
         provided = (x_telegram_bot_api_secret_token or "").strip()
         if not provided or not secrets.compare_digest(provided, expected_secret):
             raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token.")
-    elif IS_PRODUCTION:
+    elif IS_PRODUCTION or telegram_service.is_configured():
         raise HTTPException(
             status_code=503,
             detail="TELEGRAM_WEBHOOK_SECRET must be configured in production before enabling the Telegram webhook.",
@@ -774,4 +776,34 @@ def handle_telegram_webhook(
     text = str(msg.get("text") or payload.get("text") or "/help").strip()
     if not chat_id:
         return {"ok": True, "ignored": True}
+    if text.startswith("/start "):
+        from ..services.chat_link import consume
+        if not expected_secret or not payload.get("message") or (msg.get("chat") or {}).get("type") != "private" or str(
+            (msg.get("from") or {}).get("id")
+        ) != chat_id:
+            return {"ok": True, "ignored": True}
+        return {"ok": True, "linked": consume(session, chat_id, text[7:].strip())}
+    if not expected_secret or (msg.get("chat") or {}).get("type") != "private" or str(
+        (msg.get("from") or {}).get("id")
+    ) != chat_id:
+        return {"ok": True, "ignored": True}
+    if payload.get("update_id") is not None:
+        from ..services.delivery_claims import acquire
+        if not acquire("telegram:" + str(payload["update_id"])):
+            return {"ok": True, "ignored": True}
     return {"ok": True, **telegram_service.handle_bot_command(chat_id, text, session)}
+
+
+@router.post("/notifications/telegram/link")
+def create_chat_link(session: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
+    from ..services.chat_link import issue
+    return issue(session, current_user)
+
+
+@router.delete("/notifications/telegram/link")
+def remove_chat_link(session: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
+    from ..services.chat_link import unlink
+    user = session.get(User, current_user.id)
+    if user:
+        unlink(session, user)
+    return {"connected": False}

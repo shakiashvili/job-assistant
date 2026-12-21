@@ -135,6 +135,7 @@ class FieldAnswerItem(BaseModel):
 
 
 class PrepareApplicationResponse(BaseModel):
+    eligibility: Dict[str, Any] = Field(default_factory=dict)
     status: str = "ready"
     portal: str
     job_title: str
@@ -373,6 +374,11 @@ def prepare_application(
         job_title = dom_title
         company_name = dom_company
 
+    from ..services.scrapers.base_scraper import classify_georgia_b2b_suitability
+    eligibility = classify_georgia_b2b_suitability(
+        title=job_title, description=desc_text, location_text=req.location or "", portal=portal,
+    )
+
     # Hard guard: if the candidate ALREADY applied (e.g. CV already uploaded/sent to ProCredit Bank),
     # do NOT generate a duplicate CV unless force_regenerate=True is explicitly requested.
     if current_user.id is not None and not req.force_regenerate:
@@ -393,6 +399,7 @@ def prepare_application(
                     "cv_language": "en",
                 }
             return PrepareApplicationResponse(
+                eligibility=eligibility,
                 status="already_applied",
                 portal=existing_app.get("portal") or portal,
                 job_title=existing_app.get("job_title") or job_title or "Tracked Vacancy",
@@ -661,6 +668,7 @@ def prepare_application(
     )
 
     return PrepareApplicationResponse(
+        eligibility=eligibility,
         status="warning_seniority" if seniority_blocked else "ready",
         portal=portal,
         job_title=job_title,
@@ -691,47 +699,6 @@ def prepare_application(
 
 
 _PRE_APPLIED_STATUSES = {"DISCOVERED", "SAVED", "STAGED", "AUDITED", "Discovered", "Saved"}
-_LEGAL_SUFFIX_EXT_RE = re.compile(r"\b(?:ltd|llc|jsc|inc|corp|gmbh|georgia|სს|შპს)\b", re.I)
-_JOBS_GE_ID_EXT_RE = re.compile(r"jobs\.ge/(?:ge|en)/?\?.*?\bid=(\d+)", re.I)
-
-
-def _norm_dedup_token(val: Optional[str]) -> str:
-    cleaned = _LEGAL_SUFFIX_EXT_RE.sub("", str(val or "").lower())
-    return re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", cleaned).strip()
-
-
-def _canon_ext_url(url: Optional[str]) -> str:
-    raw = str(url or "").strip().lower()
-    if not raw or "portal.local/" in raw:
-        return ""
-    raw = re.sub(r"^https?://(?:www\.)?", "", raw).rstrip("/")
-    m_jge = _JOBS_GE_ID_EXT_RE.search(raw)
-    if m_jge:
-        return f"jobs.ge/id={m_jge.group(1)}"
-    return raw
-
-
-def _companies_match_fuzzy(a: str, b: str) -> bool:
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    if len(a) >= 5 and len(b) >= 5 and (a in b or b in a):
-        return True
-    return False
-
-
-def _titles_match_fuzzy(a: str, b: str) -> bool:
-    if not a or not b:
-        return False
-    if a == b or (len(a) >= 6 and len(b) >= 6 and (a in b or b in a)):
-        return True
-    toks_a = {t for t in a.split() if len(t) >= 3}
-    toks_b = {t for t in b.split() if len(t) >= 3}
-    if not toks_a or not toks_b:
-        return False
-    overlap = len(toks_a & toks_b) / max(len(toks_a), len(toks_b))
-    return overlap >= 0.6
 
 
 def _find_existing_application_for_user(
@@ -742,11 +709,8 @@ def _find_existing_application_for_user(
     title: str = "",
 ) -> Optional[Dict[str, Any]]:
     init_db()
-    canon_url = _canon_ext_url(url)
-    norm_comp = _norm_dedup_token(company)
-    norm_title = _norm_dedup_token(title)
-    bad_comps = {"hiring company", "unknown", "unknown company", "jobs", "company", "employer"}
-
+    from ..services.url_dedup import canonical_job_url_key
+    canon_url = canonical_job_url_key(url)
     with Session(engine) as session:
         rows = session.exec(
             select(ApplicationTracker)
@@ -760,22 +724,11 @@ def _find_existing_application_for_user(
     matched_row: Optional[ApplicationTracker] = None
     match_reason = ""
     for row in rows:
-        row_canon_url = _canon_ext_url(row.job_url)
+        row_canon_url = canonical_job_url_key(row.job_url)
         if canon_url and row_canon_url and row_canon_url == canon_url:
             matched_row = row
             match_reason = "exact_url"
             break
-        row_comp = _norm_dedup_token(row.company_name)
-        row_title = _norm_dedup_token(row.job_title)
-        if norm_comp and norm_comp not in bad_comps and _companies_match_fuzzy(row_comp, norm_comp):
-            if norm_title and _titles_match_fuzzy(row_title, norm_title):
-                matched_row = row
-                match_reason = "same_company_and_role"
-                break
-            if not norm_title and row.status not in _PRE_APPLIED_STATUSES:
-                matched_row = row
-                match_reason = "same_company_applied"
-
     if not matched_row:
         return None
 
@@ -810,7 +763,7 @@ def check_extension_duplicate_application(
     title: str = Query(default=""),
     current_user: User = Depends(require_extension_user),
 ) -> Dict[str, Any]:
-    """Checks whether the current user has already saved or applied to this vacancy (canonical URL or company+title)."""
+    """Checks whether the current user has already saved or applied to this vacancy (canonical URL)."""
     if current_user.id is None:
         return {"already_tracked": False, "already_applied": False}
     found = _find_existing_application_for_user(

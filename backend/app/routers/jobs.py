@@ -25,7 +25,7 @@ from ..db.profile_repository import ground_truth_store
 from ..services.auth_service import get_current_user, get_current_admin
 from ..services.profile_service import profile_service
 from ..services.scrapers.scraper_orchestrator import scraper_orchestrator
-from ..services.scrapers.base_scraper import classify_georgia_b2b_suitability
+from ..services.scrapers.base_scraper import posting_policy
 from ..services.job_query_service import JobFilters, query_jobs_paginated
 from ..services.salary_service import salary_service
 from ..services.backup_service import backup_service
@@ -336,7 +336,10 @@ def get_job_sources_health(current_user: User = Depends(get_current_user)) -> Di
 
 
 @router.get("/jobs/linkedin-boolean-queries")
-def get_linkedin_boolean_queries(current_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+def get_linkedin_boolean_queries(
+    current_user: User = Depends(get_current_user),
+    family: Literal["profile", "manual", "automation", "economics"] = "profile",
+) -> Dict[str, Any]:
     """
     Returns personalized LinkedIn Boolean job searches for European Union & EMEA
     (Remote B2B/Contractor, Part-Time, Full-Time) filtered to the candidate's real role and experience band.
@@ -356,6 +359,9 @@ def get_linkedin_boolean_queries(current_user: User = Depends(get_current_user))
     parsed_skills = dict(profile.parsed_skills) if isinstance(profile.parsed_skills, dict) else {}
     headline = str(parsed_skills.get("headline") or parsed_skills.get("primary_role") or "").strip()
     search_cfg = profile_service.get_search_queries_for_profile(parsed_skills, headline=headline)
+    if family != "profile":
+        from ..services.scrapers.query_builder import family_searches
+        search_cfg = {**search_cfg, **family_searches(family, float(parsed_skills.get("max_allowed_years") or 2))}
     ge_links = [
         {"portal": "jobs.ge", "url": u} for u in (search_cfg.get("jobs_ge_urls") or [])[:2]
     ] + [
@@ -381,6 +387,23 @@ def list_scraped_jobs(
     return query_jobs_paginated(filters, current_user, _is_profile_uploaded_for_user)
 
 
+class ReviewDescription(BaseModel):
+    title: str = Field(max_length=512)
+    description: str = Field(min_length=1, max_length=50000)
+
+
+@router.post("/jobs/review-description")
+def review_description(payload: ReviewDescription, current_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    """Preview pasted evidence without modifying a shared posting."""
+    from ..services.job_query_service import experience_decision
+    from ..services.scrapers.base_scraper import infer_remote_type, infer_employment_type
+
+    data = {"title": payload.title, "description_raw": payload.description,
+            "remote_type": infer_remote_type(False, payload.title, payload.description),
+            "employment_type": infer_employment_type(None, payload.title, payload.description)}
+    return {**data, **posting_policy(data), **experience_decision(data)}
+
+
 def _build_jd_snapshot(job: JobPosting) -> Dict[str, Any]:
     """Captures an immutable job description snapshot at bookmark/application time."""
     from ..db.models import utc_now
@@ -397,6 +420,8 @@ def _build_jd_snapshot(job: JobPosting) -> Dict[str, Any]:
         "salary_max": job.salary_max,
         "salary_currency": job.salary_currency,
         "description_raw": job.description_raw,
+        "target_email": job.target_email, "email_subject": job.email_subject,
+        "source_evidence": job.source_evidence, "eligibility": posting_policy(job.model_dump()),
         "captured_at": utc_now().isoformat(),
     }
 
@@ -661,7 +686,7 @@ def get_digest_settings(current_user: User = Depends(get_current_user)):
         u = session.get(User, current_user.id)
         if not u:
             raise HTTPException(status_code=404, detail="User not found.")
-        channels = [c.strip().lower() for c in str(u.digest_channels or "in_app,email,telegram").split(",") if c.strip()]
+        channels = [c.strip().lower() for c in str(u.digest_channels or "").split(",") if c.strip()]
         min_sc = float(u.digest_min_score if u.digest_min_score is not None else 55.0)
         lang_val = u.digest_language or u.preferred_language or "en"
         return {
@@ -692,10 +717,13 @@ def update_digest_settings(
         if not u:
             raise HTTPException(status_code=404, detail="User not found.")
         if req.telegram_chat_id is not None:
-            u.telegram_chat_id = req.telegram_chat_id.strip() or None
+            from ..services.chat_link import check_bound
+            check_bound(u, req.telegram_chat_id)
+            if req.telegram_chat_id.strip():
+                u.telegram_chat_id = req.telegram_chat_id.strip()
         if eff_channels is not None:
             clean_ch = [c.strip().lower() for c in eff_channels if c.strip().lower() in allowed_ch]
-            u.digest_channels = ",".join(dict.fromkeys(clean_ch)) or "in_app"
+            u.digest_channels = ",".join(dict.fromkeys(clean_ch))
         if eff_min_score is not None:
             u.digest_min_score = float(eff_min_score)
         if eff_language is not None:
@@ -728,6 +756,20 @@ def get_digest_schedule_status(current_user: User = Depends(get_current_user)):
     return get_user_digest_status(current_user.id)
 
 
+class DeliveryReview(BaseModel):
+    day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    channel: Literal["in_app", "email", "telegram"]
+    received: bool
+
+
+@router.post("/saved-searches/reconcile")
+def review_delivery(payload: DeliveryReview, current_user: User = Depends(get_current_user)):
+    from ..services.delivery_claims import reconcile
+    if current_user.id is None or not reconcile(current_user.id, payload.day, payload.channel, payload.received):
+        raise HTTPException(409, "This delivery is no longer awaiting review.")
+    return {"status": "confirmed" if payload.received else "retry"}
+
+
 @router.post("/saved-searches/send-digest")
 def send_saved_search_digest(
     req: Optional[SavedSearchDigestRequest] = None,
@@ -737,10 +779,13 @@ def send_saved_search_digest(
     from ..services.digest_service import dispatch_saved_search_digest
 
     body = req or SavedSearchDigestRequest()
+    from ..services.chat_link import check_bound
+    check_bound(current_user, body.telegram_chat_id)
     return dispatch_saved_search_digest(
         current_user,
         channels=body.channels,
         telegram_chat_id=body.telegram_chat_id,
+        allow_global_telegram_fallback=False,
         min_score=body.min_score,
         include_all_vacancies=body.include_all_vacancies,
         language=body.language,
@@ -757,10 +802,13 @@ def send_telegram_digest_now(
     from ..services.digest_service import dispatch_saved_search_digest
 
     body = req or SavedSearchDigestRequest()
+    from ..services.chat_link import check_bound
+    check_bound(current_user, body.telegram_chat_id)
     return dispatch_saved_search_digest(
         current_user,
         channels=["telegram"],
         telegram_chat_id=body.telegram_chat_id,
+        allow_global_telegram_fallback=False,
         min_score=body.min_score,
         include_all_vacancies=body.include_all_vacancies,
         language=body.language,
@@ -777,10 +825,13 @@ def send_email_digest_now(
     from ..services.digest_service import dispatch_saved_search_digest
 
     body = req or SavedSearchDigestRequest()
+    from ..services.chat_link import check_bound
+    check_bound(current_user, body.telegram_chat_id)
     return dispatch_saved_search_digest(
         current_user,
         channels=["email"],
         telegram_chat_id=body.telegram_chat_id,
+        allow_global_telegram_fallback=False,
         min_score=body.min_score,
         include_all_vacancies=body.include_all_vacancies,
         language=body.language,
@@ -888,13 +939,17 @@ def prepare_job_email_package(
             raise HTTPException(status_code=404, detail="Vacancy not found")
 
         owner = current_user.email if current_user.email != "guest@talentflow.local" else None
+        bookmark = session.exec(select(SavedJob).where(
+            SavedJob.user_id == current_user.id, SavedJob.job_posting_id == job_id,
+        )).first()
+        snapshot = (bookmark.jd_snapshot if bookmark else None) or _build_jd_snapshot(job)
         pkg = cv_generator_service.prepare_email_application_package(
-            job_title=job.title,
-            company=job.company,
-            description=job.description_raw,
-            portal=job.portal,
-            target_email=job.target_email,
-            email_subject_template=job.email_subject,
+            job_title=snapshot.get("title", job.title),
+            company=snapshot.get("company", job.company),
+            description=snapshot.get("description_raw", ""),
+            portal=snapshot.get("portal", job.portal),
+            target_email=snapshot.get("target_email"),
+            email_subject_template=snapshot.get("email_subject"),
             cv_language=cv_language,
             cv_style="tailored",
             owner_email=owner,
@@ -949,15 +1004,20 @@ def prepare_job_email_package(
             if current_user.id is not None
             else None
         )
-        existing_draft_id = (
-            str((user_match.match_breakdown or {}).get("gmail_draft_id") or "").strip()
-            if user_match
-            else ""
-        ) or (
-            str((app_rec.screening_answers or {}).get("gmail_draft_id") or "").strip()
-            if app_rec and isinstance(app_rec.screening_answers, dict)
-            else ""
+        from hashlib import sha256
+        manifest = [{"filename": path.name, "sha256": sha256(path.read_bytes()).hexdigest()}
+                    for raw in attachment_paths
+                    if (path := gmail_service._resolve_safe_attachment_path(raw, user_id=current_user.id))]
+        pkg["attachment_manifest"] = manifest
+        fingerprint = gmail_service.draft_signature(
+            current_user.id, job_id, recipient_clean, pkg["subject"], email_draft_body, attachment_paths,
         )
+        metadata = (user_match.match_breakdown or {}) if user_match else {}
+        if not metadata.get("gmail_draft_id") and app_rec and isinstance(app_rec.screening_answers, dict):
+            metadata = app_rec.screening_answers
+        existing_draft_id = str(metadata.get("gmail_draft_id") or "") if (
+            fingerprint and fingerprint == metadata.get("gmail_signature")
+        ) else ""
 
         draft_res: Dict[str, Any] = {
             "draft_created": False,
@@ -969,10 +1029,12 @@ def prepare_job_email_package(
         }
         if create_draft and recipient_clean:
             if existing_draft_id and not force_new_draft:
+                pkg["draft_attachment_manifest"] = metadata.get("gmail_manifest")
+                pkg["draft_files_changed"] = manifest != metadata.get("gmail_manifest")
                 draft_res = {
                     "draft_created": True,
                     "draft_id": existing_draft_id,
-                    "attached_files": default_attached_names,
+                    "attached_files": metadata.get("gmail_files", default_attached_names),
                     "drafts_url": "https://mail.google.com/mail/u/0/#drafts",
                     "mode_used": "reused_existing_draft",
                     "error": None,
@@ -987,12 +1049,15 @@ def prepare_job_email_package(
                 )
                 new_draft_id = str(draft_res.get("draft_id") or "").strip()
                 if new_draft_id:
+                    receipt = {"gmail_draft_id": new_draft_id, "gmail_signature": fingerprint,
+                               "gmail_manifest": manifest, "gmail_recipient": recipient_clean, "gmail_subject": pkg["subject"],
+                               "gmail_files": draft_res.get("attached_files", [])}
                     if user_match is not None:
-                        user_match.match_breakdown = {**(user_match.match_breakdown or {}), "gmail_draft_id": new_draft_id}
+                        user_match.match_breakdown = {**(user_match.match_breakdown or {}), **receipt}
                         session.add(user_match)
                     if app_rec is not None:
                         prev_sa = dict(app_rec.screening_answers) if isinstance(app_rec.screening_answers, dict) else {}
-                        prev_sa["gmail_draft_id"] = new_draft_id
+                        prev_sa.update(receipt)
                         app_rec.screening_answers = prev_sa
                         session.add(app_rec)
                     session.commit()
@@ -1065,14 +1130,7 @@ def get_candidate_analytics(current_user: User = Depends(get_current_user)):
         remote_b2b_count = 0
         local_ge_count = 0
         for jp in matching_job_postings:
-            ginfo = classify_georgia_b2b_suitability(
-                title=str(jp.title or ""),
-                description=str(jp.description_raw or ""),
-                location_text=str(jp.market or ""),
-                portal=str(jp.portal or ""),
-                market=str(jp.market or ""),
-                salary_currency=jp.salary_currency,
-            )
+            ginfo = posting_policy(jp.model_dump())
             if ginfo["contract_mode"] == "GE_LOCAL":
                 local_ge_count += 1
             elif ginfo["contract_mode"] == "REMOTE_B2B" and ginfo["georgia_eligible"]:

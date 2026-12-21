@@ -1,3 +1,4 @@
+import { EligibilityReview } from './EligibilityReview';
 import React, { useEffect, useState } from 'react';
 import {
   Database,
@@ -28,6 +29,7 @@ import {
 import { DbJobPosting, JobSearchParams, SavedSearchItem, NotificationItem, ScraperSourceHealthItem } from '../types';
 import {
   BACKEND_ORIGIN,
+  apiJson,
   addSkillToActionPlan,
   fetchDigestSettings,
   triggerSavedSearchDigest,
@@ -110,6 +112,8 @@ interface DiscoveryFeedProps {
   onRemoteTypeFilterChange?: (mode: string) => void;
   onlySavedFilter?: boolean;
   onOnlySavedFilterChange?: (val: boolean) => void;
+  reviewOnly?: boolean;
+  onReviewChange?: (enabled: boolean) => void;
   b2bOnlyFilter?: boolean;
   onB2bOnlyFilterChange?: (val: boolean) => void;
   geoEligibleOnlyFilter?: boolean;
@@ -207,6 +211,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
   onRemoteTypeFilterChange,
   onlySavedFilter = false,
   onOnlySavedFilterChange,
+  reviewOnly, onReviewChange,
   b2bOnlyFilter = false,
   onB2bOnlyFilterChange,
   geoEligibleOnlyFilter = false,
@@ -288,19 +293,26 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
     telegram: true,
   });
   const [digestIncludeAll, setDigestIncludeAll] = useState<boolean>(true);
-  const [telegramChatId, setTelegramChatId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('talentflow_telegram_chat_id') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [telegramChatId, setTelegramChatId] = useState('');
   const [digestMinScore, setDigestMinScore] = useState<number>(55);
   const [digestLanguage, setDigestLanguage] = useState<'en' | 'ka'>(lang);
   const [digestSavingSettings, setDigestSavingSettings] = useState(false);
   const [digestSavedToast, setDigestSavedToast] = useState<string | null>(null);
   const [digestBusy, setDigestBusy] = useState(false);
   const [digestError, setDigestError] = useState<string | null>(null);
+  const [receipts, setReceipts] = useState<{date: string; channel: string; state: string}[]>([]);
+  const [receiptError, setReceiptError] = useState(false);
+  const [receiptRevision, setReceiptRevision] = useState(0);
+  useEffect(() => {
+    if (!showDigestPanel) return;
+    let active = true;
+    setReceiptError(false);
+    apiJson<{deliveries: typeof receipts}>('/saved-searches/digest-schedule')
+      .then(data => { if (active) setReceipts(data.deliveries || []); })
+      .catch(() => { if (active) setReceiptError(true); });
+    return () => { active = false; };
+  }, [showDigestPanel, receiptRevision]);
+
   const [digestResult, setDigestResult] = useState<{
     status: string;
     digest: {
@@ -329,7 +341,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
         });
         if (typeof s.min_score === 'number') setDigestMinScore(s.min_score);
         if (s.language === 'ka' || s.language === 'en') setDigestLanguage(s.language);
-        if (s.telegram_chat_id) setTelegramChatId(s.telegram_chat_id);
+        setTelegramChatId(s.telegram_chat_id || '');
       })
       .catch(() => {});
     return () => {
@@ -347,7 +359,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
     setDigestSavedToast(null);
     try {
       await updateDigestSettings({
-        channels: selectedChannels.length > 0 ? selectedChannels : ['in_app'],
+        channels: selectedChannels,
         min_score: digestMinScore,
         language: digestLanguage,
         telegram_chat_id: telegramChatId.trim() || null,
@@ -391,13 +403,6 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
     if (selectedChannels.length === 0) {
       setDigestError('Select at least one delivery channel (In-App, Email, or Telegram).');
       return;
-    }
-    try {
-      if (telegramChatId.trim()) {
-        localStorage.setItem('talentflow_telegram_chat_id', telegramChatId.trim());
-      }
-    } catch {
-      // ignore storage errors
     }
     setDigestBusy(true);
     setDigestError(null);
@@ -702,6 +707,12 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
               </>
             )}
 
+            {onReviewChange && (
+              <button type="button" aria-pressed={reviewOnly} onClick={() => onReviewChange(!reviewOnly)}
+                className="text-xs rounded-lg border border-amber-600 px-3 py-1 text-amber-200 aria-pressed:bg-amber-900">
+                {isKa ? 'გადასამოწმებელია' : 'Needs review'}
+              </button>
+            )}
             {onB2bOnlyFilterChange && (
               <button
                 type="button"
@@ -1079,8 +1090,8 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                 <input
                   type="text"
                   value={telegramChatId}
-                  onChange={(e) => setTelegramChatId(e.target.value)}
-                  placeholder={isKa ? 'Telegram Chat ID (სურვილისამებრ)' : 'Telegram Chat ID (optional if set in .env)'}
+                  readOnly
+                  placeholder={isKa ? 'დააკავშირეთ Telegram პროფილიდან' : 'Link Telegram in your profile'}
                   aria-label="Telegram Chat ID"
                   className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 border border-sky-700/70 text-slate-100 placeholder-slate-400 w-64"
                 />
@@ -1150,6 +1161,24 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
               </div>
             )}
 
+            {receiptError && <p role="alert">{isKa ? 'ისტორია მიუწვდომელია' : 'Delivery history unavailable'}</p>}
+            {receipts.length > 0 && <details className="text-xs text-slate-200">
+              <summary className="cursor-pointer">{isKa ? 'გაგზავნის ისტორია' : 'Scheduled delivery history'}</summary>
+              {receipts.map(r => <div key={r.date + r.channel} className="my-2 flex flex-wrap gap-3">
+                {r.date} · {r.channel} · {r.state}
+                {r.state === 'uncertain' && [true, false].map(received => <button key={String(received)}
+                  className="underline" type="button" onClick={async () => {
+                    if (!window.confirm(received ? (isKa ? 'მიღება დადასტურებულია?' : 'Confirm receipt?') :
+                      (isKa ? 'დადასტურებულია, რომ არ მიგიღიათ?' : 'Have you verified non-delivery? This permits a retry.'))) return;
+                    try {
+                      await apiJson('/saved-searches/reconcile', {
+                        method: 'POST', body: { day: r.date, channel: r.channel, received },
+                      });
+                      setReceiptRevision(n => n + 1);
+                    } catch { setReceiptError(true); }
+                  }}>{received ? (isKa ? 'მივიღე' : 'Received') : (isKa ? 'არ მიმიღია' : 'Verified not delivered')}</button>)}
+              </div>)}
+            </details>}
             {digestResult && (
               <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5 text-[11px]">
                 <div className="flex flex-wrap items-center gap-2 font-semibold text-emerald-300">
@@ -1689,14 +1718,26 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                   </div>
                 )}
 
-                {(job.geo_eligibility || job.contract_mode || (job as any).employment_type || (job as any).remote_type) && (
+                {job.reason_codes && <EligibilityReview job={job} ka={isKa} />}
+                {(job.geo_eligibility || job.contract_mode || job.employment_type || job.remote_type) && (
                   <div className="flex flex-wrap items-center gap-1">
-                    {(job.geo_eligibility || job.contract_mode) && (() => {
-                      const remType = String((job as any).remote_type || '').toUpperCase();
+                    {job.reason_codes && <EligibilityReview job={job} ka={isKa} />}
+                {(job.geo_eligibility || job.contract_mode) && (() => {
+                      const remType = String(job.remote_type || '').toUpperCase();
                       const isGe = job.geo_eligibility === 'Georgia Local' || job.contract_mode === 'GE_LOCAL';
                       const isEu = job.geo_eligibility === 'Europe Remote';
                       const isGlobalB2b = job.contract_mode === 'REMOTE_B2B' || job.geo_eligibility === 'Global Remote';
-                      const geoLabel = isGe
+                      const geoLabel = job.geo_eligibility === 'Region Restricted'
+                        ? isKa ? 'რეგიონული შეზღუდვა' : 'Region restricted'
+                        : job.geo_eligibility === 'Unconfirmed' && remType === 'REMOTE'
+                        ? isKa ? 'დისტანციური — ქვეყანა დასაზუსტებელია' : 'Remote — verify location'
+                        : remType === 'UNKNOWN'
+                        ? isKa ? 'სამუშაო რეჟიმი უცნობია' : 'Work mode unknown'
+                        : !isGe && remType === 'HYBRID'
+                        ? isKa ? 'ჰიბრიდული' : 'Hybrid'
+                        : !isGe && remType === 'ONSITE'
+                        ? isKa ? 'ოფისში' : 'Onsite'
+                        : isGe
                         ? remType === 'HYBRID'
                           ? isKa ? '🇬🇪 საქართველო (ჰიბრიდული)' : 'Georgia Hybrid'
                           : remType === 'REMOTE' || job.is_remote
@@ -1705,7 +1746,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                         : isEu
                         ? isKa ? '🇪🇺 დისტანციური (EU / EMEA)' : 'Remote (EU/EMEA)'
                         : isGlobalB2b
-                        ? isKa ? '🌍 დისტანციური (US/Global B2B)' : 'Remote (US/Global B2B)'
+                        ? isKa ? '🌍 დისტანციური' : 'Remote'
                         : isKa ? '⚠ რეგიონული შეზღუდვა' : 'Geo-Restricted';
                       return (
                         <div
@@ -1724,12 +1765,14 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                         </div>
                       );
                     })()}
-                    {((job as any).employment_type || job.b2b_ready) && (() => {
-                      const et = String((job as any).employment_type || (job.b2b_ready ? 'CONTRACT_B2B' : '')).toUpperCase();
-                      if (!et) return null;
+                    {job.employment_type && (() => {
+                      const et = String(job.employment_type).toUpperCase();
+                      if (!et || et === 'UNKNOWN') return null;
                       const etLabel =
                         et === 'CONTRACT_B2B'
                           ? isKa ? 'კონტრაქტორი / B2B' : 'Contractor / B2B'
+                          : et === 'CONTRACT'
+                          ? isKa ? 'კონტრაქტი' : 'Contract'
                           : et === 'PART_TIME'
                           ? isKa ? 'ნახევარი განაკვეთი' : 'Part-Time'
                           : et === 'FREELANCE'
@@ -1746,7 +1789,7 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({
                     {job.experience_level_band && (() => {
                       const b = String(job.experience_level_band).toUpperCase();
                       const bLabel =
-                        b === 'JUNIOR'
+                        b === 'CONFLICT' ? (isKa ? 'გამოცდილების შეუსაბამობა' : 'Experience conflict') : b === 'JUNIOR'
                           ? isKa ? 'ჯუნიორი' : 'Junior'
                           : b === 'MIDDLE'
                           ? isKa ? 'მიდლი' : 'Middle'

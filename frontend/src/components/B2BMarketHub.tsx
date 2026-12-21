@@ -108,7 +108,7 @@ export const B2BMarketHub: React.FC = () => {
   const [linkedinQueries, setLinkedinQueries] = useState<LinkedInBooleanQueryItem[]>([]);
   const [xrayQueries, setXrayQueries] = useState<XRayQueryItem[]>([]);
   const [georgianPortalUrls, setGeorgianPortalUrls] = useState<Array<{ portal: string; url: string }>>([]);
-  const [searchStrategyFilter, setSearchStrategyFilter] = useState<string>('ALL');
+  const [searchStrategyFilter, setSearchStrategyFilter] = useState<string>('remote_b2b');
   const [linkedinTargetRole, setLinkedinTargetRole] = useState<string>('');
   const [linkedinRequiresProfile, setLinkedinRequiresProfile] = useState<boolean>(false);
   const [copiedLiId, setCopiedLiId] = useState<string | null>(null);
@@ -173,16 +173,27 @@ export const B2BMarketHub: React.FC = () => {
         }
       })
       .catch(() => {});
-    fetchLinkedInBooleanQueries()
+  }, []);
+
+  const [family, setFamily] = useState('profile');
+  const [familyError, setFamilyError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setFamilyError(false);
+    setLinkedinQueries([]);
+    setXrayQueries([]);
+    fetchLinkedInBooleanQueries(family)
       .then((res) => {
+        if (!active) return;
         setLinkedinRequiresProfile(Boolean(res.requires_profile));
         setLinkedinTargetRole(res.target_role || '');
         setLinkedinQueries(res.queries || []);
         setXrayQueries(res.xray_queries || []);
         setGeorgianPortalUrls(res.georgian_portal_urls || []);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => { if (active) setFamilyError(true); });
+    return () => { active = false; };
+  }, [family]);
 
   const toggleChecklistItem = (id: string) => {
     setCompletedChecklist((prev) => {
@@ -791,8 +802,8 @@ export const B2BMarketHub: React.FC = () => {
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
               {isKa
-                ? '4 სამიზნე სტრატეგია თქვენი ატვირთული CV-დან: თბილისი/საქართველო, დისტანციური EU/EMEA, US/Global B2B კონტრაქტები და ნახევარი განაკვეთი.'
-                : 'Generated directly from your parsed CV across 4 market strategies: Tbilisi/Georgia, Remote EU/EMEA, Remote US/Global B2B & EOR, and Part-Time/Freelance.'}
+                ? 'დისტანციური B2B ძიება გამორიცხავს ჰიბრიდულ და ოფისში მუშაობას. გადაამოწმეთ, შესაძლებელია თუ არა საქართველოდან მუშაობა.'
+                : 'Remote B2B searches exclude onsite and hybrid terms. Check each listing for contractor terms and eligibility from Georgia.'}
             </p>
           </div>
           {linkedinTargetRole && (
@@ -891,10 +902,22 @@ export const B2BMarketHub: React.FC = () => {
           )}
         </form>
 
+        <label className="block text-sm text-slate-200">
+          {isKa ? 'მიმართულება' : 'Search track'}
+          <select className="ml-2 max-w-full rounded border border-slate-700 bg-slate-950 p-2"
+            value={family} onChange={e => setFamily(e.target.value)}>
+            <option value="profile">{isKa ? 'ჩემი პროფილი' : 'My profile'}</option>
+            <option value="manual">Manual QA / UAT</option>
+            <option value="automation">Automation QA</option>
+            <option value="economics">{isKa ? 'სტაჟირება ეკონომიკაში' : 'Economics internships'}</option>
+          </select>
+        </label>
+        {familyError && <p role="alert">{isKa ? 'ძებნის ბმულები მიუწვდომელია' : 'Search links unavailable'}</p>}
         {/* 4-Strategy Filter Tabs */}
         {!linkedinRequiresProfile && (linkedinQueries.length > 0 || xrayQueries.length > 0) && (
           <div className="flex flex-wrap gap-1.5">
             {([
+              { id: 'remote_b2b', labelEn: 'Remote B2B only', labelKa: 'მხოლოდ დისტანციური B2B' },
               { id: 'ALL', labelEn: 'All 4 Strategies', labelKa: 'ყველა (4 სტრატეგია)' },
               { id: 'georgia_local', labelEn: '1. Tbilisi / Georgia', labelKa: '1. თბილისი / საქართველო' },
               { id: 'eu_emea_remote', labelEn: '2. Remote EU / EMEA', labelKa: '2. დისტანციური EU / EMEA' },
@@ -954,7 +977,7 @@ export const B2BMarketHub: React.FC = () => {
               </h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {linkedinQueries
-                  .filter((q) => searchStrategyFilter === 'ALL' || q.strategy === searchStrategyFilter)
+                  .filter((q) => searchStrategyFilter === 'remote_b2b' ? q.remote_b2b : searchStrategyFilter === 'ALL' || q.strategy === searchStrategyFilter)
                   .map((q) => (
                     <div
                       key={q.id}
@@ -1019,14 +1042,14 @@ export const B2BMarketHub: React.FC = () => {
             </div>
 
             {/* Google X-Ray Queries (LinkedIn + Greenhouse + Lever + Ashby) */}
-            {xrayQueries.filter((x) => searchStrategyFilter === 'ALL' || x.strategy === searchStrategyFilter).length > 0 && (
+            {xrayQueries.filter((x) => searchStrategyFilter === 'remote_b2b' ? x.remote_b2b : searchStrategyFilter === 'ALL' || x.strategy === searchStrategyFilter).length > 0 && (
               <div className="space-y-2.5 pt-3 border-t border-slate-800">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
                   {isKa ? 'Google X-Ray ძიებები (LinkedIn, Greenhouse, Lever, Ashby)' : 'Google X-Ray Searches (LinkedIn, Greenhouse, Lever & Ashby ATS)'}
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {xrayQueries
-                    .filter((x) => searchStrategyFilter === 'ALL' || x.strategy === searchStrategyFilter)
+                    .filter((x) => searchStrategyFilter === 'remote_b2b' ? x.remote_b2b : searchStrategyFilter === 'ALL' || x.strategy === searchStrategyFilter)
                     .map((x) => (
                       <div
                         key={x.id}

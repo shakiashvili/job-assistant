@@ -1,6 +1,7 @@
 import logging
 import re
 from datetime import datetime
+from .domain_taxonomy import education_text
 from typing import Dict, Any, Iterable, List, Optional, Tuple
 from .domain_taxonomy import DEFAULT_DOMAIN_SIGNALS, normalize_domain_key
 from .gemini_service import MULTI_INDUSTRY_SKILLS, gemini_service
@@ -1011,17 +1012,7 @@ Markdown:
         for e in edu_entries:
             if not isinstance(e, dict):
                 continue
-            raw_mods = list(e.get("modules") or e.get("coursework") or e.get("relevant_subjects") or [])[:10]
-            edu_blob = " ".join(
-                [
-                    str(e.get("degree") or ""),
-                    str(e.get("faculty") or ""),
-                    str(e.get("field_of_study") or ""),
-                    str(e.get("focus") or ""),
-                    str(e.get("thesis_topic") or ""),
-                    " ".join(str(m) for m in raw_mods),
-                ]
-            ).lower()
+            edu_blob = education_text(e).lower()
             for tok in re.split(r"[\s/,&()-]+", edu_blob):
                 if len(tok) >= 4 and tok not in (
                     "bachelor", "master", "degree", "university", "science", "arts", "present",

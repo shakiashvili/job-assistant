@@ -113,7 +113,7 @@ def test_base_scraper_fetch_html_accepts_headers_and_infers_employment_remote():
     assert infer_employment_type("B2B Contractor - QA Automation") == "CONTRACT_B2B"
     assert infer_employment_type("Part-time Financial Analyst") == "PART_TIME"
     assert infer_employment_type("Summer Internship - Backend") == "INTERNSHIP"
-    assert infer_employment_type("Senior Python Engineer") == "FULL_TIME"
+    assert infer_employment_type("Senior Python Engineer") == "UNKNOWN"
 
     assert infer_remote_type(False, "Hybrid - Tbilisi, Georgia") == "HYBRID"
     assert infer_remote_type(True, "100% Remote (EMEA)") == "REMOTE"

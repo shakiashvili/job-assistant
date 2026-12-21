@@ -4,6 +4,7 @@ import email.mime.multipart
 import email.mime.text
 import imaplib
 import logging
+from hashlib import sha256
 import re
 import smtplib
 import ssl
@@ -218,6 +219,32 @@ class GmailService:
         )
         return build("gmail", "v1", credentials=creds)
 
+    def draft_signature(self, user_id: int | None, job_id: int, recipient: str, subject: str,
+                        body: str, paths: List[str]) -> str:
+        """Ignore volatile PDF timestamps and DOCX ZIP metadata when comparing regenerated CVs."""
+        from zipfile import ZipFile
+        from pypdf import PdfReader
+        import json
+        parts = [str(user_id), str(job_id), recipient, subject, body]
+        for raw in paths:
+            path = self._resolve_safe_attachment_path(raw, user_id=user_id)
+            if path is None:
+                return ""
+            try:
+                if path.suffix.lower() == ".pdf":
+                    content = "\f".join(page.extract_text() for page in PdfReader(str(path)).pages).encode()
+                    if not content.strip():
+                        content = path.read_bytes()
+                elif path.suffix.lower() == ".docx":
+                    with ZipFile(path) as document:
+                        content = b"".join(document.read(k) for k in sorted(document.namelist()) if k.startswith("word/"))
+                else:
+                    content = path.read_bytes()
+            except Exception:
+                content = path.read_bytes()
+            parts.extend([path.suffix, sha256(content).hexdigest()])
+        return sha256(json.dumps(parts).encode()).hexdigest()
+
     def create_gmail_draft(
         self,
         recipient_email: str,
@@ -238,6 +265,10 @@ class GmailService:
             p = self._resolve_safe_attachment_path(fpath, user_id=uid)
             if p is not None:
                 resolved_files.append(str(p))
+
+        if len(resolved_files) != len(attachment_paths or []):
+            return {"draft_created": False, "attached_files": [], "mode_used": "missing_attachment",
+                    "error": "An attachment is unavailable. Regenerate the CV before drafting."}
 
         # Path 1: Connected Google OAuth API
         if user and user.gmail_oauth_token and not user.gmail_oauth_token.get("simulated") and self.is_configured():
@@ -262,8 +293,10 @@ class GmailService:
                         "mode_used": "gmail_oauth_api",
                         "error": None,
                     }
-            except Exception as oe:
-                logger.warning(f"OAuth draft creation fell back to IMAP: {oe}")
+            except Exception:
+                logger.warning("Gmail draft outcome unconfirmed")
+                return {"draft_created": False, "attached_files": [], "mode_used": "uncertain",
+                        "error": "Check Gmail Drafts before retrying. Creation was not confirmed."}
 
         # Path 2: Gmail IMAP (uses the same GMAIL_USER + GMAIL_APP_PASSWORD as SMTP)
         cfg = get_smtp_config()
@@ -340,9 +373,10 @@ class GmailService:
         pdf_path: Optional[str] = None,
         mode: str = "draft",  # "draft" or "send"
         html_body: Optional[str] = None,
+        reviewed_hash: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Creates a draft or sends an email via Gmail API or simulation.
+        Dispatch reviewed MIME content or return a downloadable draft.
         """
         mime_msg = self.build_mime_message(
             sender_email=user.email,
@@ -354,6 +388,17 @@ class GmailService:
         )
         raw_base64 = base64.urlsafe_b64encode(mime_msg.as_bytes()).decode("utf-8")
 
+        attached = next((part.get_filename() for part in mime_msg.walk() if part.get_content_disposition() == "attachment"), None)
+        receipt = {"pdf_attached": bool(attached), "attached_filename": attached}
+        if pdf_path and not attached:
+            return {"status": "attachment_missing", "mode": mode, "recipient": recipient_email,
+                    "action": "Selected CV unavailable. Reattach it before submitting.", **receipt}
+        if reviewed_hash is not None:
+            actual = next((sha256(part.get_payload(decode=True)).hexdigest() for part in mime_msg.walk()
+                           if part.get_content_disposition() == "attachment"), "")
+            if actual != reviewed_hash:
+                return {"status": "changed", "mode": mode, "recipient": recipient_email,
+                        "action": "Attachment changed. Review the application again."}
         token_data = user.gmail_oauth_token
         # If user has a live Google access token and credentials are valid, invoke Google API
         if token_data and not token_data.get("simulated") and self.is_configured():
@@ -364,6 +409,8 @@ class GmailService:
 
                 if mode == "send":
                     sent = service.users().messages().send(userId="me", body={"raw": raw_base64}).execute()
+                    if not sent.get("id"):
+                        raise RuntimeError("Missing Gmail message ID")
                     return {
                         "status": "success",
                         "mode": "send",
@@ -372,20 +419,25 @@ class GmailService:
                         "thread_id": sent.get("threadId"),
                         "recipient": recipient_email,
                         "subject": subject,
-                        "pdf_attached": bool(pdf_path),
+                        **receipt,
                     }
                 else:
                     draft = service.users().drafts().create(userId="me", body={"message": {"raw": raw_base64}}).execute()
+                    if not draft.get("id"):
+                        raise RuntimeError("Missing Gmail draft ID")
                     return {
                         "status": "success",
                         "mode": "draft",
                         "draft_id": draft.get("id"),
                         "recipient": recipient_email,
                         "subject": subject,
-                        "pdf_attached": bool(pdf_path),
+                        **receipt,
                     }
-            except Exception as e:
-                logger.error(f"Live Gmail API dispatch failed, falling back to verified MIME receipt: {e}")
+            except Exception:
+                logger.warning("Gmail operation could not be confirmed")
+                if mode == "send":
+                    return {"status": "unconfirmed", "mode": mode, "recipient": recipient_email,
+                            "action": "Delivery unconfirmed. Check Sent before retrying.", **receipt}
 
         # Try live SMTP fallback when mode == "send" and SMTP credentials are configured
         smtp_cfg = get_smtp_config()
@@ -397,6 +449,7 @@ class GmailService:
                 html_body=html_body,
                 pdf_path=pdf_path,
                 user_id=user.id,
+                **({"reviewed_message": mime_msg} if reviewed_hash is not None else {}),
             )
             if ok:
                 return {
@@ -405,12 +458,14 @@ class GmailService:
                     "action": "Dispatched via Gmail SMTP",
                     "recipient": recipient_email,
                     "subject": subject,
-                    "pdf_attached": bool(pdf_path and Path(pdf_path).exists()),
-                    "attached_filename": Path(pdf_path).name if pdf_path else None,
+                    **receipt,
                     "gmail_account": smtp_cfg["from_email"],
                     "simulated": False,
                     "note": detail,
                 }
+
+            return {"status": "unconfirmed", "mode": mode, "recipient": recipient_email,
+                    "action": "SMTP delivery unconfirmed. Check Sent before retrying.", **receipt}
 
         # Build downloadable RFC 2822 .eml draft file so user can open directly in any mail client with CV attached
         import uuid
@@ -424,15 +479,14 @@ class GmailService:
             "action": "Prepared Downloadable .eml Draft (Configure Gmail OAuth or SMTP App Password for 1-Click Send)",
             "recipient": recipient_email,
             "subject": subject,
-            "pdf_attached": bool(pdf_path and Path(pdf_path).exists()),
-            "attached_filename": Path(pdf_path).name if pdf_path else None,
+            **receipt,
             "eml_filename": eml_filename,
             "eml_url": f"/api/resumes/generated/{eml_filename}",
             "gmail_account": user.email,
             "message_size_bytes": len(raw_base64),
             "simulated": False,
             "note": (
-                "No simulated transmission: download the pre-assembled .eml file (with CV attached) "
+                "Download the prepared .eml file and review its attachments "
                 "or connect Gmail OAuth / SMTP App Password to send directly."
             ),
         }
@@ -482,6 +536,7 @@ class GmailService:
         html_body: Optional[str] = None,
         pdf_path: Optional[str] = None,
         user_id: Optional[int] = None,
+        reviewed_message: Optional[email.mime.multipart.MIMEMultipart] = None,
     ) -> tuple[bool, str]:
         """Sends a real email via Gmail / SMTP (SSL on 465 or STARTTLS on 587)."""
         cfg = get_smtp_config()
@@ -504,7 +559,10 @@ class GmailService:
         else:
             msg.attach(email.mime.text.MIMEText(body_text, "plain", "utf-8"))
 
-        if pdf_path and (p := self._resolve_safe_attachment_path(pdf_path, user_id=user_id)):
+        if reviewed_message is not None:
+            msg = reviewed_message
+            msg.replace_header("From", f"TalentFlow AI <{cfg['from_email']}>")
+        elif pdf_path and (p := self._resolve_safe_attachment_path(pdf_path, user_id=user_id)):
             with open(p, "rb") as f:
                 part = email.mime.application.MIMEApplication(f.read(), _subtype="pdf")
                 part.add_header("Content-Disposition", "attachment", filename=p.name)

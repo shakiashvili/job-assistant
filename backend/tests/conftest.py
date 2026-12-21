@@ -9,9 +9,9 @@ if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
 # Isolate all pytest runs from the user's live data/job_assistant.db
-_tmp_db_dir = Path(tempfile.gettempdir()) / "talentflow_pytest_db"
-_tmp_db_dir.mkdir(parents=True, exist_ok=True)
-_tmp_db_file = _tmp_db_dir / f"test_suite_{os.getpid()}.db"
+_test_storage = tempfile.TemporaryDirectory(prefix="talentflow_pytest_")
+os.environ["TALENTFLOW_TEST_DATA_DIR"] = _test_storage.name
+_tmp_db_file = Path(_test_storage.name) / "suite.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db_file.as_posix()}"
 # Keep OTP delivery and AI tests deterministic regardless of local developer backend/.env preferences
 os.environ["OTP_EMAIL_ENABLED"] = "true"
@@ -29,8 +29,4 @@ def _init_isolated_test_db():
         engine.dispose()
     except Exception:
         pass
-    try:
-        if _tmp_db_file.exists():
-            _tmp_db_file.unlink()
-    except Exception:
-        pass
+    _test_storage.cleanup()

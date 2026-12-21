@@ -3,6 +3,7 @@ from datetime import timedelta, UTC
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
@@ -59,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 _TRACKING_PARAM_PREFIXES = ("utm_", "ref", "fbclid", "gclid", "trk", "source", "gh_src")
 _NON_ALNUM_RE = re.compile(r"[^\w\u10A0-\u10FF]+", re.UNICODE)
-MATCHER_ALGO_VERSION = "v3"
+MATCHER_ALGO_VERSION = "v4"
 
 
 def compute_profile_fingerprint(parsed_skills: Optional[Dict[str, Any]]) -> str:
@@ -87,7 +88,7 @@ class ScraperOrchestrator:
     Universal Domain-Agnostic Multi-Portal Scraper Orchestrator:
     1. Builds primary, adjacent, public-sector, and remote B2B queries dynamically from CandidateProfile.
     2. Dispatches configured scrapers via SCRAPER_MAP with per-portal health & timing telemetry.
-    3. Deduplicates across normalized URL, (portal, external_id), and canonical (title, company).
+    3. Deduplicates across normalized URL, (portal, external_id), and provider IDs.
     4. Commits all JobPosting and UserJobMatch upserts in a single database transaction.
     """
 
@@ -193,7 +194,7 @@ class ScraperOrchestrator:
         error: Optional[str] = None,
     ) -> None:
         prev = self._source_health.get(portal) or {}
-        failures = 0 if status in ("ok", "disabled") else int(prev.get("consecutive_failures", 0)) + 1
+        failures = 0 if status in ("ok", "disabled", "empty") else int(prev.get("consecutive_failures", 0)) + 1
         zero_runs = int(prev.get("consecutive_zero_runs", 0)) + 1 if count == 0 else 0
         self._source_health[portal] = {
             "portal": portal,
@@ -239,6 +240,9 @@ class ScraperOrchestrator:
             url = search_cfg.get("justjoin_url")
             return (scraper.scrape(allow_network=True, search_url=url, candidate_languages=cand_langs) if url else None), canonical
         if canonical == "linkedin.com":
+            if os.getenv("ENABLE_LINKEDIN_PUBLIC_SCRAPE", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+                self._record_source_health(canonical, "disabled", 0, 0)
+                return None, canonical
             li_queries = search_cfg.get("linkedin_boolean_queries") or []
             li_urls = search_cfg.get("linkedin_urls") or []
             return (
@@ -324,13 +328,19 @@ class ScraperOrchestrator:
             sem = asyncio.Semaphore(8)
 
             async def _bounded_task(portal_name: str, coro):
+                from .base_scraper import source_errors
+                errors: set[str] = set()
+                source_errors.set(errors)
                 started = time.perf_counter()
                 try:
                     async with sem:
                         data = await asyncio.wait_for(coro, timeout=32.0)
                     latency_ms = int((time.perf_counter() - started) * 1000)
                     items = data if isinstance(data, list) else []
-                    self._record_source_health(portal_name, "ok", len(items), latency_ms)
+                    status = "ok" if items else "empty"
+                    if errors:
+                        status = "partial" if items else sorted(errors)[0]
+                    self._record_source_health(portal_name, status, len(items), latency_ms, ", ".join(sorted(errors)) or None)
                     return items
                 except TimeoutError:
                     latency_ms = int((time.perf_counter() - started) * 1000)
@@ -653,7 +663,6 @@ class ScraperOrchestrator:
             by_raw_url: Dict[str, JobPosting] = {}
             by_url: Dict[str, JobPosting] = {}
             by_portal_ext: Dict[Tuple[str, str], JobPosting] = {}
-            by_title_company: Dict[Tuple[str, str], JobPosting] = {}
             for j in all_existing:
                 if j.url:
                     by_raw_url[j.url] = j
@@ -664,9 +673,6 @@ class ScraperOrchestrator:
                         by_url[norm_j] = j
                 if j.portal and j.external_id:
                     by_portal_ext[(j.portal, j.external_id)] = j
-                tc_key = canonical_title_company(j.title or "", j.company or "")
-                if tc_key and tc_key not in by_title_company:
-                    by_title_company[tc_key] = j
 
             active_records_to_serialize: List[Tuple[JobPosting, Dict[str, Any]]] = []
             filtered_matches_to_upsert: List[Tuple[JobPosting, Dict[str, Any]]] = []
@@ -677,6 +683,8 @@ class ScraperOrchestrator:
                 ext_id = str(item.get("external_id") or "")
                 url = str(item.get("url") or "").strip()
                 norm_url = normalize_job_url(url)
+                if not ext_id and norm_url:
+                    ext_id = "url-" + hashlib.sha256(norm_url.encode()).hexdigest()
                 title = str(item.get("title") or "Specialist")
                 company = sanitize_company_name(
                     item.get("company"),
@@ -687,7 +695,6 @@ class ScraperOrchestrator:
                 market = str(item.get("market") or "GLOBAL_REMOTE")
                 initial_status = str(item.get("status") or "DISCOVERED")
                 initial_rationale = item.get("filter_out_reason") or item.get("match_rationale") or ""
-                tc_key = canonical_title_company(title, company)
 
                 # Lookup exact DB unique URL FIRST so we never collide on UNIQUE(job_postings.url)!
                 existing = by_raw_url.get(url) if url else None
@@ -695,21 +702,10 @@ class ScraperOrchestrator:
                     existing = by_url.get(norm_url)
                 if not existing and ext_id:
                     existing = by_portal_ext.get((portal, ext_id))
-                # Only cross-portal deduplicate by (title, company); never collapse two distinct external_ids on the same portal
-                if not existing and tc_key:
-                    cand_tc = by_title_company.get(tc_key)
-                    if cand_tc and (cand_tc.portal != portal or not ext_id):
-                        existing = cand_tc
-
-                batch_dedupe_key = (f"{portal}:{ext_id}", "") if ext_id else tc_key
-                if tc_key and tc_key in seen_in_batch and existing and existing.portal != portal and len(desc) <= len(existing.description_raw or "") + 40:
-                    cache_hits += 1
-                    continue
+                batch_dedupe_key = (portal, ext_id) if ext_id else ("url", norm_url)
                 if batch_dedupe_key and batch_dedupe_key in seen_in_batch:
                     cache_hits += 1
                     continue
-                if tc_key:
-                    seen_in_batch.add(tc_key)
                 if batch_dedupe_key:
                     seen_in_batch.add(batch_dedupe_key)
 
@@ -862,7 +858,7 @@ class ScraperOrchestrator:
 
                 langs = item.get("detected_languages") or item.get("language_requirements") or ["English"]
                 is_est = bool(sal_info["salary_estimated_by_ai"])
-                is_rem = bool(item.get("is_remote", True))
+                is_rem = bool(item.get("is_remote", False))
                 # Guard against UNIQUE(job_postings.url) collisions when updating an existing row
                 safe_url = url or (existing.url if existing else "")
                 if existing:
@@ -876,14 +872,20 @@ class ScraperOrchestrator:
                     None, title, desc
                 )
                 rem_type = str(item.get("remote_type") or "").strip().upper() or infer_remote_type(
-                    is_rem, str(item.get("location") or ""), desc
+                    is_rem, str(item.get("location") or ""), f"{title} {desc}"
                 )
                 job_fields = {
                     "title": title,
                     "company": company,
                     "url": safe_url,
+                    "source_evidence": {
+                        "url": safe_url, "captured_at": now_utc.isoformat(),
+                        "location": item.get("location") or "",
+                        "employment_type": item.get("employment_type"),
+                        "remote_type": item.get("remote_type"),
+                    },
                     "market": market,
-                    "is_remote": is_rem,
+                    "is_remote": rem_type == "REMOTE",
                     "remote_type": rem_type,
                     "employment_type": emp_type,
                     "channel": item.get("channel", "WEB_FORM"),
@@ -946,8 +948,6 @@ class ScraperOrchestrator:
                         by_url[norm_url] = job_record
                     if ext_id:
                         by_portal_ext[(portal, ext_id)] = job_record
-                    if tc_key:
-                        by_title_company[tc_key] = job_record
 
                 active_records_to_serialize.append((
                     job_record,

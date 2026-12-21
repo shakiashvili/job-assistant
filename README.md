@@ -1,5 +1,7 @@
 # TalentFlow AI
 
+Read [RELEASE_NOTES.md](RELEASE_NOTES.md) before upgrading. The historical implementation and verification reports describe the previous archive.
+
 Multi-industry job discovery, grounded bilingual CV studio, application tracker, and Georgia + Global Remote B2B career workspace built with **FastAPI**, **SQLModel / SQLAlchemy + Alembic**, **React 18 + TypeScript**, **Tailwind CSS**, **Gemini / OpenRouter**, and a **Chrome Extension (Manifest V3)**.
 
 ---
@@ -8,14 +10,14 @@ Multi-industry job discovery, grounded bilingual CV studio, application tracker,
 
 - **Full Bilingual App (English + ქართული):** Persistent global `LanguageProvider` with an **EN / ქარ** navbar switcher synced across Dashboard (including Workspace Menu, Conversion Funnel & Bottlenecks), Discovery, Tracker, CV Studio, Interview Copilot, Profile Vault, B2B Search Hub, and Action Plans.
 - **Full CV Parsing (`.pdf` / `.docx` / `.md` / `.txt`) & Candidate Profile Vault:**
-  - Extracts and persists all core profile fields with zero fabrication: full name, email, phone, city/country, LinkedIn/GitHub/portfolio URLs, summary, target job titles, seniority level, total years of experience, hard & soft skills, spoken languages (strictly separated from technical skills), work history, education (including **Faculty**, **Thesis**, **Coursework**, **Student/Recent Grad**), certifications, and projects — supporting both English and Georgian (`უნარები`, `სამუშაო გამოცდილება`, `განათლება`, `სერტიფიკატები`, `ენები`, `შეჯამება`) headings.
+  - Extracts and persists all core profile fields with profile-based generation and review: full name, email, phone, city/country, LinkedIn/GitHub/portfolio URLs, summary, target job titles, seniority level, total years of experience, hard & soft skills, spoken languages (strictly separated from technical skills), work history, education (including **Faculty**, **Thesis**, **Coursework**, **Student/Recent Grad**), certifications, and projects — supporting both English and Georgian (`უნარები`, `სამუშაო გამოცდილება`, `განათლება`, `სერტიფიკატები`, `ენები`, `შეჯამება`) headings.
   - Editable **Target Markets & Work Modes** (`Georgia Onsite/Hybrid`, `Remote from Georgia`, `EU/EMEA Remote`, `US/Global Remote`), **Employment & Contract Types** (`Full-Time`, `Part-Time`, `Contractor / B2B`, `Freelance`), target salary (GEL/EUR/USD), and **AI Search Queries (EN / KA / Negative Keywords)** with clickable **Missing Fields** jump-to-tab pills and preview-reviewed import (`merge`/`replace`/`skip`).
-- **Async Multi-Portal Job Discovery (23 Server-Side Portals + 20 Sectors + Ghost/30-Day Exclusion & Seniority Filters):**
+- **Async Multi-Portal Job Discovery (24 Registered Sources + 20 Sectors + Ghost/30-Day Exclusion & Seniority Filters):**
   - **Strict Zero-CV Onboarding Gate:** `GET /api/jobs` returns `requires_profile: true` and zero vacancies until the user uploads a CV or completes their Profile Vault, preventing stale or cross-domain listings.
   - **Automatic Ghost-Job & >30-Day Active Exclusion:** Listings flagged as `GHOST_RISK` (scam/upfront-fee/blacklisted/vague ghost postings) and vacancies active for **more than 30 days** (likely already hired) or past their deadline are automatically excluded from both **Job Discovery** (`GET /api/jobs`) and **Daily Email/Telegram Digests** across all tiers and seniority levels.
   - **Full Career-Ladder Seniority Filters (`Intern`, `Junior`, `Middle`, `Junior + Middle`, `Senior`, `Lead / Principal+`):** First-class quick-filter pills and API filters (`experience_level=intern|junior|middle|junior_mid|senior|lead`) combining title word-boundary matching (EN + KA), structured `experience_min_years`, and JD year ranges — preventing Senior/Lead/Principal roles from leaking into Junior or Middle searches, while supporting Lead / Principal / Head / Director / Executive searches.
   - **Geo-Eligibility & Contract Type Badges:** Every vacancy displays source portal provenance, clickable direct URL, **Geo-Eligibility** (`Tbilisi / Georgia Onsite`, `Georgia Hybrid`, `Remote (Georgia)`, `Remote (EU/EMEA)`, `Remote (US/Global B2B)`, or `Geo-Restricted`), **Employment / Contract Type** (`Full-Time`, `Part-Time`, `Contractor / B2B`, `Freelance`, `Internship`), and **Seniority Band** (`Intern`, `Junior`, `Middle`, `Senior`).
-  - **Strict Foreign Geo-Filtering (`djinni.co`, `dou.ua`, `justjoin.it`):** Blocks foreign office-only and local-residency-only roles while keeping `headhunter.ge` (`area=28`) scoped to Georgia across all 23 grouped portals: `jobs.ge`, `hr.ge`, `hr.gov.ge`, `headhunter.ge`, `studentjob.ge`, `jobs.ss.ge`, `myjobs.ge`, `ge_direct_careers` (TBC, BOG, Space, Credo, Magti, Silknet, Adjara Group, Evex), `remotive.com`, `himalayas.app`, `remoteok.com`, `weworkremotely.com`, `wellfound.com`, `djinni.co`, `dou.ua`, `justjoin.it`, `greenhouse.io`, `lever.co`, `ashbyhq.com`, `workable.com`, `smartrecruiters.com`, `recruitee.com`, `bamboohr.com`.
+  - **Strict Foreign Geo-Filtering (`djinni.co`, `dou.ua`, `justjoin.it`):** Blocks foreign office-only and local-residency-only roles while keeping `headhunter.ge` (`area=28`) scoped to Georgia across registered sources: `jobs.ge`, `hr.ge`, `hr.gov.ge`, `headhunter.ge`, `studentjob.ge`, `jobs.ss.ge`, `myjobs.ge`, `ge_direct_careers` (TBC, BOG, Space, Credo, Magti, Silknet, Adjara Group, Evex), `remotive.com`, `himalayas.app`, `remoteok.com`, `weworkremotely.com`, `wellfound.com`, `djinni.co`, `dou.ua`, `justjoin.it`, `greenhouse.io`, `lever.co`, `ashbyhq.com`, `workable.com`, `smartrecruiters.com`, `recruitee.com`, `bamboohr.com`.
   - **4-Strategy LinkedIn Boolean & Google X-Ray Search Hub:** `GET /api/jobs/linkedin-boolean-queries` + `B2BMarketHub` generate tailored role-agnostic Boolean queries and Google X-Ray ATS searches (`site:linkedin.com/jobs/view`, `site:boards.greenhouse.io`, `site:jobs.lever.co`, `site:jobs.ashbyhq.com`) across 4 strategies — **1. Tbilisi / Georgia (Onsite, Hybrid & Local Remote)**, **2. Remote EU / EMEA**, **3. Remote US / Global B2B & Contractor/EOR**, and **4. Part-Time / Freelance** — alongside direct Georgian portal links (`jobs.ge`, `hr.ge`, `headhunter.ge`) and **Quick Import Vacancy URL** (`POST /api/audit-job` → AI Score → Save to Tracker).
   - **Explainable Match & Full-CV AI Skill Action Plans (EN / ქართული):** Surfaces exact gate diagnostics (`Seniority`, `Discipline`, `Language` from `matching/gates.py`), matched/missing skills, 1-click `△ <Skill> +Plan`, and **Full-CV + Market Demand AI Roadmaps** (`plan_service.py` sends full work history, projects, education, seniority, target markets, raw CV excerpt, and live market vacancy gaps so AI recommends genuinely high-demand missing skills with `why_demanded` rationales and 1-click **Mark Completed & Add to Verified Skills** promotion).
   - **Daily 09:00 AM Job Digest Alerts (Email / Telegram Bot / In-App):** Evaluates fresh (`<= 30 days`), non-ghosted vacancies across Direct, Adjacent, and Public Sector tiers (or optional Saved Searches honoring `experience_level`), reports Match %, Mismatch/Gap %, Work Mode / B2B Contract / Geo-Eligibility badges, matched & missing skills, deduplicates via `digest_delivery_logs`, hides vacancies past the Discovered phase, and runs daily at `09:00 Asia/Tbilisi` (or standalone via `python -m app.services.digest_scheduler`).
@@ -32,7 +34,7 @@ Multi-industry job discovery, grounded bilingual CV studio, application tracker,
   - Shared, unit-tested DOM extractors (`extension/shared/extractors.js`) for `jobs.ge`, `hr.ge`, `headhunter.ge`, `hr.gov.ge`, `linkedin.com`, Greenhouse, Workday, Ashby, Workable, SmartRecruiters, BambooHR, and Recruitee with zero `.innerHTML` DOM construction.
   - Duplicate-application & already-applied CV lock, editable cover letter, Gmail draft preparation, and native `chrome.downloads` for tailored `.pdf`/`.docx` CVs. Draft creation does not mark an application submitted. See [docs/DECISIONS.md](docs/DECISIONS.md).
 - **Georgia Remote B2B Hub (Feature-Flagged via `ENABLE_B2B_HUB`):** Compares Georgian Tax Code Article 90 (1% up to 500,000 GEL / 3% above threshold, informational only — not tax advice) against standard employment, live/fallback NBG FX rates, and a DST-aware Tbilisi (`UTC+4`) overlap matrix.
-- **Database Auto-Healing, Resilience & Application Security (`alembic` head `c3f8b12e5d40`):**
+- **Database Auto-Healing, Resilience & Application Security (`alembic` head `e213005bb012`):**
   - Self-healing startup (`init_db()` runs Alembic upgrades + SQLite column auto-healing), per-user AI rate limiting (`429` + `Retry-After`), persistent `refresh_token_sessions` `jti` rotation & replay revocation, global CSP header, sandboxed CV preview iframe, `.docx` zip-bomb & path-traversal validation, DNS-pinned SSRF guard, PII redaction, and OpenAPI-generated TypeScript types (`backend/scripts/generate_openapi_types.py` → `frontend/src/types/openapi.generated.d.ts`).
 
 ---
@@ -40,7 +42,7 @@ Multi-industry job discovery, grounded bilingual CV studio, application tracker,
 ## LinkedIn, Saved Jobs & Submission Safety
 
 - LinkedIn guest search is disabled by default (`ENABLE_LINKEDIN_PUBLIC_SCRAPE=false`). Personalized LinkedIn search links remain available; use the extension on a supported listing or paste the vacancy URL and job description into the web audit form when public retrieval is unavailable.
-- The LinkedIn request budget is controlled by `LINKEDIN_QUERY_BUDGET` (default `6`, bounded to 1–20). Queries reserve room for Georgia, EMEA, worldwide B2B, and worldwide part-time/freelance searches. Card query filters are not treated as evidence of a job's location, work mode, or contract type. Missing listing details remain unknown.
+- The LinkedIn request budget is controlled by `LINKEDIN_QUERY_BUDGET` (default `6`, bounded to 1–20). The default LINKEDIN_SEARCH_MODE=remote_b2b selects remote contractor searches only. Set LINKEDIN_SEARCH_MODE=mixed to include local Georgia, EMEA, worldwide B2B and part-time/freelance searches. The browser hub lets you switch between strict and broader links independently. Card query filters are not treated as evidence of a job's location, work mode, or contract type. Missing listing details remain unknown.
 - Bookmarks are durable in the Saved Jobs list and are also shown in the Tracker's Saved opportunities section. A failed saved-job fetch shows a retry action.
 - Creating or opening a Gmail draft never marks an application as submitted, including requests from older extension versions. Confirm the actual submission separately in the Tracker.
 - Scheduled digests use enabled channels one at a time, retry channels without a success record, and honor saved searches by default. Telegram alerts leave missing work mode and employment values unknown.
@@ -68,17 +70,10 @@ Key variables in `backend/.env` (never commit `.env`):
     GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx
     ```
     *(Email dispatch modal shows live Gmail OAuth/SMTP status and exact missing variables; zero-config `.eml` download and `.ics` calendar export with browser IANA timezone work out of the box.)*
-- **Telegram Bot & Daily 09:00 AM Digest Scheduler:** Create a bot via `@BotFather`, send `/start` to your bot, get your Chat ID via `@userinfobot`, and set in `backend/.env`:
-  ```env
-  TELEGRAM_BOT_TOKEN=123456789:your_bot_token
-  TELEGRAM_DEFAULT_CHAT_ID=your_numeric_chat_id
-  TELEGRAM_WEBHOOK_SECRET=your_random_webhook_secret
-  DAILY_DIGEST_ENABLED=true
-  DAILY_DIGEST_HOUR=9
-  DAILY_DIGEST_MINUTE=0
-  DAILY_DIGEST_TIMEZONE=Asia/Tbilisi
-  ```
-  *Note:* The built-in scheduler runs automatically whenever the backend server is up (and catches up once per day if started after `09:00`). To deliver digests on Windows even when the web app is closed, schedule `python -m app.services.digest_scheduler` (working directory: `backend/`) at `09:00` in **Windows Task Scheduler** (or a cloud cron job).
+- **Telegram** Configure TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET. Register the matching webhook secret at the bot provider for the public HTTPS endpoint /api/notifications/telegram/webhook. In the profile panel request a code, send the displayed command privately to your bot within ten minutes, then check status. Choose channels in Jobs. The scheduler defaults to 09:00 Asia/Tbilisi.
+- **Watchlist** Open Jobs → Employer watchlist and paste a public Greenhouse, Lever or Ashby board URL. For bulk entry paste CSV with provider,slug,label columns. Review rows before adding. Check now tests the connection using your saved profile. The background worker checks successful subscriptions every six hours.
+- **Remote contracts** Open More → Remote & B2B for strict search links. In Jobs enable B2B Remote Contracts. Verify employer residency requirements separately.
+- **Letters** Open a saved version in CV Studio. Draft from saved CV previews a letter. Review before replacing editor text and saving. No email is sent.
 
 ### 2. Start Backend (`:8000`)
 ```bash
@@ -91,7 +86,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ### 3. Start Frontend (`:5173`)
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
@@ -133,6 +128,6 @@ Build a clean source ZIP (excludes local data, environment secrets, installed pa
 python backend/scripts/package_release.py
 ```
 
-See [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md) and [VERIFICATION_RESULTS.md](VERIFICATION_RESULTS.md) for the delivered scope and the exact results from this checkout.
+See [release and migration notes](REVIEWED_RELEASE.md) and [verification results](VERIFICATION_RESULTS.md).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/DECISIONS.md), and [docs/AI_SAFETY_AND_CONSENT.md](docs/AI_SAFETY_AND_CONSENT.md) for architecture details and trade-offs.

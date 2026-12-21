@@ -19,6 +19,7 @@ import {
 import {
   fetchGroundTruth,
   saveGroundTruth,
+  regenerateProfileDocuments,
   fetchCandidateAnalytics,
   fetchProfileIntelligence,
   previewProfileImport,
@@ -73,9 +74,19 @@ const DEFAULT_GROUND_TRUTH: GroundTruth = {
 export const ProfileVault: React.FC = () => {
   const { lang, t } = useLanguage();
   const isKa = lang === 'ka';
+  const [saved, setSaved] = useState<GroundTruth | null>(null);
   const [data, setData] = useState<GroundTruth>(DEFAULT_GROUND_TRUTH);
+  const dirty = !!saved && saved !== data;
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(e: BeforeUnloadEvent) { e.preventDefault(); e.returnValue = ''; }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'personal' | 'georgian' | 'auth' | 'skills' | 'history' | 'education' | 'faq'>('personal');
+  const [syncFailed, setSyncFailed] = useState(false);
+  const [conflict, setConflict] = useState<GroundTruth | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isTranslatingKa, setIsTranslatingKa] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -150,10 +161,11 @@ export const ProfileVault: React.FC = () => {
     try {
       const res = await applyProfileImport({
         filename: importPreview.filename,
+        revision: saved?._revision,
         extracted: importPreview.extracted,
         section_modes: importModes,
       });
-      setData({ ...DEFAULT_GROUND_TRUTH, ...res.data });
+      const loaded = { ...DEFAULT_GROUND_TRUTH, ...res.data }; setData(loaded); setSaved(loaded);
       if (res.intelligence) {
         setIntelligence(res.intelligence);
         setCompleteness({
@@ -162,10 +174,15 @@ export const ProfileVault: React.FC = () => {
         });
       }
       setImportPreview(null);
+      setSyncFailed(res.synced_cv_versions === null);
+      setConflict(null);
       window.dispatchEvent(new CustomEvent('talentflow:profile-updated'));
-      setSuccessMsg(`Imported "${importPreview.filename}" with your chosen merge rules and synced saved CVs!`);
+      setSuccessMsg(`Imported "${importPreview.filename}" with your chosen merge rules.`);
       setTimeout(() => setSuccessMsg(null), 4500);
     } catch (err: any) {
+      if (String(err.message).includes('Profile changed')) {
+        setConflict(await fetchGroundTruth().catch(() => null));
+      }
       setErrorMsg(err.message || 'Failed to apply reviewed import');
     } finally {
       setIsApplyingImport(false);
@@ -182,7 +199,7 @@ export const ProfileVault: React.FC = () => {
     try {
       const gt = await fetchGroundTruth();
       if (gt && typeof gt === 'object') {
-        setData({ ...DEFAULT_GROUND_TRUTH, ...gt });
+        const loaded = { ...DEFAULT_GROUND_TRUTH, ...gt }; setData(loaded); setSaved(loaded);
       }
       setIsLoading(false);
 
@@ -229,9 +246,10 @@ export const ProfileVault: React.FC = () => {
     setErrorMsg(null);
 
     try {
-      const updated = await saveGroundTruth(data);
-      setData(updated);
-      window.dispatchEvent(new CustomEvent('talentflow:profile-updated'));
+      const updated = await saveGroundTruth(data, setSyncFailed);
+      setConflict(null);
+      setSaved(updated);
+      setData(prev => prev === data ? updated : { ...prev, _revision: updated._revision });
       const analytics = await fetchCandidateAnalytics().catch(() => null);
       if (analytics) {
         setCompleteness({
@@ -239,9 +257,12 @@ export const ProfileVault: React.FC = () => {
           missing: analytics.missing_fields || [],
         });
       }
-      setSuccessMsg('Profile saved & synced automatically across all generated Word/PDF CVs!');
+      setSuccessMsg(isKa ? 'პროფილი შენახულია' : 'Profile saved');
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
+      if (String(err.message).includes('Profile changed')) {
+        setConflict(await fetchGroundTruth().catch(() => null));
+      }
       setErrorMsg(err.message || 'Failed to save');
     } finally {
       setIsSaving(false);
@@ -632,11 +653,32 @@ export const ProfileVault: React.FC = () => {
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-xs text-white bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-400 hover:to-teal-500 shadow-lg shadow-emerald-600/25 transition-all disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            <span>{isSaving ? 'Saving...' : 'Save Ground Truth'}</span>
+            <span>{isSaving ? (isKa ? 'ინახება…' : 'Saving…') : (isKa ? 'პროფილის შენახვა' : 'Save Ground Truth')}{dirty && ' •'}</span>
           </button>
         </div>
       </div>
 
+      {syncFailed && <div role="alert" className="rounded border border-amber-600 p-3 text-amber-200">
+        {isKa ? 'პროფილი შენახულია. CV ვერ განახლდა.' : 'Profile saved. CV regeneration failed.'}
+        <button type="button" disabled={isSaving} className="ml-2 underline" onClick={async () => {
+          setIsSaving(true);
+          try {
+            await regenerateProfileDocuments();
+            setSyncFailed(false);
+            setSuccessMsg(isKa ? 'CV განახლდა' : 'CVs regenerated');
+          } catch { setSyncFailed(true); }
+          finally { setIsSaving(false); }
+        }}>{isKa ? 'სცადეთ ხელახლა' : 'Retry regeneration'}</button>
+      </div>}
+      {conflict && <details open className="rounded border border-amber-600 p-3 text-sm text-slate-200">
+        <summary>{isKa ? 'ცვლილებების შედარება' : 'Compare conflicting edits'}</summary>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {[data, conflict].map((profile, i) => <div key={i} className="min-w-0">
+            <strong>{i ? (isKa ? 'შენახული' : 'Latest saved') : (isKa ? 'თქვენი ცვლილებები' : 'Your edits')}</strong>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(profile, null, 2)}</pre>
+          </div>)}
+        </div>
+      </details>}
       {successMsg && (
         <div className="p-3 bg-emerald-950/40 border border-emerald-800 text-xs text-emerald-300 rounded-xl flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />

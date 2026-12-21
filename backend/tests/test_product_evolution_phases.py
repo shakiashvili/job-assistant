@@ -285,6 +285,7 @@ def test_phase4_5_6_blank_duplicate_cv_immutable_app_snapshot_and_mock_interview
     assert client.delete(f"/api/cv-versions/{cv1['id']}", headers=headers).status_code == 200
     r_app_get = client.get(f"/api/applications/{app_id}", headers=headers)
     assert r_app_get.status_code == 200
+    assert r_app_get.json()["cv_version_id"] is None
     doc_snap = r_app_get.json()["jd_snapshot"]["document_snapshot"]
     assert doc_snap is not None
     assert doc_snap["title"] == "Blank Georgian CV"

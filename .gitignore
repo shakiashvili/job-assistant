@@ -45,3 +45,11 @@ data/resumes/generated/
 data/resumes/user_uploads/
 data/resumes/generated/hitl_captcha_pause.png
 data/resumes/generated/CV_*
+
+# Local release and validation artifacts
+*.log
+/TalentFlow-*.zip
+/TalentFlow*.patch
+/.release_smoke*/
+/.tf-validation/
+/backend/.pytest_runtime/

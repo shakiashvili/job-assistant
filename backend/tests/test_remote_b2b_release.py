@@ -117,7 +117,6 @@ def test_portal_discovery_pushes_page_and_total_to_sql(monkeypatch):
         user = User(id=None, email="guest@talentflow.local", hashed_password="x", full_name="Bench")
         session.add(user)
         session.flush()
-        user_id = user.id
         for i in range(9):
             session.add(JobPosting(
                 title=f"Role {i}", company=f"Company {i}", portal="greenhouse.io", external_id=str(i),
