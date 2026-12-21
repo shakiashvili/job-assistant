@@ -5,15 +5,15 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 _TRACKING_PARAM_PREFIXES = ("utm_", "ref", "fbclid", "gclid", "trk", "source", "gh_src")
 _NON_ALNUM_RE = re.compile(r"[^\w\u10A0-\u10FF]+", re.UNICODE)
 _LEGAL_SUFFIX_RE = re.compile(r"\b(?:ltd|llc|jsc|inc|corp|gmbh|შპს|სს)\b", re.I)
-_JOBS_GE_ID_RE = re.compile(r"jobs\.ge/(?:ge|en)/?\?.*?\bid=(\d+)", re.I)
+_JOBS_GE_ID_RE = re.compile(r"jobs\.ge/(?:ge|en)/?\?.*?\bid=([\w-]+)", re.I)
 
 
 def canonical_job_url_key(url: Any) -> str:
     """Normalizes job URL across /ge/ and /en/ paths and query tracking parameters."""
-    raw = str(url or "").strip().lower()
-    if not raw:
+    raw = str(url or "").strip()
+    if not raw or "portal.local/" in raw.lower():
         return ""
-    raw = re.sub(r"^https?://(?:www\.)?", "", raw).rstrip("/")
+    raw = re.sub(r"^https?://(?:www\.)?", "", raw, flags=re.I).rstrip("/")
     m_jge = _JOBS_GE_ID_RE.search(raw)
     if m_jge:
         return f"jobs.ge/id={m_jge.group(1)}"
@@ -26,7 +26,7 @@ def canonical_job_url_key(url: Any) -> str:
         kept = [
             (k, v)
             for k, v in parse_qsl(parsed.query, keep_blank_values=False)
-            if not any(k.lower().startswith(p) for p in _TRACKING_PARAM_PREFIXES)
+            if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAM_PREFIXES
         ]
         kept.sort()
         q = urlencode(kept)
@@ -51,45 +51,41 @@ def normalize_job_url(url: str) -> str:
 
 
 def cluster_cross_portal_jobs(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """
-    Deduplicates vacancies by canonical URL (including jobs.ge /ge/ vs /en/) AND normalized (company, title).
-    Preserves target_email/EMAIL channel and higher suitability_score when merging duplicates.
-    """
+    """Keep the first ranked row intact. Similar names alone are inconclusive."""
     clustered: List[Dict[str, Any]] = []
-    by_url: Dict[str, Dict[str, Any]] = {}
-    by_ct: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    index: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    titles: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for raw in items:
-        item = dict(raw)
-        item.setdefault("also_on_portals", [])
-        portal = str(item.get("portal") or "").strip()
-        url_key = canonical_job_url_key(item.get("url"))
-        ct_key = canonical_company_title_key(item.get("company"), item.get("title"))
-
-        primary = by_url.get(url_key) if url_key else None
-        if primary is None and ct_key is not None:
-            primary = by_ct.get(ct_key)
-
+        item = dict(raw, also_on_portals=[], source_urls=[])
+        keys = _identity_keys(item)
+        primary = next((index[key] for key in keys if key in index), None)
         if primary is None:
-            clustered.append(item)
-            if url_key:
-                by_url[url_key] = item
-            if ct_key is not None:
-                by_ct[ct_key] = item
-        else:
-            if portal and portal != primary.get("portal") and portal not in primary["also_on_portals"]:
-                primary["also_on_portals"].append(portal)
-            if not primary.get("target_email") and item.get("target_email"):
-                primary["target_email"] = item["target_email"]
-                primary["delivery_channel"] = "EMAIL"
-            if float(item.get("suitability_score") or 0.0) > float(primary.get("suitability_score") or 0.0):
-                primary["suitability_score"] = item["suitability_score"]
+            primary = item
+            clustered.append(primary)
+            ct = canonical_company_title_key(item.get("company"), item.get("title"))
+            if ct:
+                if ct in titles:
+                    primary["possible_duplicate"] = titles[ct]["possible_duplicate"] = True
+                titles[ct] = primary
+        for key in keys:
+            index[key] = primary
+        portal = item.get("portal")
+        if portal and portal != primary.get("portal") and portal not in primary["also_on_portals"]:
+            primary["also_on_portals"].append(portal)
+        if item.get("url") and item["url"] not in primary["source_urls"]:
+            primary["source_urls"].append(item["url"])
     return clustered
 
 
+def _identity_keys(item: Dict[str, Any]) -> List[Tuple[str, str]]:
+    keys = []
+    if item.get("portal") and item.get("external_id"):
+        keys.append((str(item["portal"]), str(item["external_id"])))
+    url = canonical_job_url_key(item.get("application_url") or item.get("url"))
+    if url:
+        keys.append(("url", url))
+    return keys
+
+
 def job_dedup_key(item: Dict[str, Any]) -> Optional[Tuple[str, str]]:
-    """Return the stable primary key used by cross-portal clustering."""
-    url_key = canonical_job_url_key(item.get("url"))
-    if url_key:
-        return ("url", url_key)
-    company_title = canonical_company_title_key(item.get("company"), item.get("title"))
-    return ("company_title", "\0".join(company_title)) if company_title else None
+    return next(iter(_identity_keys(item)), None)

@@ -24,8 +24,8 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -34,6 +34,14 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-freefont-ttf fonts-dejavu-core
           pip install -r backend/requirements-dev.txt
+      - name: Check generated API types and smoke test extracted release
+        run: |
+          python backend/scripts/generate_openapi_types.py
+          git diff --exit-code -- frontend/src/types/openapi.generated.d.ts
+          python backend/scripts/package_release.py
+          python -m zipfile -e TalentFlow-Updated.zip "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release/backend"
+          python -m pytest tests/test_review_policy.py tests/test_workspace_release.py -q
       - name: Run Python lint check (ruff)
         working-directory: backend
         run: ruff check app tests evals
@@ -51,14 +59,18 @@ jobs:
           PYTHONPATH: .
         run: |
           DATABASE_URL=sqlite:///./ci_migration_smoke.db alembic upgrade head
+          DATABASE_URL=sqlite:///./ci_migration_smoke.db alembic check
           rm -f ci_migration_smoke.db
-          DATABASE_URL=postgresql+psycopg2://talentflow:ci_test_password@localhost:5432/talentflow_ci alembic upgrade head
+          export DATABASE_URL=postgresql+psycopg2://talentflow:ci_test_password@localhost:5432/talentflow_ci
+          alembic upgrade head
+          alembic check
       - name: Run backend functional & unit tests with coverage floor
         working-directory: backend
         env:
           PYTHONPATH: .
         run: python -m pytest tests -q --tb=short --cov=app --cov-report=term-missing --cov-fail-under=75
       - name: Run security & exploit-resistance tests
+        if: ${{ !cancelled() }}
         env:
           PYTHONPATH: backend
         run: python -m pytest tests/non_functional/test_security.py -v --tb=short
@@ -66,10 +78,10 @@ jobs:
   frontend-and-extension:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Install, lint, typecheck, test, and build frontend
         working-directory: frontend
         run: |

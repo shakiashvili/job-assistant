@@ -607,3 +607,18 @@ DOMAIN_LETTER_FOCUS: Dict[str, Tuple[Tuple[str, str, str], Tuple[str, str, str]]
         ("aviation, travel operations, and tourism management", "coordinating itineraries, reservation systems, and high-standard passenger service", "seamless travel operations and guest satisfaction"),
     ),
 }
+
+
+def education_text(entry: Dict[str, Any], *, include_institution: bool = False) -> str:
+    """One representation for candidate education across discovery, matching and CVs."""
+    fields = ["degree", "faculty", "field_of_study", "focus", "thesis_topic"]
+    if include_institution:
+        fields.append("institution")
+    parts = [str(entry.get(k) or "").strip() for k in fields]
+    for key in ("modules", "coursework", "relevant_subjects"):
+        values = entry.get(key)
+        if isinstance(values, str):
+            parts.append(values.strip())
+        elif isinstance(values, list | tuple):
+            parts.extend(v.strip() for v in values if isinstance(v, str))
+    return " ".join(dict.fromkeys(v for v in parts if v))

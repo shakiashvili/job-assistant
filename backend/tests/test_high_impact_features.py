@@ -625,8 +625,12 @@ def test_discovery_and_tracker_deduplication_and_email_detection():
     assert feed.status_code == 200
     items = [it for it in feed.json()["items"] if "liberty" in it["company"].lower()]
     assert len(items) == 1
-    assert items[0]["target_email"] == "careers@libertybank.ge"
-    assert items[0]["delivery_channel"] == "EMAIL"
+    assert set(items[0]["source_urls"]) == {u_ge, u_en}
+    if items[0]["url"] == u_ge:
+        assert items[0]["target_email"] == "careers@libertybank.ge"
+        assert items[0]["delivery_channel"] == "EMAIL"
+    else:
+        assert not items[0]["target_email"]  # Never transplant a recipient across records.
 
     # Creating the same vacancy twice on the Tracker Board updates the single card instead of duplicating
     c1 = client.post(

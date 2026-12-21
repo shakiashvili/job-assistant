@@ -1223,7 +1223,7 @@ class CVGeneratorService:
         - Clean email subject with [Name] resolved to actual candidate full_name
         """
         from .gemini_service import gemini_service
-        from .matcher_service import matcher_service
+        from .matcher_service import matcher_service, skills_match_token
 
         resolved_uid = user_id if user_id is not None else resolve_user_id_by_email(owner_email)
         gt = ground_truth_store.get_data(owner_email=owner_email, user_id=resolved_uid)
@@ -1293,14 +1293,14 @@ class CVGeneratorService:
 
         req_skills = matcher_service.extract_job_requirements(job_title, description)
         matched_exact = [
-            r for r in req_skills if any(r.lower() in c.lower() or c.lower() in r.lower() for c in cand_skills)
+            r for r in req_skills if skills_match_token(r, cand_skills)
         ]
         from .domain_taxonomy import QA_TECH_NOISE_SKILLS
 
         if matched_exact:
             matched = matched_exact
         elif vacancy_domain != "qa_tech":
-            matched = [s for s in cand_skills if s.lower().strip() not in QA_TECH_NOISE_SKILLS and not any(q in s.lower() for q in ("playwright", "selenium", "cypress", "vividus", "testrail", "allure", "test case", "test plan"))][:6] or cand_skills[:6]
+            matched = [s for s in cand_skills if s.lower().strip() not in QA_TECH_NOISE_SKILLS and not any(q in s.lower() for q in ("playwright", "selenium", "cypress", "vividus", "testrail", "allure", "test case", "test plan"))][:6]
         else:
             matched = cand_skills[:6]
         missing = [r for r in req_skills if r not in matched]

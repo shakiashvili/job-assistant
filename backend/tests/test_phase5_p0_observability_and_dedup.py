@@ -86,6 +86,9 @@ def test_cross_portal_deduplication_attaches_also_on_portals():
         {"id": 3, "portal": "headhunter.ge", "company": "TBC Bank", "title": "Junior QA Engineer", "suitability_score": 80},
         {"id": 4, "portal": "jobs.ge", "company": "Payze", "title": "QA Analyst", "suitability_score": 79},
     ]
+    assert len(cluster_cross_portal_jobs(items)) == 4
+    for n, row in enumerate(items[:3]):
+        row["url"] = f"https://example.org/qa?utm_source={n}"
     clustered = cluster_cross_portal_jobs(items)
     assert len(clustered) == 2
     tbc = clustered[0]

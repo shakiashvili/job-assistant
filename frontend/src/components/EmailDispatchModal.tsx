@@ -10,7 +10,7 @@ import {
   ExternalLink,
   Download,
 } from 'lucide-react';
-import { dispatchApplicationEmail, fetchGoogleLoginUrl, fetchIntegrationsStatus, BACKEND_ORIGIN } from '../services/api';
+import { dispatchApplicationEmail, fetchGoogleLoginUrl, fetchIntegrationsStatus, downloadAuthorizedFile } from '../services/api';
 import { useLanguage } from '../contexts/LanguageContext';
 
 interface EmailDispatchModalProps {
@@ -24,26 +24,18 @@ interface EmailDispatchModalProps {
   onEmailSent?: () => void;
 }
 
-const buildDefaultEmailDraft = (isKa: boolean, companyName: string, jobTitle: string) => {
+export const buildDefaultEmailDraft = (isKa: boolean, companyName: string, jobTitle: string) => {
+  const company = companyName.trim();
+  const title = jobTitle.trim();
   if (isKa) {
     return {
-      subject: `განაცხადი: ${jobTitle}`,
-      body:
-        `გამარჯობა ${companyName}-ის გუნდო,\n\n` +
-        `გიგზავნით ჩემს კანდიდატურას ${jobTitle} პოზიციაზე.\n\n` +
-        `ჩემი პრაქტიკული გამოცდილება შეესაბამება ვაკანსიის ძირითად მოთხოვნებს და მზად ვარ აქტიურად ჩავერთო გუნდის მიზნების მიღწევაში.\n\n` +
-        `თან დართულია პოზიციაზე მორგებული ჩემი რეზიუმე (CV). მოხარული ვიქნები გასაუბრებაზე დეტალურად განვიხილოთ ჩემი კვალიფიკაცია.\n\n` +
-        `პატივისცემით,`,
+      subject: `განაცხადი — ${title}`,
+      body: `გამარჯობა,\n\nმსურს, განიხილოთ ჩემი კანდიდატურა პოზიციაზე „${title}“. მოხარული ვიქნები, თუ გასაუბრებაზე განვიხილავთ, როგორ შემიძლია თქვენი გუნდის საქმიანობაში წვლილის შეტანა.\n\nგმადლობთ დროისთვის.\nპატივისცემით,`,
     };
   }
   return {
-    subject: `Application: ${jobTitle}`,
-    body:
-      `Dear ${companyName} Hiring Team,\n\n` +
-      `I am writing to express my strong interest in the ${jobTitle} position.\n\n` +
-      `With relevant hands-on experience aligned to your team's key requirements, I am ready to contribute from day one.\n\n` +
-      `Please find attached my tailored CV. I look forward to the opportunity to discuss my qualifications.\n\n` +
-      `Best regards,`,
+    subject: `Application — ${title}`,
+    body: `Dear ${company ? company + ' ' : ''}Hiring Team,\n\nI’m applying for the ${title} position. I’d welcome the chance to discuss your priorities for the role and how my background could help your team.\n\nThank you for your time.\nBest regards,`,
   };
 };
 
@@ -103,19 +95,33 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
 
   const handleDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError(null);
     setResult(null);
 
     try {
+      let review_id: string | undefined;
+      if (mode === 'send') {
+        const review = await dispatchApplicationEmail(appId, {
+          recipient_email: recipient, subject, body_text: body, mode: 'review',
+        });
+        if (!window.confirm([
+          isKa ? 'გავაგზავნო განაცხადი?' : 'Send this application?',
+          review.recipient, review.subject, review.body_text,
+          review.filename || (isKa ? 'დანართის გარეშე' : 'No CV attached'),
+        ].join('\n'))) return;
+        review_id = review.review_id;
+      }
       const res = await dispatchApplicationEmail(appId, {
+        review_id,
         recipient_email: recipient,
         subject,
         body_text: body,
         mode,
       });
       setResult(res);
-      if (onEmailSent) onEmailSent();
+      if (res.status === 'success' && res.mode === 'send') onEmailSent?.();
     } catch (err: any) {
       setError(err.message || 'Failed to process email dispatch.');
     } finally {
@@ -182,12 +188,12 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
         {result && (
           <div
             className={`p-4 rounded-xl border text-xs space-y-2.5 ${
-              result.status === 'needs_transport'
+              result.status !== 'success'
                 ? 'bg-amber-950/40 border-amber-700/80 text-amber-200'
                 : 'bg-emerald-950/40 border-emerald-800/80 text-emerald-200'
             }`}
           >
-            <div className={`flex items-center gap-2 font-bold ${result.status === 'needs_transport' ? 'text-amber-300' : 'text-emerald-300'}`}>
+            <div className={`flex items-center gap-2 font-bold ${result.status !== 'success' ? 'text-amber-300' : 'text-emerald-300'}`}>
               <CheckCircle className="w-4 h-4" aria-hidden="true" />
               <span>
                 {result.action ||
@@ -204,14 +210,16 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
             </p>
             {result.eml_url && (
               <div className="pt-1">
-                <a
-                  href={`${BACKEND_ORIGIN}${result.eml_url}`}
-                  download={result.eml_filename}
+                <button
+                  type="button"
+                  onClick={() => downloadAuthorizedFile(result.eml_url, result.eml_filename).catch(() =>
+                    setError(isKa ? 'მონახაზი ვერ ჩამოიტვირთა' : 'Could not download the draft')
+                  )}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-500 text-white font-semibold"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{isKa ? 'ჩამოტვირთეთ მზა .eml (გახსენით Mail / Gmail-ში)' : 'Download Ready .eml (Open in Mail / Gmail)'}</span>
-                </a>
+                </button>
               </div>
             )}
             <p className="text-[11px] text-slate-300">
@@ -293,7 +301,7 @@ export const EmailDispatchModal: React.FC<EmailDispatchModalProps> = ({
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-slate-300">
               <FileText className="w-4 h-4 text-rose-400" aria-hidden="true" />
-              <span>{isKa ? 'დართული რეზიუმე:' : 'Tailored Resume Attached:'}</span>
+              <span>{isKa ? 'არჩეული რეზიუმე:' : 'Selected CV:'}</span>
               <span className="font-mono text-emerald-300 text-[11px]">
                 {cvPdfPath
                   ? cvPdfPath.split('/').pop()

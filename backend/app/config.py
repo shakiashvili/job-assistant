@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 # Paths
 BASE_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BASE_DIR.parent
-DATA_DIR = PROJECT_ROOT / "data"
+DATA_DIR = Path(os.environ["TALENTFLOW_TEST_DATA_DIR"]) if "TALENTFLOW_TEST_DATA_DIR" in os.environ else PROJECT_ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 

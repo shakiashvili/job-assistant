@@ -1,41 +1,49 @@
-# TalentFlow verification results
+# TalentFlow verification, 21 December 2026
 
-Run on 2026-12-20 from the current checkout. Test data used isolated SQLite databases and synthetic profiles. No live recruiter contact, application submission, or test email was sent.
+The reviewed changes are in the main backend and frontend directories. After integration, TypeScript passed, all 30 frontend tests passed and 51 targeted backend tests passed. Tests now isolate generated documents and the local database in temporary storage. The matcher cache version was advanced to refresh old classifications.
 
-## Automated checks
+The following full-suite results refer to the reviewed build before integration. Temporary archives and patches were removed during cleanup.
 
-| Check | Result |
-|---|---|
-| Backend tests (`pytest tests -q --tb=short`) | **231 passed** in 141.70 s |
-| Backend coverage-floor CI command (`--cov=app --cov-fail-under=75`) | **231 passed**, **79.00% coverage** in 247.45 s |
-| Ruff (`ruff check app tests evals`) | **Passed** |
-| mypy (`mypy app/services app/db app/routers`) | **Passed**, 85 source files |
-| Offline evaluation (`python -m evals.eval_runner`) | **Passed**, 42 cases; seniority precision/recall 1.0; domain accuracy 1.0; zero groundedness violations |
-| Frontend production build | **Passed** |
-| Frontend TypeScript (`npx tsc --noEmit`) | **Passed** |
-| Frontend Vitest | **27 passed**, 6 files |
-| Frontend ESLint | **Passed with 160 warnings and 0 errors** |
-| Extension JavaScript syntax and manifest parse | **Passed** |
-| Fresh SQLite Alembic upgrade | **Passed** to revision `c3f8b12e5d40` |
-| `alembic check` | **Failed on pre-existing model/schema drift** across many existing tables and indexes; no schema model changes were part of this implementation, so no broad auto-generated migration was added |
-| Security suite (`tests/non_functional/test_security.py`) | **7 passed** |
-| Docker smoke | **Not run**; Docker Desktop daemon is unavailable |
-| Browser journey against a running backend | **Not run**; no browser E2E harness is configured in this checkout |
-| Final ZIP extraction and app health smoke | **Passed**: 252 entries, zero prohibited entries, extracted package `/api/health` returned HTTP 200 with an isolated SQLite database |
+| Artifact | SHA-256 |
+| --- | --- |
+| TalentFlow-Workspace.zip | c57c8bfcbc0fcea72d5796c13fdd0222a363ad5586303ee7d401ea8a19441bd1 |
+| TalentFlow-Improved.zip | 715bf7a96a71f0b6f1ad1d9824dad2aa78b27aab60407e7b776eec455141eea1 |
 
-Focused regression rerun after replacing identifying test profile details: `test_cv_education_calendar_kanban.py` - **5 passed**. Test profiles now use synthetic names, contact details, schools, and employers.
+The archive contains 272 files. Applying TalentFlow-Improved.patch to a fresh extraction of the original reproduced every file byte for byte. The full backend run used a fresh extraction of the improved ZIP. Other checks used the corresponding source tree.
 
-## Integration status
+## Automated evidence
 
-| Integration | Status |
-|---|---|
-| LinkedIn search planning and card parsing | Fixture verified. Public retrieval is opt-in and disabled by default. No live LinkedIn response was checked. |
-| ATS and remote-board scrapers | Mocked fixture coverage only. No live feed availability or exhaustive pagination is claimed. |
-| Gmail draft preparation | Draft contract tested with a fake transport. OAuth/SMTP delivery and attachment acceptance need external credentials and were not verified. |
-| Telegram | Not configured or live verified. |
-| AI providers | Offline groundedness and deterministic behavior verified. No live model call was made. |
-| SQLite persistence | Fresh migration verified. A populated-data upgrade/backup-and-restore journey was not run. |
-| PostgreSQL | Not verified in this environment. |
+| Check | Outcome |
+| --- | --- |
+| Backend pytest with coverage | 282 passed, 79.43%, one dependency warning |
+| Separate security suite | 7 passed |
+| Ruff and mypy | Passed, 88 Python files checked by mypy |
+| Offline evaluation | 42 cases, no groundedness violations across 21 checked |
+| Frontend | npm ci, production build and tsc --noEmit passed, 30 Vitest tests passed |
+| ESLint | 152 warnings, zero errors |
+| Browser | Chromium loaded the unpacked extension and side panel. An isolated evidence component with a mocked comparison response passed keyboard and width checks at 320, 390 and 768 pixels in both languages. |
+| SQLite | Preflight, upgrade, Alembic check, downgrade and re-upgrade passed. A two-user synthetic restore preserved original columns across nine tables, including contacts, snapshots, history and document metadata. |
+| API | Eight synthetic vacancies yielded two remote contractor matches, one confirmed Georgia contractor and three review cases. The strict saved digest returned the same vacancy. The 253-row fixture found both distinct openings after 250 restricted rows and suppressed a tracking mirror. |
+
+## Performance
+
+Windows, Python 3.12, synthetic SQLite, one first measurement and five warm runs per workload. The coverage suite ran concurrently. Samples were checked for stable IDs, order and totals. The small sample makes p95 the slowest warm run. Timings are seconds.
+
+| Rows | Discovery first | Warm p50 | Warm p95 | Digest first | Warm p50 | Warm p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 0.153 | 0.078 | 0.106 | 0.095 | 0.069 | 0.074 |
+| 1,000 | 0.549 | 0.592 | 0.663 | 0.364 | 0.287 | 0.353 |
+| 10,000 | 6.171 | 5.994 | 6.319 | 3.043 | 2.306 | 3.033 |
+
+Discovery used two SELECTs for twelve visible cards. Digest used seven SELECTs for fifteen matches. Discovery still scans and classifies the full candidate set. The proposed 1.5-second warm p95 target was missed. No peak-memory or PostgreSQL baseline was established.
+
+## Scope and deployment
+
+Read REVIEWED_RELEASE.md in the project root before migration. The new Alembic head is f3c740a38512. Back up data, documents and keys together. Older postings need refreshing to capture new source fields. Existing clients sending application emails now need to request review mode first and return the review_id with the unchanged request.
+
+Classification uses rules and may miss nuanced restrictions. Source evidence depends on what the provider exposes. User corrections, feedback breakdowns, complete watchlist match counts, full profile write-path coverage, academic ranking, bilingual document auditing and interactive Telegram actions remain incomplete. The evidence comparison does not save changes. Explicit delivery reconciliation covers scheduled digests. Uncertain application sends remain blocked for the same reviewed package.
+
+Docker Desktop's engine pipe was unavailable. PostgreSQL, live provider scans, real Gmail OAuth, AI and Telegram accounts and a complete browser journey were not verified. No applications or employer messages were sent.
 
 ## Commands
 

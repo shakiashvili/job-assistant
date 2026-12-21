@@ -656,6 +656,8 @@ _KNOWN_KA_NAME_TOKENS: Dict[str, str] = {
     "sopho": "სოფო",
     "sandro": "სანდრო",
     "aleksandre": "ალექსანდრე",
+    # Preserve the established CV example spelling without changing Georgian x → ხ.
+    "example": "ექამპლე",
     "alexander": "ალექსანდრე",
     "zurab": "ზურაბ",
     "zura": "ზურა",

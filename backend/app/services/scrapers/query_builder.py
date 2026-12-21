@@ -2,7 +2,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from urllib.parse import quote_plus
 from pydantic import BaseModel, Field
-from ..domain_taxonomy import DOMAIN_QUERY_TEMPLATES, normalize_domain_key
+from ..domain_taxonomy import DOMAIN_QUERY_TEMPLATES, normalize_domain_key, education_text
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +125,12 @@ def build_linkedin_boolean_searches(
         not_joined = " OR ".join(q for q in (_quote_bool_term(t) for t in not_terms[:8]) if q)
         not_clause = f" NOT ({not_joined})"
 
+    strict_suffix = (
+        'AND "remote" AND ("B2B contract" OR "contractor" OR "freelance" OR "B2B") '
+    )
+    exclusions = ['"on-site"', '"onsite"', '"hybrid"', '"in office"', '"W2 only"']
+    exclusions.extend(_quote_bool_term(term) for term in not_terms[:8])
+    strict_suffix += "NOT (" + " OR ".join(exclusions) + ")"
     # Employment variants: Contractor/B2B, Part-Time, Full-Time (all Remote: f_WT=2)
     employment_variants = [
         {
@@ -132,7 +138,7 @@ def build_linkedin_boolean_searches(
             "title_suffix": "B2B / Contractor (Remote)",
             "f_jt": "C",
             "employment_types": ["CONTRACT_B2B"],
-            "bool_suffix": 'AND ("B2B" OR "contractor" OR "contract" OR "freelance")',
+            "bool_suffix": strict_suffix,
         },
         {
             "key": "part_time",
@@ -185,7 +191,8 @@ def build_linkedin_boolean_searches(
     # Strategy 2 & 4: EU / EMEA Remote (B2B/Contractor, Part-Time, Full-Time)
     for reg in _LINKEDIN_REGIONS:
         for var in employment_variants:
-            bool_q = f"({role_bool}) {var['bool_suffix']}{not_clause}".strip()
+            suffix = var["bool_suffix"] + ("" if var["key"] == "b2b_contractor" else not_clause)
+            bool_q = f"({role_bool}) {suffix}".strip()
             params = (
                 f"keywords={quote_plus(bool_q)}"
                 f"&location={quote_plus(reg['region'])}"
@@ -201,6 +208,7 @@ def build_linkedin_boolean_searches(
             queries.append({
                 "id": f"linkedin_{reg['short'].lower()}_{var['key']}",
                 "strategy": strat,
+                "remote_b2b": var["key"] == "b2b_contractor",
                 "label": f"LinkedIn {reg['short']} — {var['title_suffix']}",
                 "region": reg["region"],
                 "geo_id": reg["geo_id"],
@@ -216,10 +224,7 @@ def build_linkedin_boolean_searches(
             urls.append(search_url)
 
     # Strategy 3: Remote US / Global B2B & Independent Contractor (Worldwide geoId=92000000)
-    us_b2b_bool = (
-        f'({role_bool}) AND ("B2B" OR "Independent Contractor" OR "Contract" OR "Deel" OR "EOR") '
-        f'AND ("Worldwide" OR "Remote" OR "EMEA"){not_clause}'
-    ).strip()
+    us_b2b_bool = f"({role_bool}) {strict_suffix}".strip()
     us_b2b_params = (
         f"keywords={quote_plus(us_b2b_bool)}"
         f"&location={quote_plus('Worldwide')}"
@@ -233,7 +238,8 @@ def build_linkedin_boolean_searches(
     queries.append({
         "id": "linkedin_us_global_b2b",
         "strategy": "us_global_b2b",
-        "label": "LinkedIn US / Global — Remote B2B, Independent Contractor & EOR/Deel",
+        "remote_b2b": True,
+        "label": "LinkedIn Worldwide — Remote B2B / Contractor",
         "region": "Worldwide / US Remote B2B",
         "geo_id": "92000000",
         "employment_types": ["CONTRACT_B2B", "FREELANCE"],
@@ -313,6 +319,10 @@ def build_xray_search_queries(
             excl_terms.append(clean)
     neg_clause = " " + " ".join(f"-{_quote_bool_term(t)}" for t in excl_terms[:5]) if excl_terms else ""
 
+    strict_terms = (
+        '"remote" ("B2B contract" OR "independent contractor" OR "contractor" OR "freelance") '
+        '-onsite -"on-site" -"on site" -hybrid -"in office" -"W2 only" -"no contractors"'
+    )
     targets = [
         (
             "xray_linkedin_georgia_local",
@@ -321,28 +331,24 @@ def build_xray_search_queries(
             'site:linkedin.com/jobs/view ({roles}) ("Tbilisi" OR "Georgia") ("onsite" OR "hybrid" OR "remote"){neg}',
         ),
         (
-            "xray_linkedin_remote_b2b",
-            "eu_emea_remote",
-            "X-Ray: LinkedIn Jobs — Remote EU / EMEA (Work from Georgia)",
-            'site:linkedin.com/jobs/view ({roles}) ("remote" OR "EMEA" OR "Europe") ("B2B" OR "contractor" OR "contract" OR "full-time"){neg}',
+            "xray_linkedin_remote_b2b", "eu_emea_remote", "LinkedIn — EMEA remote B2B",
+            'site:linkedin.com/jobs/view ({roles}) ("EMEA" OR "Europe" OR "Georgia") {strict}{neg}',
         ),
         (
-            "xray_greenhouse_remote",
-            "eu_emea_remote",
-            "X-Ray: Greenhouse ATS Boards (Remote EU / EMEA)",
-            'site:boards.greenhouse.io ({roles}) ("remote" OR "EMEA" OR "Europe" OR "worldwide"){neg}',
+            "xray_linkedin_global_b2b", "us_global_b2b", "LinkedIn — Worldwide remote B2B",
+            'site:linkedin.com/jobs/view ({roles}) {strict}{neg}',
         ),
         (
-            "xray_lever_remote",
-            "us_global_b2b",
-            "X-Ray: Lever ATS Boards (US / Global B2B & Contractor)",
-            'site:jobs.lever.co ({roles}) ("remote" OR "worldwide" OR "EMEA") ("B2B" OR "Independent Contractor" OR "contractor" OR "Deel" OR "EOR"){neg}',
+            "xray_greenhouse_remote", "eu_emea_remote", "Greenhouse — Remote B2B",
+            '(site:boards.greenhouse.io OR site:job-boards.greenhouse.io) ({roles}) {strict}{neg}',
         ),
         (
-            "xray_ashby_remote",
-            "us_global_b2b",
-            "X-Ray: Ashby ATS Boards (US / Global Remote B2B)",
-            'site:jobs.ashbyhq.com ({roles}) ("remote" OR "worldwide" OR "EMEA") ("contractor" OR "B2B" OR "EOR" OR "Deel"){neg}',
+            "xray_lever_remote", "us_global_b2b", "Lever — Remote B2B",
+            'site:jobs.lever.co ({roles}) {strict}{neg}',
+        ),
+        (
+            "xray_ashby_remote", "us_global_b2b", "Ashby — Remote B2B",
+            'site:jobs.ashbyhq.com ({roles}) {strict}{neg}',
         ),
         (
             "xray_part_time_freelance",
@@ -353,9 +359,10 @@ def build_xray_search_queries(
     ]
     out: List[Dict[str, Any]] = []
     for qid, strat, label, tmpl in targets:
-        q_str = tmpl.format(roles=role_clause, neg=neg_clause).strip()
+        q_str = tmpl.format(roles=role_clause, neg=neg_clause, strict=strict_terms).strip()
         out.append({
             "id": qid,
+            "remote_b2b": "{strict}" in tmpl,
             "strategy": strat,
             "label": label,
             "xray_query": q_str,
@@ -471,22 +478,11 @@ def build_search_queries(
     )
     for e in edu_entries:
         if isinstance(e, dict):
-            raw_mods = list(e.get("modules") or e.get("coursework") or e.get("relevant_subjects") or [])[:8]
-            edu_text = " ".join(
-                str(x or "").strip()
-                for x in (
-                    e.get("degree"),
-                    e.get("faculty"),
-                    e.get("field_of_study"),
-                    e.get("thesis_topic"),
-                    " ".join(str(m) for m in raw_mods),
-                )
-            )
+            edu_text = education_text(e)
             for tok in edu_text.lower().replace(",", " ").replace("/", " ").split():
                 if len(tok) >= 4 and tok not in ("bachelor", "master", "degree", "university", "faculty", "science", "arts", "ფაკულტეტი", "უნივერსიტეტი"):
-                    if tok not in domain_kw:
-                        domain_kw.append(tok)
-                    if tok not in adjacent_kw and len(adjacent_kw) < 24:
+                    # Academic terms expand adjacent discovery, never professional experience.
+                    if tok not in adjacent_kw:
                         adjacent_kw.append(tok)
 
     internship_queries = ["სტაჟიორი", "დამწყები", "Junior", "Trainee"]
@@ -604,3 +600,23 @@ def build_search_queries(
     res["hr_ge_url"] = hr_ge_urls[0] if hr_ge_urls else "https://www.hr.ge/search-posting?q="
     res["headhunter_url"] = headhunter_urls[0] if headhunter_urls else None
     return res
+
+ROLE_FAMILIES = {
+    "manual": ["Manual QA", "Manual Tester", "UAT Tester"],
+    "automation": ["QA Automation", "Automation Tester", "SDET"],
+    "economics": ["Economics Intern", "Economic Research Intern", "Analyst Intern"],
+}
+
+
+def family_searches(family: str, cap: float) -> Dict[str, Any]:
+    """Use only the chosen track's aliases, independent of inferred profile keywords."""
+    roles = ROLE_FAMILIES[family]
+    if family == "economics":
+        cap = 0
+    linkedin, _ = build_linkedin_boolean_searches(
+        primary_role=roles[0], target_industry="", ai_queries_en=roles, remote_int=[],
+        ai_negative_kw=[], cap_exp=cap,
+    )
+    xray = build_xray_search_queries(primary_role=roles[0], ai_queries_en=roles, remote_int=[],
+                                    ai_negative_kw=[], cap_exp=cap)
+    return {"target_role": roles[0], "linkedin_boolean_queries": linkedin, "xray_queries": xray}

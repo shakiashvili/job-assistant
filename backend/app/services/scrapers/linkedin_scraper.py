@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 from .base_scraper import (
     BasePortalScraper,
+    has_contractor_evidence,
     evaluate_remote_and_language_gate,
     parse_portal_published_at,
     sanitize_company_name,
@@ -49,7 +50,7 @@ def _to_guest_api_url(url: str) -> str:
 def _infer_employment_type(query_meta: Optional[Dict[str, Any]], title: str, text_blob: str) -> str:
     """Infer only from listing fields; LinkedIn query filters are not job evidence."""
     blob = f"{title} {text_blob}".lower()
-    if any(k in blob for k in ("b2b", "contractor", "contract", "freelance")):
+    if has_contractor_evidence(blob):
         return "CONTRACT_B2B"
     if any(k in blob for k in ("part-time", "part time")):
         return "PART_TIME"
@@ -169,7 +170,14 @@ class LinkedInScraper(BasePortalScraper):
 
             has_hybrid = bool(re.search(r"\bhybrid\b", f"{title} {loc_text}", re.I))
             has_onsite = bool(re.search(r"\b(on[- ]?site|in[- ]office)\b", f"{title} {loc_text}", re.I))
+            if re.search(r"\b(?:non[- ]?|not |no )remote\b", f"{title} {loc_text}", re.I):
+                is_rem = False
             remote_type = "HYBRID" if has_hybrid else ("ONSITE" if has_onsite else ("REMOTE" if is_rem else "UNKNOWN"))
+            if query_meta and query_meta.get("remote_b2b"):
+                if not re.search(r"\b(?:remote|work from anywhere|work from home)\b", f"{title} {loc_text}", re.I):
+                    continue
+                if remote_type != "REMOTE" or emp_type != "CONTRACT_B2B":
+                    continue
             results.append({
                 "portal": self.portal_name,
                 "external_id": ext_id,
@@ -177,7 +185,7 @@ class LinkedInScraper(BasePortalScraper):
                 "company": company,
                 "url": clean_url,
                 "market": "UNKNOWN",
-                "is_remote": bool(is_rem or has_hybrid),
+                "is_remote": remote_type == "REMOTE",
                 "remote_type": remote_type,
                 "employment_type": emp_type,
                 "location": loc_text,
@@ -188,7 +196,7 @@ class LinkedInScraper(BasePortalScraper):
                 "description_raw": "",
                 "matched_query": bool_q,
                 "capture_incomplete": True,
-                "field_evidence": {"location": loc_text or None, "description": None, "employment_type": None},
+                "field_evidence": {"location": loc_text or None, "description": None, "employment_type": title if emp_type != "UNKNOWN" else None},
                 "posting_date": pub_str,
                 "published_at": pub_dt,
                 "status": "DISCOVERED",
@@ -211,7 +219,10 @@ class LinkedInScraper(BasePortalScraper):
 
         query_entries: List[Dict[str, Any]] = []
         if linkedin_queries:
-            query_entries = list(linkedin_queries)
+            strict = [q for q in linkedin_queries if q.get("remote_b2b")]
+            # Preserve custom URL-only clients and offer an explicit mixed-market opt-in.
+            mixed = os.getenv("LINKEDIN_SEARCH_MODE", "remote_b2b").lower() == "mixed"
+            query_entries = list(linkedin_queries) if mixed or not strict else strict
         elif search_urls:
             query_entries = [
                 {"search_url": u, "guest_api_url": _to_guest_api_url(u), "region": "EMEA"}

@@ -1,3 +1,5 @@
+import { EmployerWatchlist } from './EmployerWatchlist';
+import { useLanguage } from '../contexts/LanguageContext';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
@@ -70,10 +72,12 @@ const DEFAULT_JOB_FILTERS: JobSearchParams = {
   only_new: false,
   only_saved: false,
   b2b_only: false,
+  needs_review: false,
   geo_eligible_only: false,
 };
 
 export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOpenProfileVault }) => {
+  const { lang: uiLang } = useLanguage();
   // Relational DB Scraped JobPostings State + Server-Side Pagination
   const [scrapedJobs, setScrapedJobs] = useState<DbJobPosting[]>([]);
   const [requiresProfile, setRequiresProfile] = useState<boolean>(false);
@@ -624,13 +628,14 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
           <div className="space-y-2 max-w-3xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
               <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Georgia Local &amp; Global B2B Matching • AI Salary Estimator • EN / KA ქართული</span>
+              <span>{uiLang === 'ka' ? 'საქართველო და მსოფლიო' : 'Georgia & global markets'}</span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-              Automated Job Discovery, Eligibility Filtering &amp; Bilingual CV Generation
+            <h1 className="text-3xl font-bold text-white tracking-tight">
+              {uiLang === 'ka' ? 'ვაკანსიების ძიება' : 'Find your next role'}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Scans <strong>Jobs.ge, HR.ge, HeadHunter.ge, Remotive, Himalayas, RemoteOK, and Djinni</strong>, highlights Georgia-eligible local and B2B remote roles, estimates missing salary bands, and prepares tailored Word/PDF CVs for high-match vacancies.
+            <p className="text-sm text-slate-300 leading-relaxed">
+              {uiLang === 'ka' ? 'შეამოწმეთ სამუშაო რეჟიმი და მოთხოვნები. შეინახეთ საინტერესო ვაკანსიები.' :
+              'Compare work arrangements, check hiring restrictions and save promising roles to your tracker.'}
             </p>
           </div>
 
@@ -668,6 +673,8 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
           </div>
         </div>
       </div>
+
+      <EmployerWatchlist reload={() => void loadPagedJobs({ page: 1 })} />
 
       {/* 1. Skills.md Upload & CandidateProfile Relational DB Ingestion */}
       <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl space-y-3 shadow-sm">
@@ -791,10 +798,12 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
         onRemoteTypeFilterChange={(rt) => applyFilters({ remote_type: rt })}
         onlySavedFilter={Boolean(filters.only_saved)}
         onOnlySavedFilterChange={(savedOnly) => applyFilters({ only_saved: savedOnly })}
+        reviewOnly={Boolean(filters.needs_review)}
+        onReviewChange={(enabled) => applyFilters({ needs_review: enabled, b2b_only: false, geo_eligible_only: false })}
         b2bOnlyFilter={Boolean(filters.b2b_only)}
-        onB2bOnlyFilterChange={(b2b) => applyFilters({ b2b_only: b2b })}
+        onB2bOnlyFilterChange={(b2b) => applyFilters({ b2b_only: b2b, needs_review: false })}
         geoEligibleOnlyFilter={Boolean(filters.geo_eligible_only)}
-        onGeoEligibleOnlyFilterChange={(geo) => applyFilters({ geo_eligible_only: geo })}
+        onGeoEligibleOnlyFilterChange={(geo) => applyFilters({ geo_eligible_only: geo, needs_review: false })}
         advancedFilters={filters}
         onAdvancedFiltersChange={(patch) => {
           const isTextPatch = 'country' in patch || 'city' in patch || 'technology' in patch || 'salary_min' in patch;
@@ -813,6 +822,7 @@ export const AuditPanel: React.FC<{ onOpenProfileVault?: () => void }> = ({ onOp
             f.city?.trim() || null,
             f.technology?.trim() || null,
             f.remote_type !== 'ALL' ? f.remote_type : null,
+            f.needs_review ? 'Review' : null,
             f.b2b_only ? 'B2B' : null,
             f.geo_eligible_only ? 'GE-Eligible' : null,
           ].filter(Boolean);

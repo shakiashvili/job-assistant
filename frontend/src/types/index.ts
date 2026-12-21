@@ -166,6 +166,7 @@ export interface GeorgianProfile {
 }
 
 export interface GroundTruth {
+  _revision?: string;
   candidate: {
     first_name: string;
     last_name: string;
@@ -263,6 +264,8 @@ export interface DbJobPosting {
   url: string;
   market: 'GE' | 'UA_REMOTE' | 'INT_REMOTE' | string;
   is_remote: boolean;
+  remote_type?: string;
+  employment_type?: string;
   language_requirements: string[];
   description_raw: string;
   salary_min: number | null;
@@ -296,6 +299,16 @@ export interface DbJobPosting {
   geo_eligibility?: 'Georgia Local' | 'Global Remote' | 'Europe Remote' | 'Region Restricted' | string;
   georgia_eligible?: boolean;
   b2b_ready?: boolean;
+  needs_review?: boolean;
+  experience_conflict?: boolean;
+  experience_evidence?: string;
+  working_hours?: string;
+  engagement?: string;
+  reason_codes?: string[];
+  evidence?: string[];
+  possible_duplicate?: boolean;
+  source_evidence?: { location?: string; captured_at?: string };
+  source_urls?: string[];
   eligibility_note?: string;
   salary_period?: 'monthly' | 'annual' | 'hourly' | 'unknown' | string;
   salary_gross_net?: 'gross' | 'net' | 'unknown' | string;
@@ -898,6 +911,7 @@ export interface JobSearchParams {
   only_new?: boolean;
   only_saved?: boolean;
   b2b_only?: boolean;
+  needs_review?: boolean;
   geo_eligible_only?: boolean;
 }
 

@@ -1,5 +1,6 @@
 import re
 from datetime import datetime, UTC
+from .domain_taxonomy import education_text
 from typing import Any, Dict, List, Optional, Tuple
 
 from .cv_parser_service import cv_parser_service
@@ -178,17 +179,7 @@ def compute_skill_verifications(gt_data: Dict[str, Any]) -> Tuple[List[Dict[str,
         if not isinstance(edu, dict):
             continue
         label = str(edu.get("degree") or edu.get("institution") or "Education").strip()
-        mods = edu.get("modules") or edu.get("coursework") or edu.get("relevant_subjects") or []
-        mods_str = " ".join(str(m) for m in mods) if isinstance(mods, list) else str(mods)
-        blob = " ".join([
-            str(edu.get("degree") or ""),
-            str(edu.get("institution") or ""),
-            str(edu.get("faculty") or ""),
-            str(edu.get("field_of_study") or ""),
-            str(edu.get("focus") or ""),
-            str(edu.get("thesis_topic") or ""),
-            mods_str,
-        ]).lower()
+        blob = education_text(edu, include_institution=True).lower()
         edu_entries.append((label, blob))
     for proj in gt_data.get("projects") or []:
         if not isinstance(proj, dict):

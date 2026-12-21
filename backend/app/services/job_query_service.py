@@ -14,7 +14,7 @@ from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
 from .salary_service import salary_service
-from .scrapers.base_scraper import classify_georgia_b2b_suitability, sanitize_company_name
+from .scrapers.base_scraper import posting_policy, sanitize_company_name
 from .scrapers.scraper_orchestrator import scraper_orchestrator
 from .url_dedup import cluster_cross_portal_jobs
 
@@ -52,11 +52,11 @@ EXPERIENCE_PATTERNS: Dict[str, List[str]] = {
 }
 
 _TITLE_LEAD_EXEC_RE = re.compile(
-    r"(?:\b(?:lead|team\s+lead|tech\s+lead|principal|staff|architect|head\s+of|director|vp|vice\s+president|chief|cto|cfo|ceo|coo|ciso|engineering\s+manager|qa\s+manager|product\s+director)\b|ხელმძღვანელი|დირექტორი|ლიდი)",
+    r"(?:\b(?:lead(?![\s-]+generation)|team\s+lead|tech\s+lead|principal|staff(?!\s+(?:nurse|accountant|writer|member|pharmacist))|architect|head\s+of|director|vp|vice\s+president|chief|cto|cfo|ceo|coo|ciso|engineering\s+manager|qa\s+manager|product\s+director)\b|ხელმძღვანელი|დირექტორი|ლიდი)",
     re.I,
 )
 _TITLE_SENIOR_RE = re.compile(
-    r"(?:\b(?:senior|sr\.?|lead|team\s+lead|tech\s+lead|principal|staff|architect|head\s+of|director|vp|chief)\b|უფროსი|ხელმძღვანელი|დირექტორი|ლიდი)",
+    r"(?:\b(?:senior|sr\.?|lead(?![\s-]+generation)|team\s+lead|tech\s+lead|principal|staff(?!\s+(?:nurse|accountant|writer|member|pharmacist))|architect|head\s+of|director|vp|chief)\b|უფროსი|ხელმძღვანელი|დირექტორი|ლიდი)",
     re.I,
 )
 _TITLE_INTERN_RE = re.compile(
@@ -131,18 +131,42 @@ def _band_from_years_or_desc(exp_years: Optional[float], desc: str) -> str:
             return "JUNIOR"
         if exp_years < 5.0:
             return "MIDDLE"
-        return "LEAD" if exp_years >= 7.0 else "SENIOR"
+        return "SENIOR"
     if _JD_SENIOR_YRS_RE.search(desc) and not _JD_JUNIOR_YRS_RE.search(desc):
         return "SENIOR"
     if _JD_MIDDLE_YRS_RE.search(desc):
         return "MIDDLE"
-    return "JUNIOR" if _JD_JUNIOR_YRS_RE.search(desc) else "MIDDLE"
+    return "JUNIOR" if _JD_JUNIOR_YRS_RE.search(desc) else "UNKNOWN"
+
+
+def _required_experience_text(text: str) -> str:
+    # Keep requirements separate from the age of the employer and optional qualifications.
+    return " ".join(part for part in re.split(r"[.;\n]+", text) if not re.search(
+        r"\b(?:preferred|nice to have|optional|a plus|our company|years? in business|years? ago|"
+        r"years? (?:on|in) the market|founded)\b|სასურველია", part, re.I))
+
+
+def experience_decision(job_dict: Dict[str, Any]) -> Dict[str, Any]:
+    desc = str(job_dict.get("description_raw") or "")
+    years = _parse_exp_years(job_dict.get("experience_min_years"))
+    required = _required_experience_text(desc)
+    match = _JD_SENIOR_YRS_RE.search(required)
+    band = classify_experience_level_band(job_dict)
+    conflict = band == "CONFLICT"
+    return {
+        "experience_level_band": band,
+        "experience_conflict": conflict,
+        "experience_evidence": match.group() if match else f"{years:g}+" if years is not None else "",
+        "preferred_experience": [part.strip() for part in re.split(r"[.;\n]+", desc)
+                                 if re.search(r"preferred|nice to have|optional|სასურველია", part, re.I)
+                                 and re.search(r"\d", part)],
+    }
 
 
 def classify_experience_level_band(job_dict: Dict[str, Any]) -> str:
     """Classifies a vacancy into INTERN, JUNIOR, MIDDLE, SENIOR, or LEAD using title + structured years + JD cues."""
     title = str(job_dict.get("title") or "")
-    desc = str(job_dict.get("description_raw") or "")
+    desc = _required_experience_text(str(job_dict.get("description_raw") or ""))
     emp = str(job_dict.get("employment_type") or "").upper()
     exp_years = _parse_exp_years(job_dict.get("experience_min_years"))
 
@@ -153,6 +177,8 @@ def classify_experience_level_band(job_dict: Dict[str, Any]) -> str:
     if emp == "INTERNSHIP" or _TITLE_INTERN_RE.search(title):
         return "INTERN"
     if _TITLE_JUNIOR_RE.search(title):
+        if _JD_SENIOR_YRS_RE.search(desc) or (exp_years is not None and exp_years >= 3):
+            return "CONFLICT"
         return "JUNIOR"
     if _TITLE_MIDDLE_RE.search(title):
         if exp_years is not None and exp_years >= 5.0:
@@ -206,6 +232,8 @@ def _matches_single_experience_target(
     band: str,
     exp_years: Optional[float],
 ) -> bool:
+    if band == "CONFLICT":
+        return False
     if band == "LEAD" or _TITLE_LEAD_EXEC_RE.search(title):
         return target == "lead"
     if target == "intern":
@@ -217,9 +245,9 @@ def _matches_single_experience_target(
     if target == "senior":
         return band == "SENIOR" or (
             _TITLE_SENIOR_RE.search(title) is not None and _TITLE_LEAD_EXEC_RE.search(title) is None
-        ) or (exp_years is not None and 5.0 <= exp_years < 7.0)
+        ) or (exp_years is not None and exp_years >= 5.0)
     if target == "lead":
-        return band == "LEAD" or _TITLE_LEAD_EXEC_RE.search(title) is not None or (exp_years is not None and exp_years >= 7.0)
+        return band == "LEAD" or _TITLE_LEAD_EXEC_RE.search(title) is not None
     return target in f"{title} {desc}".lower()
 
 
@@ -229,7 +257,7 @@ def matches_experience_level_filter(job_dict: Dict[str, Any], experience_level: 
     if not raw or raw == "all":
         return True
     title = str(job_dict.get("title") or "")
-    desc = str(job_dict.get("description_raw") or "")
+    desc = _required_experience_text(str(job_dict.get("description_raw") or ""))
     band = str(job_dict.get("experience_level_band") or classify_experience_level_band(job_dict)).upper()
     exp_years = _parse_exp_years(job_dict.get("experience_min_years"))
     return any(
@@ -267,19 +295,15 @@ EMPLOYMENT_PATTERNS: Dict[str, List[str]] = {
     "internship": ["intern", "internship", "სტაჟირ"],
 }
 
-# Old LinkedIn captures can contain a synthetic "Matched Query" description.
-B2B_EXCLUSIONS = [
-    "matched query:", "no contractors", "no b2b", "no c2c", "w2 only", "w-2 only",
-    "not remote", "non-remote", "no remote", "onsite only", "on-site only", "hybrid only",
-]
-
-
 def is_remote_b2b(job: JobPosting) -> bool:
-    text = f"{job.title} {job.description_raw}".lower()
-    return bool(
-        job.is_remote and job.remote_type == "REMOTE" and job.employment_type == "CONTRACT_B2B"
-        and not any(term in text for term in B2B_EXCLUSIONS)
-    )
+    return bool(posting_policy(job.model_dump())["b2b_ready"])
+
+
+def passes_policy(data: Dict[str, Any], filters: Dict[str, Any]) -> bool:
+    return all(not filters.get(key) or bool(data[field]) for key, field in (
+        ("b2b_only", "b2b_ready"), ("geo_eligible_only", "georgia_eligible"),
+        ("needs_review", "needs_review"),
+    ))
 
 
 class JobFilters:
@@ -312,6 +336,7 @@ class JobFilters:
         only_saved: bool = Query(False),
         b2b_only: bool = Query(False),
         geo_eligible_only: bool = Query(False),
+        needs_review: bool = False,
     ) -> None:
         self.page = page
         self.limit = limit
@@ -338,6 +363,7 @@ class JobFilters:
         self.only_saved = only_saved
         self.b2b_only = b2b_only
         self.geo_eligible_only = geo_eligible_only
+        self.needs_review = needs_review
 
 
 def _esc_like(val: str) -> str:
@@ -431,10 +457,9 @@ def _add_location_and_scope_conds(conds: List[Any], f: JobFilters, user_id: Opti
     if f.b2b_only:
         # Apply before pagination and counts. Neither portal nor market is evidence.
         conds.extend([
-            col(JobPosting.is_remote) == True,
             col(JobPosting.remote_type) == "REMOTE",
-            col(JobPosting.employment_type) == "CONTRACT_B2B",
-            ~_or_title_desc(B2B_EXCLUSIONS),
+            ~_or_title_desc(["matched query:", "no contractors"]),
+            or_(col(JobPosting.employment_type) == "CONTRACT_B2B", _or_title_desc(["contractor", "freelanc", "b2b", "კონტრაქტორი", "ფრილანსერი"])),
         ])
     if not f.include_filtered:
         effective_max_days = min(f.posted_within_days, MAX_ACTIVE_JOB_AGE_DAYS) if f.posted_within_days is not None else MAX_ACTIVE_JOB_AGE_DAYS
@@ -622,7 +647,7 @@ def _compute_explainability(
         language_requirements=list(dumped.get("language_requirements") or []),
         spoken_languages=spoken_langs,
         eligibility_note=str(dumped.get("eligibility_note") or ""),
-        georgia_eligible=dumped.get("georgia_eligible"),
+        georgia_eligible=False if dumped.get("contract_mode") == "REGION_LOCKED" else None,
         match_tier=str(dumped.get("match_tier") or ""),
     )
     return matched[:12], missing[:10], gate_expl, gaps
@@ -632,6 +657,7 @@ def _serialize_job_row(
     entry: Any,
     use_user_matches: bool,
     parsed_skills: Optional[Dict[str, Any]] = None,
+    defer_details: bool = False,
 ) -> Dict[str, Any]:
     r, um = entry if use_user_matches else (entry, None)
     dumped = r.model_dump(mode="json")
@@ -647,16 +673,23 @@ def _serialize_job_row(
         })
     _normalize_djinni_and_salary(dumped)
 
-    loc_text = ", ".join(str(dumped.get(k) or "").strip() for k in ("city", "country", "market") if dumped.get(k))
-    geo_info = classify_georgia_b2b_suitability(
-        title=str(dumped.get("title") or ""),
-        description=str(dumped.get("description_raw") or ""),
-        location_text=loc_text,
-        portal=str(dumped.get("portal") or ""),
-        market=str(dumped.get("market") or ""),
-        salary_currency=dumped.get("salary_currency"),
-    )
-    dumped.update(geo_info)
+    dumped.update(posting_policy(dumped))
+    dumped.update(experience_decision(dumped))
+    dumped["needs_review"] |= dumped["experience_conflict"]
+    trust_info = company_validator.compute_vacancy_trust_score(dumped)
+    dumped["trust_score"] = trust_info["trust_score"]
+    dumped["trust_badge"] = trust_info["trust_badge"]
+    dumped["is_ghosted"] = trust_info.get("is_ghosted", False)
+    dumped["is_stale_over_30d"] = trust_info.get("is_stale_over_30d", False)
+    dumped["ghost_job_flags"] = trust_info["ghost_job_flags"]
+    dumped["posting_age_days"] = trust_info["posting_age_days"]
+    dumped["verify_links"] = trust_info["verify_links"]
+    if not defer_details:
+        _add_page_details(dumped, um, parsed_skills)
+    return dumped
+
+
+def _add_page_details(dumped: Dict[str, Any], um: Any, parsed_skills: Optional[Dict[str, Any]]) -> None:
     sal_meta = salary_service.detect_salary_metadata(f"{dumped.get('title') or ''}\n{dumped.get('description_raw') or ''}", dumped.get("salary_min"), dumped.get("salary_max"))
     dumped.update({"salary_period": sal_meta["salary_period"], "salary_gross_net": sal_meta["gross_net"], "normalized_monthly_min": sal_meta["normalized_monthly_min"], "normalized_monthly_max": sal_meta["normalized_monthly_max"]})
 
@@ -669,15 +702,6 @@ def _serialize_job_row(
     dumped["missing_skills"] = missing_sk
     dumped["match_explanation"] = gate_expl
     dumped["gaps"] = gaps
-    trust_info = company_validator.compute_vacancy_trust_score(dumped)
-    dumped["trust_score"] = trust_info["trust_score"]
-    dumped["trust_badge"] = trust_info["trust_badge"]
-    dumped["is_ghosted"] = trust_info.get("is_ghosted", False)
-    dumped["is_stale_over_30d"] = trust_info.get("is_stale_over_30d", False)
-    dumped["ghost_job_flags"] = trust_info["ghost_job_flags"]
-    dumped["posting_age_days"] = trust_info["posting_age_days"]
-    dumped["verify_links"] = trust_info["verify_links"]
-    dumped["experience_level_band"] = classify_experience_level_band(dumped)
     dumped["recommendation_breakdown"] = {
         "overall_relevance_score": round(float(dumped.get("suitability_score") or 0.0), 1),
         "score_disclaimer": "Heuristic profile-to-vacancy fit score (not a hiring probability).",
@@ -685,13 +709,13 @@ def _serialize_job_row(
         "matched_skills": matched_sk,
         "missing_skills": missing_sk,
         "experience_compatibility": "Unknown experience requirement" if dumped.get("experience_min_years") is None else f"Requires ~{dumped.get('experience_min_years'):g}+ yr(s)",
-        "location_compatibility": geo_info.get("contract_mode") or dumped.get("remote_type") or "UNKNOWN",
+        "location_compatibility": dumped.get("contract_mode") or dumped.get("remote_type") or "UNKNOWN",
         "language_compatibility": ", ".join(dumped.get("language_requirements") or []) or "Not specified",
-        "eligibility_restrictions": geo_info.get("eligibility_note") or "",
+        "eligibility_restrictions": dumped.get("eligibility_note") or "",
         "why_recommended": dumped.get("match_rationale") or "",
         "matching_confidence": "high" if desc_len >= 200 else ("medium" if desc_len >= 60 else "low"),
     }
-    return dumped
+
 
 
 def _maybe_rescore_first_time(session: Session, uid: int, owner: Optional[str]) -> bool:
@@ -732,8 +756,8 @@ def _serialize_and_filter_rows(
     )
     active_list: List[Dict[str, Any]] = []
     for e in raw_rows:
-        d = _serialize_job_row(e, use_um, parsed_skills)
-        if filters.geo_eligible_only and not d.get("georgia_eligible"):
+        d = _serialize_job_row(e, use_um, parsed_skills, defer_details=True)
+        if not passes_policy(d, vars(filters)):
             continue
         if filters.include_filtered:
             if is_vacancy_deadline_expired(d.get("deadline_text"), d.get("description_raw")):
@@ -783,13 +807,9 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
         if base_conds:
             stmt = stmt.where(*base_conds)
 
-        # Portal-scoped queries cannot contain cross-portal duplicates. Push paging into
-        # SQL there; broad queries retain full-set clustering to preserve exact totals.
+        # Even anonymous results require Python ghost and deadline checks before counting.
         portal_isolated = bool(filters.portal and filters.portal.upper() != "ALL")
-        sql_paged = portal_isolated and not filters.experience_level and not filters.geo_eligible_only and not filters.include_filtered and not use_um
-        if sql_paged:
-            stmt = stmt.order_by(*order_clauses).offset((filters.page - 1) * filters.limit).limit(filters.limit)
-        raw_rows = session.exec(stmt.order_by(*order_clauses) if not portal_isolated else stmt).all()
+        raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
         if use_um and not raw_rows and not filters.only_saved and uid is not None and _maybe_rescore_first_time(session, uid, owner):
             raw_rows = session.exec(stmt.order_by(*order_clauses)).all()
 
@@ -839,9 +859,10 @@ def query_jobs_paginated(filters: JobFilters, current_user: User, is_profile_rea
 
         total = len(filtered_items)
         offset = (filters.page - 1) * filters.limit
-        paginated_items = filtered_items if sql_paged else filtered_items[offset : offset + filters.limit]
-        if sql_paged:
-            total = session.exec(select(func.count()).select_from(JobPosting).where(*base_conds)).one()
+        paginated_items = filtered_items[offset : offset + filters.limit]
+        matches = {row.id: match for row, match in raw_rows} if use_um else {}
+        for item in paginated_items:
+            _add_page_details(item, matches.get(item["id"]), parsed_skills)
 
         return {
             "items": paginated_items,

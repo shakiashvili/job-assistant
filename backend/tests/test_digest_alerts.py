@@ -43,7 +43,7 @@ def test_digest_yesterday_only_dedupe_and_failed_delivery_not_logged(monkeypatch
     """
     Verifies:
     1. Yesterday reminders ONLY include exact (today - 1 day) entries — never 2+ day old logs.
-    2. Triple dedupe skips jobs matching already-sent ID, normalized URL, OR normalized (company, title).
+    2. Only an ID or canonical URL can suppress another vacancy.
     3. Failed channel delivery NEVER writes DigestDeliveryLog rows.
     4. Rich EN + KA Telegram HTML and Email HTML format cleanly and escape unsafe chars.
     """
@@ -170,7 +170,7 @@ def test_digest_yesterday_only_dedupe_and_failed_delivery_not_logged(monkeypatch
     new_ids = {m["job_id"] for m in all_matches}
     assert fresh_id in new_ids
     assert yday_id not in new_ids
-    assert dupe_id not in new_ids  # deduped by (company, title)
+    assert dupe_id in new_ids  # Same title, separate requisition.
     assert old_id not in new_ids
 
     # Yesterday reminders MUST ONLY contain yesterday's job (NOT 3-days-ago job!)

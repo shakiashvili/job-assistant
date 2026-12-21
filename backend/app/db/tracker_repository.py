@@ -2,7 +2,6 @@ import csv
 import io
 import json
 import logging
-import re
 import uuid
 from typing import List, Optional, Dict
 from sqlmodel import Session, select, delete
@@ -251,10 +250,11 @@ class TrackerRepository:
         with Session(engine) as session:
             self._reconcile_orphaned_trackers(session, user_id)
             canon_url = self._canonical_url_key(clean_url)
-            canon_cr = self._canonical_company_role_key(clean_company, clean_title)
-            existing_tracker = self._find_active_tracker_duplicate(session, user_id, canon_url, canon_cr)
+            existing_tracker = self._find_active_tracker_duplicate(session, user_id, canon_url)
             if existing_tracker:
                 prev_status = existing_tracker.status
+                if target_status == "APPLIED" and self._stage_rank(prev_status) > self._stage_rank(target_status):
+                    target_status = prev_status
                 existing_tracker.company_name = clean_company
                 existing_tracker.job_title = clean_title
                 existing_tracker.status = target_status
@@ -267,7 +267,7 @@ class TrackerRepository:
                 session.add(existing_tracker)
 
                 rec = session.get(ApplicationRecord, existing_tracker.id) if existing_tracker.id else None
-                if rec and rec.user_id == user_id:
+                if rec and rec.user_id == user_id and rec.job_posting_id == existing_tracker.job_posting_id:
                     rec.submission_status = target_status
                     rec.salary_offered = salary_offered or rec.salary_offered
                     if normalized_cv:
@@ -343,24 +343,8 @@ class TrackerRepository:
 
     @staticmethod
     def _canonical_url_key(url: Optional[str]) -> str:
-        raw = (url or "").strip().lower()
-        if not raw or "portal.local/" in raw:
-            return ""
-        raw = re.sub(r"^https?://(?:www\.)?", "", raw).rstrip("/")
-        # Normalize jobs.ge /ge/ vs /en/ variants of the same job ID
-        m_jge = re.search(r"jobs\.ge/(?:ge|en)/?\?.*?\bid=(\d+)", raw)
-        if m_jge:
-            return f"jobs.ge/id={m_jge.group(1)}"
-        return raw
-
-    @staticmethod
-    def _canonical_company_role_key(company: Optional[str], role: Optional[str]) -> str:
-        c = re.sub(r"\b(?:ltd|llc|jsc|inc|corp|gmbh|შპს|სს)\b", "", (company or "").lower())
-        c = re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", c).strip()
-        r = re.sub(r"[^a-z0-9\u10A0-\u10FF]+", " ", (role or "").lower()).strip()
-        if not c or not r or c in ("hiring company", "unknown", "company", "employer"):
-            return ""
-        return f"{c}||{r}"
+        from ..services.url_dedup import canonical_job_url_key
+        return canonical_job_url_key(url)
 
     @staticmethod
     def _stage_rank(status: Optional[str]) -> int:
@@ -381,7 +365,6 @@ class TrackerRepository:
         session: Session,
         user_id: int,
         canon_url: str,
-        canon_cr: str,
     ) -> Optional[ApplicationTracker]:
         rows = session.exec(
             select(ApplicationTracker)
@@ -394,8 +377,6 @@ class TrackerRepository:
         for row in rows:
             if canon_url and self._canonical_url_key(row.job_url) == canon_url:
                 return row
-            if canon_cr and self._canonical_company_role_key(row.company_name, row.job_title) == canon_cr:
-                return row
         return None
 
     @staticmethod
@@ -406,7 +387,7 @@ class TrackerRepository:
         """Resolves the matching per-user ApplicationTracker by primary key or (user_id, job_posting_id)."""
         if rec.id is not None:
             direct = session.get(ApplicationTracker, rec.id)
-            if direct and direct.user_id == rec.user_id and not direct.is_deleted:
+            if direct and direct.user_id == rec.user_id and direct.job_posting_id == rec.job_posting_id and not direct.is_deleted:
                 return direct
         if rec.user_id is not None and rec.job_posting_id is not None:
             return session.exec(
@@ -459,28 +440,23 @@ class TrackerRepository:
                 self._record_to_item(
                     rec,
                     job,
-                    (tracker_by_id.get(int(rec.id)) if rec.id is not None else None)
-                    or (tracker_by_job.get(int(rec.job_posting_id)) if rec.job_posting_id is not None else None),
+                    tracker_by_job.get(rec.job_posting_id) if rec.job_posting_id is not None
+                    else tracker_by_id.get(rec.id) if rec.id is not None else None,
                 )
                 for rec, job in pairs
             ]
 
-        # Deduplicate Kanban board cards by canonical URL or normalized (company, role), keeping highest-stage card
+        # Deduplicate Kanban board cards by canonical URL, keeping highest-stage card
         deduped: List[ApplicationItem] = []
         by_key: Dict[str, int] = {}
         for item in items:
             u_key = self._canonical_url_key(item.url)
-            cr_key = self._canonical_company_role_key(item.company, item.role)
             existing_idx = by_key.get(f"u:{u_key}") if u_key else None
-            if existing_idx is None and cr_key:
-                existing_idx = by_key.get(f"cr:{cr_key}")
             if existing_idx is None:
                 idx = len(deduped)
                 deduped.append(item)
                 if u_key:
                     by_key[f"u:{u_key}"] = idx
-                if cr_key:
-                    by_key[f"cr:{cr_key}"] = idx
             else:
                 prev = deduped[existing_idx]
                 if self._stage_rank(item.status) > self._stage_rank(prev.status):
@@ -515,13 +491,14 @@ class TrackerRepository:
             url = item_in.url or f"https://portal.local/{uuid.uuid4().hex[:8]}"
             db_status = UI_TO_DB_STATUS.get(item_in.status or "Saved", item_in.status or "STAGED")
 
-            # Prevent duplicate Kanban cards for the same user + same canonical URL or (company, role)
+            # Prevent duplicate Kanban cards for the same user + same canonical URL
             if user_id is not None:
                 canon_url = self._canonical_url_key(url)
-                canon_cr = self._canonical_company_role_key(item_in.company, item_in.role)
-                dup_tracker = self._find_active_tracker_duplicate(session, user_id, canon_url, canon_cr)
+                dup_tracker = self._find_active_tracker_duplicate(session, user_id, canon_url)
                 if dup_tracker is not None:
                     dup_rec = session.get(ApplicationRecord, dup_tracker.id) if dup_tracker.id else None
+                    if dup_rec and (dup_rec.user_id != user_id or dup_rec.job_posting_id != dup_tracker.job_posting_id):
+                        dup_rec = None
                     if dup_rec is None and dup_tracker.job_posting_id is not None:
                         dup_rec = session.exec(
                             select(ApplicationRecord).where(

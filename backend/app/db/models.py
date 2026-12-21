@@ -162,6 +162,7 @@ class JobPosting(SQLModel, table=True):
         UniqueConstraint("portal", "external_id", name="uq_portal_external_id"),
         Index("ix_job_postings_user_status_score", "user_id", "status", "suitability_score"),
         Index("ix_job_postings_portal_status_score", "portal", "status", "suitability_score"),
+        Index("ix_discovery_score_page", "portal", "suitability_score", "id"),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -172,9 +173,10 @@ class JobPosting(SQLModel, table=True):
     company: str = Field(index=True)
     url: str = Field(unique=True, index=True)
     market: str = Field(default="GLOBAL_REMOTE", index=True)
-    is_remote: bool = Field(default=True)
-    remote_type: str = Field(default="REMOTE")  # REMOTE, HYBRID, ONSITE
-    employment_type: str = Field(default="FULL_TIME")  # FULL_TIME, CONTRACT_B2B, INTERNSHIP, PART_TIME
+    is_remote: bool = Field(default=False)
+    source_evidence: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
+    remote_type: str = Field(default="UNKNOWN")  # REMOTE, HYBRID, ONSITE
+    employment_type: str = Field(default="UNKNOWN")  # FULL_TIME, CONTRACT_B2B, INTERNSHIP, PART_TIME
     experience_min_years: Optional[float] = Field(default=None)
     seniority_level: Optional[str] = Field(default=None)
     country: Optional[str] = Field(default=None)
@@ -273,7 +275,7 @@ class ApplicationTracker(SQLModel, table=True):
     calendar_event_id: Optional[str] = Field(default=None)
     prep_calendar_event_id: Optional[str] = Field(default=None)
     rejection_stage: Optional[str] = Field(default=None)
-    rejection_reason: Optional[str] = Field(default=None)
+    rejection_reason: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
     offer_details: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
     cover_letter_text: Optional[str] = None
     jd_snapshot: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
@@ -342,7 +344,7 @@ class InterviewRound(SQLModel, table=True):
     technical_glossary: Optional[List[Dict[str, Any]]] = Field(default_factory=list, sa_column=Column(JSON))
     follow_up_questions: Optional[List[str]] = Field(default_factory=list, sa_column=Column(JSON))
     candidate_notes: Optional[str] = None
-    reflection_notes: Optional[str] = None
+    reflection_notes: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
     status: str = Field(default="SCHEDULED")  # SCHEDULED, COMPLETED, CANCELLED
 
     application: Optional[ApplicationTracker] = Relationship(back_populates="interviews")
@@ -658,3 +660,34 @@ def _cascade_delete_job_posting_children(mapper, connection, target: JobPosting)
         connection.execute(ApplicationTracker.__table__.delete().where(ApplicationTracker.job_posting_id == target.id))
 
 
+
+class EmployerBoard(SQLModel, table=True):
+    __tablename__ = "employer_boards"
+    __table_args__ = (
+        UniqueConstraint("user_id", "provider", "slug", name="uq_board_owner"),
+        Index("ix_board_due", "paused", "next_scan"),
+    )
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", ondelete="CASCADE")
+    provider: str
+    slug: str
+    label: str
+    paused: bool = False
+    status: str = "pending"
+    next_scan: int = 0
+    last_checked: int = 0
+    last_success: int = 0
+    found: int = 0
+    matched: int = 0
+    cursor: int = 0
+    scan_state: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
+    lease: str = ""
+    lease_until: int = 0
+
+
+class DeliveryClaim(SQLModel, table=True):
+    __tablename__ = "delivery_claims"
+    key: str = Field(primary_key=True)
+    owner: str
+    state: str
+    expires: int = Field(index=True)

@@ -1,5 +1,6 @@
 """Daily deduplicated job digest alerts over Email (HTML + Plain) and Telegram Bot API (HTML)."""
 
+from collections.abc import Iterable, Iterator
 import html as _html
 import logging
 import os
@@ -29,14 +30,15 @@ from .job_query_service import (
     POST_DISCOVERED_MATCH_STATUSES,
     PRE_APPLIED_TRACKER_STATUSES,
     matches_experience_level_filter,
+    experience_decision,
+    passes_policy,
 )
 from .link_validator import is_vacancy_deadline_expired
 from .matcher_service import matcher_service, skills_match_token
 from .matching.gates import build_vacancy_gaps, run_gate_pipeline
-from .scrapers.base_scraper import classify_georgia_b2b_suitability
+from .scrapers.base_scraper import posting_policy
 from .telegram_service import escape_telegram_html, telegram_service
 from .url_dedup import (
-    canonical_company_title_key as _norm_company_title_key,
     canonical_job_url_key as _norm_url,
 )
 
@@ -109,7 +111,13 @@ def _job_matches_saved_filter(
         exp_lvl,
     ):
         return False
-    return not (filters.get("b2b_only") and not job.is_remote)
+    mode = str(filters.get("remote_type") or "ALL").strip().upper()
+    if mode != "ALL" and (job.remote_type != mode or (mode == "REMOTE" and not job.is_remote)):
+        return False
+    data = job.model_dump()
+    policy = posting_policy(data)
+    policy["needs_review"] |= experience_decision(data)["experience_conflict"]
+    return passes_policy(policy, filters)
 
 
 def _extract_skill_gaps(
@@ -197,11 +205,13 @@ def _compute_language_fit(req_langs: List[str], spoken_langs: Optional[List[str]
 
 
 def _compute_work_mode_location(job: JobPosting, geo_info: Dict[str, Any], lang: str = "en") -> str:
-    mode = "Remote" if job.is_remote else (str(job.remote_type or "ONSITE").title())
+    mode = (job.remote_type or "UNKNOWN").title()
     if lang == "ka":
         mode = {"Remote": "დისტანციური", "Hybrid": "ჰიბრიდული", "Onsite": "ოფისი"}.get(mode, mode)
-    if geo_info.get("contract_mode") == "REMOTE_B2B" and geo_info.get("georgia_eligible"):
-        return f"{mode} · {'Georgia B2B (1%)' if lang == 'en' else 'დისტანციური B2B (საქართველოდან)'}"
+    if geo_info.get("reason_codes"):
+        return f"{mode} · {geo_info['eligibility_note']}"
+    if geo_info.get("b2b_ready") and geo_info.get("georgia_eligible"):
+        return f"{mode} · {'Remote B2B' if lang == 'en' else 'დისტანციური B2B (საქართველოდან)'}"
     loc = ", ".join(p for p in (job.city, job.country) if p) or ("თბილისი / საქართველო" if str(job.market or "").startswith("GE") and lang == "ka" else str(job.market or "Global"))
     return f"{loc} · {mode}"
 
@@ -253,14 +263,10 @@ def _serialize_digest_job(
         if parsed_profile
         else []
     )
-    geo_info = classify_georgia_b2b_suitability(
-        title=str(job.title or ""),
-        description=str(job.description_raw or ""),
-        location_text=str(job.market or ""),
-        portal=str(job.portal or ""),
-        market=str(job.market or ""),
-        salary_currency=job.salary_currency,
-    )
+    data = job.model_dump()
+    geo_info = posting_policy(data)
+    experience = experience_decision(data)
+    geo_info["needs_review"] |= experience["experience_conflict"]
     cand_years = parsed_profile.get("years_experience") if parsed_profile else None
     spoken_langs = list(parsed_profile.get("spoken_languages") or []) if parsed_profile else None
     gaps = build_vacancy_gaps(
@@ -271,7 +277,7 @@ def _serialize_digest_job(
         language_requirements=list(job.language_requirements or []),
         spoken_languages=spoken_langs,
         eligibility_note=str(geo_info.get("eligibility_note") or ""),
-        georgia_eligible=geo_info.get("georgia_eligible"),
+        georgia_eligible=False if geo_info.get("contract_mode") == "REGION_LOCKED" else None,
         match_tier=tier,
     )
     total_sk = len(matched) + len(missing)
@@ -281,6 +287,8 @@ def _serialize_digest_job(
     tailor_url = f"{fe_base}/?tab=cv&job_id={job.id}" if job.id is not None else fe_base
 
     return {
+        **geo_info,
+        **experience,
         "job_id": job.id,
         "title": job.title,
         "company": job.company,
@@ -369,9 +377,9 @@ def _load_previously_sent_and_yesterday(
     progressed_ids: Set[int],
     progressed_urls: Set[str],
     channel: Optional[str] = None,
-) -> Tuple[Set[int], Set[str], Set[Tuple[str, str]], List[Dict[str, Any]]]:
+) -> Tuple[Set[int], Set[str], List[Dict[str, Any]]]:
     """
-    Returns (sent_job_ids, sent_urls, sent_company_title_keys, exact_yesterday_reminders).
+    Returns (sent_job_ids, sent_urls, exact_yesterday_reminders).
     STRICT: Only vacancies delivered literally yesterday (today - 1 day) appear in yesterday_reminders.
     Jobs sent 2+ days ago are NEVER included in yesterday_reminders.
     Channel-scoped: When channel is passed (e.g. 'email' or 'telegram'), only logs delivered to that channel
@@ -391,7 +399,6 @@ def _load_previously_sent_and_yesterday(
         int(lg.job_posting_id) for lg in matching_logs if lg.job_posting_id is not None
     }
     sent_urls: Set[str] = set()
-    sent_ct_keys: Set[Tuple[str, str]] = set()
     if sent_job_ids:
         sent_jobs = session.exec(
             select(JobPosting).where(col(JobPosting.id).in_(list(sent_job_ids)))
@@ -400,9 +407,6 @@ def _load_previously_sent_and_yesterday(
             u = _norm_url(sj.url)
             if u:
                 sent_urls.add(u)
-            ct = _norm_company_title_key(sj.company, sj.title)
-            if ct:
-                sent_ct_keys.add(ct)
 
     # Exact calendar date for yesterday (NEVER fall back to 2+ days ago!)
     try:
@@ -417,11 +421,11 @@ def _load_previously_sent_and_yesterday(
         if lg.digest_date == yesterday_date and lg.job_posting_id is not None
     ]
     if not yest_job_ids:
-        return sent_job_ids, sent_urls, sent_ct_keys, []
+        return sent_job_ids, sent_urls, []
 
     pending_ids = [jid for jid in dict.fromkeys(yest_job_ids) if jid not in progressed_ids][:10]
     if not pending_ids:
-        return sent_job_ids, sent_urls, sent_ct_keys, []
+        return sent_job_ids, sent_urls, []
 
     yest_rows = session.exec(
         select(JobPosting, UserJobMatch)
@@ -453,29 +457,24 @@ def _load_previously_sent_and_yesterday(
         if not _is_progressed(jp, progressed_ids, progressed_urls)
         and not is_vacancy_deadline_expired(jp.deadline_text, jp.description_raw)
     ][:5]
-    return sent_job_ids, sent_urls, sent_ct_keys, reminders
+    return sent_job_ids, sent_urls, reminders
 
 
 def _is_already_sent_duplicate(
     job: JobPosting,
     sent_job_ids: Set[int],
     sent_urls: Set[str],
-    sent_ct_keys: Set[Tuple[str, str]],
 ) -> bool:
     if job.id is not None and int(job.id) in sent_job_ids:
         return True
     u = _norm_url(job.url)
-    if u and u in sent_urls:
-        return True
-    ct = _norm_company_title_key(job.company, job.title)
-    return bool(ct and ct in sent_ct_keys)
+    return bool(u and u in sent_urls)
 
 
 def _group_all_vacancies(
-    rows: List[Tuple[JobPosting, UserJobMatch]],
+    rows: Iterable[Tuple[JobPosting, UserJobMatch]],
     sent_job_ids: Set[int],
     sent_urls: Set[str],
-    sent_ct_keys: Set[Tuple[str, str]],
     floor: float,
     limit_per_group: int,
     cand_skills: List[str],
@@ -487,13 +486,15 @@ def _group_all_vacancies(
     by_tier: Dict[str, List[Dict[str, Any]]] = {"DIRECT": [], "ADJACENT": [], "PUBLIC_INTERNSHIP": []}
     new_job_ids: List[int] = []
     seen_urls: Set[str] = set(sent_urls)
-    seen_cts: Set[Tuple[str, str]] = set(sent_ct_keys)
     tier_labels = _TIER_LABELS_KA if lang == "ka" else _TIER_LABELS_EN
 
     for job, u_match in rows:
-        if job.id is None or _is_already_sent_duplicate(job, sent_job_ids, seen_urls, seen_cts):
+        if job.id is None or _is_already_sent_duplicate(job, sent_job_ids, seen_urls):
             continue
         if float(u_match.suitability_score or 0.0) < floor:
+            continue
+        tier = u_match.match_tier or ("PUBLIC_INTERNSHIP" if job.portal == "hr.gov.ge" else "DIRECT")
+        if len(by_tier.get(tier, by_tier["DIRECT"])) >= limit_per_group:
             continue
         item = _serialize_digest_job(job, u_match, cand_skills, cand_blob, parsed_profile, lang=lang)
         tier_key = item["tier"] if item["tier"] in by_tier else "DIRECT"
@@ -503,9 +504,8 @@ def _group_all_vacancies(
             u = _norm_url(job.url)
             if u:
                 seen_urls.add(u)
-            ct = _norm_company_title_key(job.company, job.title)
-            if ct:
-                seen_cts.add(ct)
+            if all(len(group) >= limit_per_group for group in by_tier.values()):
+                break
 
     groups: List[Dict[str, Any]] = []
     total = 0
@@ -524,10 +524,9 @@ def _group_all_vacancies(
 def _group_saved_searches(
     session: Session,
     searches: List[SavedSearch],
-    rows: List[Tuple[JobPosting, UserJobMatch]],
+    rows: Iterable[Tuple[JobPosting, UserJobMatch]],
     sent_job_ids: Set[int],
     sent_urls: Set[str],
-    sent_ct_keys: Set[Tuple[str, str]],
     floor: float,
     limit_per_search: int,
     cand_skills: List[str],
@@ -538,27 +537,24 @@ def _group_saved_searches(
     groups: List[Dict[str, Any]] = []
     seen_in_digest: Set[int] = set()
     seen_urls: Set[str] = set(sent_urls)
-    seen_cts: Set[Tuple[str, str]] = set(sent_ct_keys)
     new_job_ids: List[int] = []
     total = 0
-    for s_row in searches:
-        filters = dict(s_row.filters or {})
-        matched_jobs: List[Dict[str, Any]] = []
-        for job, u_match in rows:
-            if job.id is None or job.id in seen_in_digest or _is_already_sent_duplicate(job, sent_job_ids, seen_urls, seen_cts):
+    buckets: List[List[Dict[str, Any]]] = [[] for _ in searches]
+    for job, u_match in rows:
+        if job.id is None or job.id in seen_in_digest or _is_already_sent_duplicate(job, sent_job_ids, seen_urls):
+            continue
+        for s_row, matched_jobs in zip(searches, buckets, strict=True):
+            if len(matched_jobs) >= limit_per_search:
                 continue
-            if _job_matches_saved_filter(job, u_match, filters, floor):
+            if _job_matches_saved_filter(job, u_match, dict(s_row.filters or {}), floor):
                 matched_jobs.append(_serialize_digest_job(job, u_match, cand_skills, cand_blob, parsed_profile, lang=lang))
-                seen_in_digest.add(int(job.id))
-                new_job_ids.append(int(job.id))
-                u = _norm_url(job.url)
-                if u:
-                    seen_urls.add(u)
-                ct = _norm_company_title_key(job.company, job.title)
-                if ct:
-                    seen_cts.add(ct)
-                if len(matched_jobs) >= limit_per_search:
-                    break
+                seen_in_digest.add(job.id)
+                new_job_ids.append(job.id)
+                seen_urls.add(_norm_url(job.url))
+                break
+        if all(len(bucket) >= limit_per_search for bucket in buckets):
+            break
+    for s_row, matched_jobs in zip(searches, buckets, strict=True):
         if matched_jobs:
             total += len(matched_jobs)
             groups.append({"search_id": s_row.id, "search_name": s_row.name, "matches": matched_jobs})
@@ -580,7 +576,7 @@ def collect_saved_search_digest(
     channel: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Collects ONLY fresh (never previously sent by ID, URL, or company+title) vacancies,
+    Collects ONLY fresh (never previously sent by ID or canonical URL) vacancies,
     computes deep Match % / Gap % / skill ratio / experience & language fit, and attaches strict yesterday-only reminders.
     """
     init_db()
@@ -596,78 +592,79 @@ def collect_saved_search_digest(
                 select(SavedSearch).where(
                     col(SavedSearch.user_id) == user_id,
                     col(SavedSearch.notify_on_new) == True,
-                )
+                ).order_by(col(SavedSearch.id))
             ).all()
         )
         progressed_ids, progressed_urls = _load_progressed_applications(session, user_id)
-        sent_job_ids, sent_urls, sent_ct_keys, yesterday_reminders = _load_previously_sent_and_yesterday(
+        sent_job_ids, sent_urls, yesterday_reminders = _load_previously_sent_and_yesterday(
             session, user_id, today_date, progressed_ids, progressed_urls, channel=channel
         )
 
-        raw_rows = list(
-            session.exec(
-                select(JobPosting, UserJobMatch)
-                .join(
-                    UserJobMatch,
-                    and_(
-                        col(UserJobMatch.job_posting_id) == col(JobPosting.id),
-                        col(UserJobMatch.user_id) == user_id,
-                    ),
-                )
-                .where(
-                    col(JobPosting.is_expired) == False,
-                    col(UserJobMatch.status) != "FILTERED_OUT",
-                    col(UserJobMatch.status).not_in(POST_DISCOVERED_MATCH_STATUSES),
-                    col(UserJobMatch.is_ignored) == False,
-                )
-                .order_by(col(UserJobMatch.suitability_score).desc(), col(JobPosting.scraped_at).desc())
-                .limit(250)
-            ).all()
+        raw_rows = session.exec(
+            select(JobPosting, UserJobMatch)
+            .join(
+                UserJobMatch,
+                and_(
+                    col(UserJobMatch.job_posting_id) == col(JobPosting.id),
+                    col(UserJobMatch.user_id) == user_id,
+                ),
+            )
+            .where(
+                col(JobPosting.is_expired) == False,
+                col(UserJobMatch.status) != "FILTERED_OUT",
+                col(UserJobMatch.status).not_in(POST_DISCOVERED_MATCH_STATUSES),
+                col(UserJobMatch.is_ignored) == False,
+            )
+            .order_by(col(UserJobMatch.suitability_score).desc(), col(JobPosting.scraped_at).desc(), col(JobPosting.id).desc())
+            .execution_options(yield_per=100)
         )
         effective_age_cap = min(max(1, max_age_days), MAX_ACTIVE_JOB_AGE_DAYS)
         stale_cutoff = datetime.now(UTC) - timedelta(days=effective_age_cap)
-        rows: List[Tuple[JobPosting, UserJobMatch]] = []
-        for jp, um in raw_rows:
-            if _is_progressed(jp, progressed_ids, progressed_urls):
-                continue
-            if is_vacancy_deadline_expired(jp.deadline_text, jp.description_raw):
-                continue
-            ref_dt = jp.published_at or jp.scraped_at
-            if fresh_only and ref_dt is not None:
-                p_dt = ref_dt if ref_dt.tzinfo else ref_dt.replace(tzinfo=UTC)
-                if p_dt < stale_cutoff:
-                    continue
-            trust_check = company_validator.compute_vacancy_trust_score(
-                {
-                    "company": jp.company,
-                    "title": jp.title,
-                    "description_raw": jp.description_raw,
-                    "portal": jp.portal,
-                    "market": jp.market,
-                    "target_email": jp.target_email,
-                    "published_at": jp.published_at,
-                    "scraped_at": jp.scraped_at,
-                    "salary_min": jp.salary_min,
-                    "salary_max": jp.salary_max,
-                }
-            )
-            if trust_check.get("is_ghosted") or trust_check.get("trust_badge") == "GHOST_RISK":
-                continue
-            rows.append((jp, um))
 
+        def candidates() -> Iterator[Tuple[JobPosting, UserJobMatch]]:
+            for jp, um in raw_rows:
+                if _is_progressed(jp, progressed_ids, progressed_urls):
+                    continue
+                if is_vacancy_deadline_expired(jp.deadline_text, jp.description_raw):
+                    continue
+                ref_dt = jp.published_at or jp.scraped_at
+                if fresh_only and ref_dt is not None:
+                    p_dt = ref_dt if ref_dt.tzinfo else ref_dt.replace(tzinfo=UTC)
+                    if p_dt < stale_cutoff:
+                        continue
+                trust_check = company_validator.compute_vacancy_trust_score(
+                    {
+                        "company": jp.company,
+                        "title": jp.title,
+                        "description_raw": jp.description_raw,
+                        "portal": jp.portal,
+                        "market": jp.market,
+                        "target_email": jp.target_email,
+                        "published_at": jp.published_at,
+                        "scraped_at": jp.scraped_at,
+                        "salary_min": jp.salary_min,
+                        "salary_max": jp.salary_max,
+                    }
+                )
+                if trust_check.get("is_ghosted") or trust_check.get("trust_badge") == "GHOST_RISK":
+                    continue
+                yield jp, um
+
+        rows = candidates()
         if include_all_vacancies:
             groups, total_matches, new_job_ids = _group_all_vacancies(
-                rows, sent_job_ids, sent_urls, sent_ct_keys, floor, limit_per_search, cand_skills, cand_blob, parsed_profile, lang=lang
+                rows, sent_job_ids, sent_urls, floor, limit_per_search, cand_skills, cand_blob, parsed_profile, lang=lang
             )
             mode = "all_vacancies"
         elif searches:
             groups, total_matches, new_job_ids = _group_saved_searches(
-                session, searches, rows, sent_job_ids, sent_urls, sent_ct_keys, floor, limit_per_search, cand_skills, cand_blob, parsed_profile, lang=lang
+                session, searches, rows, sent_job_ids, sent_urls, floor, limit_per_search, cand_skills, cand_blob, parsed_profile, lang=lang
             )
             mode = "saved_searches"
         else:
             groups, total_matches, new_job_ids = [], 0, []
             mode = "no_saved_search"
+        raw_rows.close()
         session.commit()
 
     all_items = [m for grp in groups for m in grp["matches"]]
@@ -1001,7 +998,9 @@ def get_user_digest_status(user_id: int) -> Dict[str, Any]:
         )
     sent_jobs = len({lg.job_posting_id for lg in logs if lg.job_posting_id is not None})
     last_date = logs[0].digest_date if logs else None
+    from .delivery_claims import history
     return {
+        "deliveries": history(user_id),
         "enabled": enabled,
         "schedule_time": f"{hour:02d}:{minute:02d}",
         "timezone": tz_name,
@@ -1011,7 +1010,7 @@ def get_user_digest_status(user_id: int) -> Dict[str, Any]:
         "telegram_default_chat_id_set": bool((os.getenv("TELEGRAM_DEFAULT_CHAT_ID") or "").strip()),
         "user_telegram_chat_id": (user.telegram_chat_id if user else None) or "",
         "digest_min_score": float(user.digest_min_score) if user and user.digest_min_score is not None else 55.0,
-        "digest_channels": (user.digest_channels if user and user.digest_channels else "in_app,email,telegram"),
+        "digest_channels": (user.digest_channels if user else "in_app,email,telegram"),
         "digest_language": (user.digest_language if user and user.digest_language else "en"),
     }
 
@@ -1038,7 +1037,7 @@ def dispatch_saved_search_digest(
 
     lang = "ka" if str(language or getattr(user, "digest_language", None) or getattr(user, "preferred_language", None) or "en").lower().startswith("ka") else "en"
     eff_min_score = min_score if min_score is not None else float(getattr(user, "digest_min_score", 55.0) or 55.0)
-    default_channels = [c.strip().lower() for c in str(getattr(user, "digest_channels", "in_app,email,telegram") or "in_app,email,telegram").split(",") if c.strip()]
+    default_channels = [c.strip().lower() for c in str(getattr(user, "digest_channels", "in_app,email,telegram") or "").split(",") if c.strip()]
     active_channels = [c.lower() for c in (channels if channels is not None else default_channels)]
     target_channel_for_scope = active_channels[0] if len(active_channels) == 1 else None
 

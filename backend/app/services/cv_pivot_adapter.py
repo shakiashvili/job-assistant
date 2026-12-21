@@ -1,6 +1,7 @@
 """Domain-adaptive & Education-first CV tailoring helper for cross-domain pivots and public-sector internships."""
 
 import re
+from .domain_taxonomy import education_text
 from typing import Any, Dict, List, Optional, Tuple
 from .domain_taxonomy import QA_TECH_NOISE_SKILLS, detect_domain_from_text, normalize_domain_key
 from .georgian_utils import localize_degree_ka, localize_skill_ka
@@ -161,10 +162,15 @@ def detect_vacancy_target_domain(
     title_low = (job_title or "").lower()
     text_low = f"{job_title} {(description or '')[:800]}".lower()
 
+    # A role such as QA Analyst should follow its discipline before a generic analyst rule.
+    if re.search(r"\b(?:qa|sdet|quality assurance|software test(?:er|ing)?)\b", title_low):
+        return "qa_tech"
+    if re.search(r"\b(?:help ?desk|it support|technical support|service desk)\b", title_low):
+        return "technical_support"
     # Check finance/accounting FIRST so "Financial Analyst" routes to finance_accounting rather than data_analytics
     if any(w in title_low for w in ("ფინანს", "ბუღალტ", "აუდიტ", "financial", "finance", "accountant", "accounting", "audit")):
         return "finance_accounting"
-    if any(w in title_low for w in ("ანალიტიკ", "analyst", "analytics", "data", "სტატისტიკ", "ეკონომიკ", "კვლევ", "bi ")):
+    if any(w in title_low for w in ("ანალიტიკ", "analyst", "analytics", "data analyst", "data science", "სტატისტიკ", "ეკონომიკ", "კვლევ", "bi ")):
         return "data_analytics"
 
     detected = detect_domain_from_text(text_low, fallback_industry="")
@@ -179,13 +185,7 @@ def _extract_academic_skills_from_education(education: List[Dict[str, Any]]) -> 
     """Extracts verified academic competencies explicitly written in the candidate's own education records (EN + KA)."""
     if not education:
         return []
-    blob = " ".join(
-        f"{e.get('degree', '')} {e.get('faculty', '')} {e.get('field_of_study', '')} "
-        f"{e.get('focus', '')} {e.get('thesis_topic', '')} "
-        f"{' '.join(str(m) for m in (e.get('modules') or e.get('coursework') or e.get('relevant_subjects') or []))}"
-        for e in education
-        if isinstance(e, dict)
-    ).lower()
+    blob = " ".join(education_text(e) for e in education if isinstance(e, dict)).lower()
     found: List[str] = []
     for kw, label in _EDU_COMPETENCY_EXTRACTORS:
         if kw in blob and label not in found:

@@ -333,7 +333,7 @@ class ProfileRepository:
                         .where(CandidateProfile.user_id == resolved_uid)
                         .order_by(CandidateProfile.updated_at.desc())
                     ).first()
-                    if prof_by_uid and (prof_by_uid.full_name or prof_by_uid.raw_markdown):
+                    if prof_by_uid is not None:
                         return prof_by_uid
 
                 if target:
@@ -343,7 +343,7 @@ class ProfileRepository:
                             .where(CandidateProfile.email == target)
                             .order_by(CandidateProfile.updated_at.desc())
                         ).first()
-                        if prof_by_email and (prof_by_email.full_name or prof_by_email.raw_markdown):
+                        if prof_by_email and prof_by_email.user_id in (None, resolved_uid) and (prof_by_email.full_name or prof_by_email.raw_markdown):
                             if resolved_uid is not None and prof_by_email.user_id is None:
                                 prof_by_email.user_id = resolved_uid
                                 session.add(prof_by_email)
@@ -357,6 +357,8 @@ class ProfileRepository:
                         select(CandidateProfile).order_by(CandidateProfile.updated_at.desc()).limit(50)
                     ).all()
                     for prof in profiles:
+                        if prof.user_id is not None and prof.user_id != resolved_uid:
+                            continue
                         prof_owner = str((prof.parsed_skills or {}).get("owner_email") or "").strip().lower()
                         if prof_owner == target or str(prof.email or "").strip().lower() == target:
                             if prof.full_name or prof.raw_markdown:
@@ -729,7 +731,10 @@ class ProfileRepository:
     ) -> Dict[str, Any]:
         profile = self.get_profile_record(owner_email=owner_email, user_id=user_id)
         raw_vault = dict((profile.parsed_skills or {}).get("ground_truth_vault") or {})
-        return self._normalize_vault(raw_vault, profile)
+        data = self._normalize_vault(raw_vault, profile)
+        if profile.id and profile.user_id:
+            data["_revision"] = profile.updated_at.replace(tzinfo=None).isoformat()
+        return data
 
     @staticmethod
     def ensure_user_draft_profile(
@@ -795,6 +800,7 @@ class ProfileRepository:
         user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         save_copy = dict(data)
+        expected = save_copy.pop("_revision", None)
         raw_md = save_copy.pop("skills_md_raw", None)
         save_copy.pop("parsed_skills_taxonomy", None)
 
@@ -844,6 +850,17 @@ class ProfileRepository:
                     )
                     session.add(profile)
                     session.flush()
+
+            if expected is not None and eff_uid:
+                from sqlmodel import col, update
+                if profile.updated_at.replace(tzinfo=None).isoformat() != expected:
+                    raise ProfileConflict()
+                result = session.exec(update(CandidateProfile).where(
+                    col(CandidateProfile.id) == profile.id,
+                    col(CandidateProfile.updated_at) == profile.updated_at,
+                ).values(updated_at=utc_now()))
+                if result.rowcount != 1:
+                    raise ProfileConflict()
 
             if raw_md is not None:
                 profile.raw_markdown = raw_md
@@ -1565,3 +1582,7 @@ class ProfileRepository:
 
 profile_repository = ProfileRepository()
 ground_truth_store = profile_repository
+
+
+class ProfileConflict(Exception):
+    """The vault changed after the editor was opened."""

@@ -3,6 +3,8 @@ import logging
 import re
 from typing import Dict, Any, List, Optional
 from urllib.parse import quote_plus
+from html import unescape
+from bs4 import BeautifulSoup
 from .base_scraper import (
     BasePortalScraper,
     evaluate_remote_and_language_gate,
@@ -24,7 +26,28 @@ def _with_remote_hint(loc_name: str, is_remote_flag: bool) -> str:
     return loc_name or ("Remote" if is_remote_flag else "Global")
 
 
-class GreenhouseScraper(BasePortalScraper):
+class WatchedATS(BasePortalScraper):
+    # Instances are private to one refresh. Shared default connectors do not use mutable counters.
+    watch = False
+    offset = 0
+    fetched = 0
+    next_offset = 0
+    previous_page = ""
+
+    def rows(self, payload: Any, envelope: bool = True) -> List[Dict[str, Any]]:
+        values = payload.get("jobs") if envelope and isinstance(payload, dict) else payload
+        if not isinstance(values, list) or any(not isinstance(v, dict) for v in values):
+            if self.watch:
+                raise ValueError("Invalid provider response")
+            return []
+        if self.watch:
+            self.fetched += len(values)
+            if values and not any(v.get("title") or v.get("text") for v in values):
+                raise ValueError("Job title missing")
+        return values
+
+
+class GreenhouseScraper(WatchedATS):
     """
     Scrapes public Greenhouse ATS job boards concurrently across ALL departments (Engineering, QA,
     Finance, Marketing, Sales, Operations, Legal, HR, Support) via official JSON API.
@@ -41,16 +64,15 @@ class GreenhouseScraper(BasePortalScraper):
     ) -> List[Dict[str, Any]]:
         api_url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true"
         data = await self.fetch_json(api_url, timeout=12.0)
-        if not isinstance(data, dict):
-            return []
         items: List[Dict[str, Any]] = []
-        for job in (data.get("jobs") or []):
+        for job in self.rows(data):
             title = str(job.get("title") or "").strip()
             if not title:
                 continue
-            loc_name = str((job.get("location") or {}).get("name") or "Remote").strip()
+            loc_name = str((job.get("location") or {}).get("name") or "").strip()
             depts = " ".join(str(d.get("name") or "") for d in (job.get("departments") or []) if isinstance(d, dict))
             content = str(job.get("content") or "").strip()
+            content = BeautifulSoup(unescape(content), "html.parser").get_text(" ", strip=True)
             abs_url = str(job.get("absolute_url") or "").strip()
             if kw_lower and not matches_domain_keywords(f"{title} {depts}", kw_lower[:16]):
                 continue
@@ -82,7 +104,7 @@ class GreenhouseScraper(BasePortalScraper):
                 "published_at": pub_dt,
                 "status": "DISCOVERED",
             })
-        return _sort_newest(items, cap=10)
+        return _sort_newest(items, cap=None if self.watch else 10)
 
     async def scrape(
         self,
@@ -103,7 +125,7 @@ class GreenhouseScraper(BasePortalScraper):
         return _sort_newest(merged, cap=30)
 
 
-class LeverScraper(BasePortalScraper):
+class LeverScraper(WatchedATS):
     """
     Scrapes public Lever ATS job postings concurrently across ALL departments via official JSON API.
     """
@@ -118,9 +140,24 @@ class LeverScraper(BasePortalScraper):
         candidate_languages: Optional[List[str]],
     ) -> List[Dict[str, Any]]:
         api_url = f"https://api.lever.co/v0/postings/{comp}?mode=json"
-        postings = await self.fetch_json(api_url, timeout=9.0)
-        if not isinstance(postings, list):
-            return []
+        postings = []
+        for page in range(3 if self.watch else 1):
+            skip = self.offset + page * 100
+            url = f"{api_url}&limit=100&skip={skip}" if self.watch else api_url
+            batch = self.rows(await self.fetch_json(url, timeout=9.0), envelope=False)
+            if self.watch and batch:
+                from hashlib import sha256
+                identities = [str(row.get("id") or row.get("hostedUrl") or "") for row in batch]
+                if all(identities):
+                    signature = sha256(repr(sorted(identities)).encode()).hexdigest()
+                    if signature == self.previous_page:
+                        raise ValueError("repeated_page")
+                    self.previous_page = signature
+            postings.extend(batch)
+            if not self.watch or len(batch) < 100:
+                break
+        else:
+            self.next_offset = skip + 100
         items: List[Dict[str, Any]] = []
         for post in postings:
             title = str(post.get("text") or "").strip()
@@ -129,7 +166,7 @@ class LeverScraper(BasePortalScraper):
             cats = post.get("categories") or {}
             dept_team = f"{cats.get('department') or ''} {cats.get('team') or ''}".strip()
             loc_name = _with_remote_hint(
-                str(cats.get("location") or post.get("workplaceType") or "Remote").strip(),
+                str(cats.get("location") or post.get("workplaceType") or "").strip(),
                 str(post.get("workplaceType") or "").lower() == "remote",
             )
             desc = str(post.get("descriptionPlain") or post.get("description") or "").strip()
@@ -163,7 +200,7 @@ class LeverScraper(BasePortalScraper):
                 "published_at": pub_dt,
                 "status": "DISCOVERED",
             })
-        return _sort_newest(items, cap=10)
+        return _sort_newest(items, cap=None if self.watch else 10)
 
     async def scrape(
         self,
@@ -184,7 +221,7 @@ class LeverScraper(BasePortalScraper):
         return _sort_newest(merged, cap=30)
 
 
-class AshbyScraper(BasePortalScraper):
+class AshbyScraper(WatchedATS):
     """Scrapes public Ashby ATS boards via official posting-api JSON endpoint."""
 
     portal_name = "ashbyhq.com"
@@ -195,10 +232,10 @@ class AshbyScraper(BasePortalScraper):
     ) -> List[Dict[str, Any]]:
         api_url = f"https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true"
         data = await self.fetch_json(api_url, timeout=9.0)
-        if not isinstance(data, dict):
-            return []
         items: List[Dict[str, Any]] = []
-        for job in data.get("jobs") or []:
+        for job in self.rows(data):
+            if job.get("isListed") is False:
+                continue
             title = str(job.get("title") or "").strip()
             if not title:
                 continue
@@ -232,7 +269,7 @@ class AshbyScraper(BasePortalScraper):
                 "published_at": pub_dt,
                 "status": "DISCOVERED",
             })
-        return _sort_newest(items, cap=10)
+        return _sort_newest(items, cap=None if self.watch else 10)
 
     async def scrape(
         self, allow_network: bool = True, boards: Optional[List[str]] = None,

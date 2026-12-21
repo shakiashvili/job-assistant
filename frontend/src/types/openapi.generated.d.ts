@@ -66,6 +66,9 @@ export type ApiEndpointPath =
   | '/api/b2b/proposal'
   | '/api/b2b/tax-calculator'
   | '/api/b2b/timezone-matrix'
+  | '/api/boards'
+  | '/api/boards/{key}'
+  | '/api/boards/{key}/refresh'
   | '/api/contacts'
   | '/api/contacts/generate-outreach'
   | '/api/contacts/{contact_id}'
@@ -75,6 +78,7 @@ export type ApiEndpointPath =
   | '/api/cv-versions/{version_id}/ai-optimize'
   | '/api/cv-versions/{version_id}/ats-check'
   | '/api/cv-versions/{version_id}/duplicate'
+  | '/api/cv-versions/{version_id}/letter-draft'
   | '/api/cv-versions/{version_id}/match-score'
   | '/api/extension/check-url'
   | '/api/extension/download-cv/{filename}'
@@ -85,11 +89,13 @@ export type ApiEndpointPath =
   | '/api/extension/upload-skills'
   | '/api/generate-answers'
   | '/api/ground-truth'
+  | '/api/ground-truth/regenerate'
   | '/api/health'
   | '/api/health/live'
   | '/api/health/ready'
   | '/api/jobs'
   | '/api/jobs/linkedin-boolean-queries'
+  | '/api/jobs/review-description'
   | '/api/jobs/saved'
   | '/api/jobs/scrape/async'
   | '/api/jobs/scrape/status/{task_id}'
@@ -100,6 +106,7 @@ export type ApiEndpointPath =
   | '/api/metrics'
   | '/api/notifications'
   | '/api/notifications/telegram/connect'
+  | '/api/notifications/telegram/link'
   | '/api/notifications/telegram/status'
   | '/api/notifications/telegram/test'
   | '/api/notifications/telegram/webhook'
@@ -126,6 +133,7 @@ export type ApiEndpointPath =
   | '/api/saved-searches'
   | '/api/saved-searches/digest-schedule'
   | '/api/saved-searches/digest-settings'
+  | '/api/saved-searches/reconcile'
   | '/api/saved-searches/send-digest'
   | '/api/saved-searches/send-digest/email'
   | '/api/saved-searches/send-digest/telegram'
@@ -332,6 +340,18 @@ export interface Blocker {
   candidate_status: string;
 }
 
+export interface BoardEdit {
+  agency?: boolean | null;
+  paused?: boolean | null;
+  label?: string | null;
+}
+
+export interface BoardInput {
+  provider?: string;
+  slug: string;
+  label?: string;
+}
+
 export interface Body_preview_profile_import_api_profile_import_preview_post {
   file: string;
 }
@@ -460,6 +480,12 @@ export interface CreateInterviewReflectionRequest {
   what_went_well?: string;
   what_to_improve?: string;
   follow_up_items?: string;
+}
+
+export interface DeliveryReview {
+  day: string;
+  channel: string;
+  received: boolean;
 }
 
 export interface DigestSettingsUpdateRequest {
@@ -726,6 +752,7 @@ export interface PrepareApplicationRequest {
 }
 
 export interface PrepareApplicationResponse {
+  eligibility?: Record<string, unknown>;
   status?: string;
   portal: string;
   job_title: string;
@@ -780,6 +807,7 @@ export interface PrepareInterviewRequest {
 }
 
 export interface ProfileImportApplyRequest {
+  revision?: string | null;
   filename?: string;
   extracted: Record<string, unknown>;
   section_modes?: Record<string, unknown>;
@@ -800,6 +828,11 @@ export interface RejectionFeedbackRequest {
   reason?: string;
   language?: string;
   push_gap_skills?: Array<string>;
+}
+
+export interface ReviewDescription {
+  title: string;
+  description: string;
 }
 
 export interface SalaryEstimateRequest {
@@ -872,6 +905,7 @@ export interface SendEmailRequest {
   recipient_email?: string | null;
   subject?: string | null;
   body_text?: string | null;
+  review_id?: string | null;
   mode?: string;
 }
 

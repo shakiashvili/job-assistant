@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 import logging
 import re
 from pathlib import Path
@@ -17,6 +18,7 @@ from ..db.models import (
     User,
     ApplicationTracker,
     ApplicationRecord,
+    CVVersion,
     ApplicationEvent,
     JobPosting,
     InterviewRound,
@@ -39,7 +41,8 @@ class SendEmailRequest(BaseModel):
     recipient_email: Optional[str] = None
     subject: Optional[str] = None
     body_text: Optional[str] = None
-    mode: str = Field(default="draft", description="'draft' (saves to Gmail) or 'send' (dispatches immediately)")
+    review_id: Optional[str] = None
+    mode: str = Field(default="draft", pattern="^(draft|review|send)$", description="'draft' (saves to Gmail) or 'send' (dispatches immediately)")
 
 
 class PrepareInterviewRequest(BaseModel):
@@ -106,7 +109,7 @@ def get_or_create_app_tracker(
             )
 
     app_tracker = session.get(ApplicationTracker, app_id)
-    if rec and app_tracker and app_tracker.user_id != rec.user_id:
+    if rec and app_tracker and (app_tracker.user_id != rec.user_id or app_tracker.job_posting_id != rec.job_posting_id):
         app_tracker = None
         if rec.job_posting_id is not None:
             app_tracker = session.exec(
@@ -219,12 +222,23 @@ def get_application(
     return item
 
 
+def _check_cv_owner(version_id: Optional[int], user_id: Optional[int]) -> None:
+    if version_id is None:
+        return
+    with Session(engine) as session:
+        if user_id is None or session.exec(select(CVVersion.id).where(
+            CVVersion.id == version_id, CVVersion.user_id == user_id
+        )).first() is None:
+            raise HTTPException(status_code=404, detail="CV version not found.")
+
+
 @router.post("", response_model=ApplicationItem)
 def create_application(
     item: ApplicationCreate,
     current_user: User = Depends(get_current_user),
 ):
     """Adds a new application to the tracker board for the current user."""
+    _check_cv_owner(item.cv_version_id, current_user.id)
     try:
         return tracker_store.create(item, user_id=current_user.id)
     except Exception as e:
@@ -240,6 +254,7 @@ def update_application(
     current_user: User = Depends(get_current_user),
 ):
     """Updates status, notes, recruiter details, follow-up date, or outcome for an application."""
+    _check_cv_owner(item_update.cv_version_id, current_user.id)
     try:
         updated = tracker_store.update(
             app_id,
@@ -297,7 +312,7 @@ def list_application_events(
     num_id = int(clean_id) if clean_id.isdigit() else -1
     events = session.exec(
         select(ApplicationEvent)
-        .where(ApplicationEvent.application_id == num_id)
+        .where(ApplicationEvent.application_id == num_id, ApplicationEvent.user_id == current_user.id)
         .order_by(col(ApplicationEvent.created_at).desc())
     ).all()
     return events
@@ -342,6 +357,30 @@ def send_or_draft_application_email(
         if owned_cv is not None:
             pdf_path = str(owned_cv)
 
+    from ..services import delivery_claims
+
+    attachment = gmail_service._resolve_safe_attachment_path(pdf_path, user_id=current_user.id) if pdf_path else None
+    if pdf_path and not attachment:
+        raise HTTPException(409, "The selected CV is unavailable. Reattach it before continuing.")
+    package = {
+        "user_id": current_user.id, "tracker_id": app_tracker.id, "cv_version_id": app_tracker.cv_version_id,
+        "recipient": recipient, "subject": subject, "body_sha256": sha256(body.encode()).hexdigest(),
+        "filename": attachment.name if attachment else None,
+        "attachment_sha256": sha256(attachment.read_bytes()).hexdigest() if attachment else "",
+    }
+    review_id = sha256(json.dumps(package, sort_keys=True).encode()).hexdigest()
+    if req.mode == "review":
+        return {**package, "review_id": review_id, "mode": "review", "body_text": body}
+    claim_key = f"application:{review_id}"
+    token = None
+    if req.mode == "send":
+        if review_id != req.review_id:
+            raise HTTPException(409, "Application changed. Review the recipient, message and CV again.")
+        session.commit()
+        token = delivery_claims.acquire(claim_key)
+        if not token:
+            raise HTTPException(409, "This package was already submitted or delivery is uncertain. Check Sent.")
+
     result = gmail_service.dispatch_email(
         user=current_user,
         recipient_email=recipient,
@@ -349,7 +388,20 @@ def send_or_draft_application_email(
         body_text=body,
         pdf_path=pdf_path,
         mode=req.mode,
+        reviewed_hash=str(package["attachment_sha256"]) if token else None,
     )
+    if token:
+        outcome = str(result.get("status"))
+        state = "confirmed" if outcome == "success" else "retry" if outcome in {
+            "changed", "attachment_missing", "needs_transport",
+        } else "uncertain"
+        delivery_claims.finish(claim_key, token, state)
+        session.add(ApplicationEvent(
+            user_id=current_user.id, application_id=int(app_tracker.id or 0), event_type="email_" + state,
+            to_status=app_tracker.status, note=json.dumps({**package, "review_id": review_id,
+                "provider_id": result.get("message_id"), "outcome": outcome}, ensure_ascii=False),
+        ))
+        session.commit()
 
     if result.get("eml_filename"):
         eml_fname = result["eml_filename"]
@@ -362,7 +414,8 @@ def send_or_draft_application_email(
             target_role=app_tracker.job_title,
         )
 
-    if req.mode == "send" and result.get("status") == "success":
+    if (req.mode == "send" and result.get("status") == "success"
+            and str(app_tracker.status).upper() in {"DISCOVERED", "SAVED", "INTERESTED", "STAGED", "AUDITED"}):
         tracker_store.update(
             app_id,
             ApplicationUpdate(status="Applied"),

@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import suppress
 import os
 import logging
 import re
@@ -28,6 +30,7 @@ from .services.observability import log_structured_request, runtime_metrics
 from .services.scrape_worker import SCRAPE_WORKER_MODE, scrape_queue
 from .services.scrapers.scraper_orchestrator import scraper_orchestrator
 from .services.storage_service import storage_service
+from .routers.boards import board_worker, router as boards_router
 from .routers.audit import router as audit_router
 from .routers.answers import router as answers_router
 from .routers.ground_truth import router as ground_truth_router
@@ -81,7 +84,16 @@ async def lifespan(app: FastAPI):
         logger.info(f"✅ Gemini API active using model '{gemini_service.model_name}'.")
         if IS_PRODUCTION and AI_STARTUP_HEALTHCHECK:
             gemini_service.verify_startup_model_health(fail_loudly=True)
-    yield
+    worker = None
+    if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("BOARD_WORKER_ENABLED", "true").lower() == "true":
+        worker = asyncio.create_task(board_worker())
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
     try:
         await daily_digest_scheduler.stop()
     except Exception as exc:
@@ -264,6 +276,7 @@ app.add_middleware(
 )
 
 # Include Routers
+app.include_router(boards_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(plans_router)

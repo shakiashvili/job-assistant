@@ -229,7 +229,7 @@ async function readErrorDetail(res: Response, fallback: string): Promise<string>
   return fallback;
 }
 
-async function apiJson<T>(
+export async function apiJson<T>(
   path: string,
   options: {
     method?: string;
@@ -297,8 +297,8 @@ export const fetchVacancies = (): Promise<PortalVacancyItem[]> =>
 export const fetchGroundTruth = (): Promise<GroundTruth> =>
   apiJson('/ground-truth', { errorMessage: 'Failed to fetch ground truth' });
 
-export async function saveGroundTruth(data: GroundTruth): Promise<GroundTruth> {
-  const json = await apiJson<{ data: GroundTruth; synced_cv_versions?: number }>('/ground-truth', {
+export async function saveGroundTruth(data: GroundTruth, onSync?: (failed: boolean) => void): Promise<GroundTruth> {
+  const json = await apiJson<{ data: GroundTruth; synced_cv_versions?: number | null }>('/ground-truth', {
     method: 'PUT',
     body: data,
     errorMessage: 'Failed to update ground truth',
@@ -308,8 +308,12 @@ export async function saveGroundTruth(data: GroundTruth): Promise<GroundTruth> {
       new CustomEvent('talentflow:profile-updated', { detail: { syncedCvVersions: json.synced_cv_versions || 0 } })
     );
   }
+  onSync?.(json.synced_cv_versions === null);
   return json.data;
 }
+
+export const regenerateProfileDocuments = () =>
+  apiJson<{ synced_cv_versions: number }>('/ground-truth/regenerate', { method: 'POST' });
 
 export const fetchSkillsMd = (): Promise<{ filename: string; content: string; extracted_skills: string[] }> =>
   apiJson('/skills-md', { errorMessage: 'Failed to load skills.md' });
@@ -380,10 +384,11 @@ export async function previewProfileImport(file: File): Promise<import('../types
 }
 
 export const applyProfileImport = (payload: {
+  revision?: string;
   filename: string;
   extracted: Record<string, any>;
   section_modes: Record<string, string>;
-}): Promise<{ status: string; synced_cv_versions: number; data: GroundTruth; intelligence: import('../types').ProfileIntelligenceResponse }> =>
+}): Promise<{ status: string; synced_cv_versions: number | null; data: GroundTruth; intelligence: import('../types').ProfileIntelligenceResponse }> =>
   apiJson('/profile/import-apply', {
     method: 'POST',
     body: payload,
@@ -432,6 +437,7 @@ export async function fetchScrapedJobs(
       ['posted_within_days', params.posted_within_days && params.posted_within_days > 0 ? params.posted_within_days : undefined],
       ['only_new', params.only_new ? 'true' : undefined],
       ['only_saved', params.only_saved ? 'true' : undefined],
+      ['needs_review', params.needs_review ? 'true' : undefined],
       ['b2b_only', params.b2b_only ? 'true' : undefined],
       ['geo_eligible_only', params.geo_eligible_only ? 'true' : undefined],
     ];
@@ -798,7 +804,7 @@ export async function fetchGoogleLoginUrl(): Promise<string> {
 
 export const dispatchApplicationEmail = (
   appId: string,
-  params: { recipient_email?: string; subject?: string; body_text?: string; mode: 'draft' | 'send' }
+  params: { recipient_email?: string; subject?: string; body_text?: string; mode: 'draft' | 'send' | 'review'; review_id?: string }
 ): Promise<any> => apiJson(`/applications/${appId}/send-email`, { method: 'POST', body: params, errorMessage: 'Failed to dispatch application email' });
 
 export const prepareInterview = (
@@ -1384,6 +1390,7 @@ export async function exportLinkedInOptimization(
 }
 
 export interface LinkedInBooleanQueryItem {
+  remote_b2b?: boolean;
   id: string;
   strategy?: 'georgia_local' | 'eu_emea_remote' | 'us_global_b2b' | 'part_time_freelance' | string;
   label: string;
@@ -1400,6 +1407,7 @@ export interface LinkedInBooleanQueryItem {
 }
 
 export interface XRayQueryItem {
+  remote_b2b?: boolean;
   id: string;
   strategy?: 'georgia_local' | 'eu_emea_remote' | 'us_global_b2b' | 'part_time_freelance' | string;
   label: string;
@@ -1417,7 +1425,7 @@ export interface LinkedInBooleanQueriesResponse {
   message?: string;
 }
 
-export const fetchLinkedInBooleanQueries = (): Promise<LinkedInBooleanQueriesResponse> =>
-  apiJson('/jobs/linkedin-boolean-queries', {
+export const fetchLinkedInBooleanQueries = (family = 'profile'): Promise<LinkedInBooleanQueriesResponse> =>
+  apiJson('/jobs/linkedin-boolean-queries?family=' + encodeURIComponent(family), {
     fallbackValue: { requires_profile: true, target_role: '', queries: [], xray_queries: [], georgian_portal_urls: [] },
   });

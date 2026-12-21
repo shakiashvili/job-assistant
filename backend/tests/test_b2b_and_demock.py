@@ -294,6 +294,9 @@ def test_user_job_match_isolation():
 
 @pytest.mark.asyncio
 async def test_remote_b2b_scrapers_deterministic_parsing(monkeypatch):
+    # The in-memory transport must not depend on the runner's proxy configuration.
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")
     # Feed responses are mocked; keep URL safety validation but provide a deterministic
     # public-host resolution result instead of depending on external DNS in this test.
     monkeypatch.setattr("app.services.audit_service._resolve_host_ips", lambda host: ["8.8.8.8"])

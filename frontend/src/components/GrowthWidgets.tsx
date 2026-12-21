@@ -14,6 +14,7 @@ import {
   Save,
 } from 'lucide-react';
 import {
+  apiJson,
   connectTelegramAlerts,
   exportLinkedInOptimization,
   fetchCvAbAnalytics,
@@ -294,7 +295,8 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
     setOptError(null);
     try {
       setOptRes(await optimizeLinkedInProfile(targetRole, optLang));
-    } catch (e: any) {
+    } catch (error) {
+      const e = error instanceof Error ? error : null;
       setOptError(e?.message || (isKa ? 'LinkedIn ოპტიმიზაცია ვერ შესრულდა.' : 'Failed to optimize LinkedIn profile'));
     } finally {
       setOptBusy(false);
@@ -313,7 +315,8 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
         telegram_min_score: res.telegram_min_score,
       });
       setTgNotice('Telegram alerts connected!');
-    } catch (e: any) {
+    } catch (error) {
+      const e = error instanceof Error ? error : null;
       setTgNotice(e?.message || 'Failed to save Telegram settings');
     } finally {
       setTgBusy(false);
@@ -326,7 +329,8 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
     try {
       const res = await sendTelegramTestAlert();
       setTgNotice(res.sent || res.status === 'sent' ? 'Test alert sent to your Telegram!' : res.detail || 'Not sent');
-    } catch (e: any) {
+    } catch (error) {
+      const e = error instanceof Error ? error : null;
       setTgNotice(e?.message || 'Failed to send Telegram test');
     } finally {
       setTgBusy(false);
@@ -565,22 +569,35 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
               {isKa ? 'Telegram ბოტი ჯერ არ არის კონფიგურირებული (.env):' : 'Telegram bot token not configured yet:'}
             </div>
             <div>
-              {isKa
-                ? '1) შექმენით ბოტი @BotFather-ით და დაამატეთ TELEGRAM_BOT_TOKEN ფაილში backend/.env. 2) გაუგზავნეთ /start ბოტს Chat ID-ის მისაღებად და ჩასვით ქვემოთ.'
-                : '1) Create a bot via @BotFather and set TELEGRAM_BOT_TOKEN in backend/.env. 2) Send /start to your bot to get your Chat ID and paste it below.'}
+              TELEGRAM_BOT_TOKEN · TELEGRAM_WEBHOOK_SECRET
             </div>
           </div>
         )}
+        <div className="flex gap-3 flex-wrap items-center">
+          <button type="button" className="bg-slate-800 rounded-lg px-3 py-2 text-sm" disabled={tgBusy || !tgStatus?.bot_configured}
+            onClick={async () => {
+              setTgBusy(true);
+              try {
+                if (chatId) {
+                  await apiJson('/notifications/telegram/link', {method:'DELETE'});
+                  setChatId(''); setTgNotice('');
+                  setTgStatus(await fetchTelegramStatus());
+                } else {
+                  const link = await apiJson<{command:string}>('/notifications/telegram/link', {method:'POST'});
+                  setTgNotice((isKa ? 'გაუგზავნეთ ბოტს 10 წუთში ' : 'Send privately to your bot within 10 minutes and check status. ') + link.command);
+                }
+              } catch (err) { setTgNotice(err instanceof Error ? err.message : 'Request failed'); }
+              finally { setTgBusy(false); }
+            }}>{chatId ? (isKa ? 'კავშირის გაუქმება' : 'Unlink Telegram') : (isKa ? 'ერთჯერადი კოდი' : 'Get one-time code')}</button>
+          <button type="button" className="text-teal-300 text-sm" onClick={async () => {
+            try {
+              const st = await fetchTelegramStatus();
+              setTgStatus(st); setChatId(st.telegram_chat_id || '');
+              if (st.connected) setTgNotice(isKa ? 'დაკავშირებულია' : 'Connected');
+            } catch { setTgNotice('Request failed'); }
+          }}>{isKa ? 'სტატუსის შემოწმება' : 'Check status'}</button>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label className="space-y-1">
-            <span className="text-[10px] uppercase text-slate-400 font-semibold">Telegram Chat ID</span>
-            <input
-              value={chatId}
-              onChange={(e) => setChatId(e.target.value)}
-              placeholder="e.g. 123456789"
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
-            />
-          </label>
           <label className="space-y-1">
             <span className="text-[10px] uppercase text-slate-400 font-semibold">
               {isKa ? `მინ. თავსებადობა (${minScore}%)` : `Min Match Score (${minScore}%)`}
@@ -599,7 +616,7 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={tgBusy}
+            disabled={tgBusy || !chatId}
             onClick={handleSaveTelegram}
             className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
           >
@@ -614,7 +631,7 @@ export const LinkedInAndTelegramPanel: React.FC<{ defaultRole?: string }> = ({ d
             <Send className="w-3.5 h-3.5" /> {isKa ? 'ტესტის გაგზავნა' : 'Send Test'}
           </button>
         </div>
-        {tgNotice && <div className="text-emerald-300 text-[11px]">{tgNotice}</div>}
+        {tgNotice && <div className="text-emerald-300 text-sm break-all select-all">{tgNotice}</div>}
       </div>
     </div>
   );

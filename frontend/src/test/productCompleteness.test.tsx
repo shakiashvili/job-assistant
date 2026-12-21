@@ -72,6 +72,7 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
         },
         {
           id: 'linkedin_us_global_b2b',
+          remote_b2b: true,
           strategy: 'us_global_b2b',
           label: 'LinkedIn US / Global — Remote B2B, Independent Contractor & EOR/Deel',
           region: 'Worldwide / US Remote B2B',
@@ -81,7 +82,7 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
           f_wt: '2',
           experience_filter: '2,3',
           experience_label: 'Entry & Associate',
-          boolean_query: '("Backend Python Developer") AND ("B2B" OR "Deel")',
+          boolean_query: '("Backend Python Developer") AND "remote" AND ("B2B" OR "contractor")',
           search_url: 'https://www.linkedin.com/jobs/search/?keywords=b2b',
           guest_api_url: 'https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search',
         },
@@ -89,9 +90,10 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
       xray_queries: [
         {
           id: 'xray_greenhouse_remote',
+          remote_b2b: true,
           strategy: 'eu_emea_remote',
           label: 'X-Ray: Greenhouse ATS Boards (Remote EU / EMEA)',
-          xray_query: 'site:boards.greenhouse.io ("Backend Python Developer") ("remote" OR "EMEA")',
+          xray_query: 'site:boards.greenhouse.io ("Backend Python Developer") "remote" "contractor" -hybrid -onsite',
           search_url: 'https://www.google.com/search?q=site:boards.greenhouse.io',
         },
       ],
@@ -159,6 +161,11 @@ describe('Product Completeness Workflows (Boolean/X-Ray Hub & Interview Prep Dos
     expect(screen.getByText(/3\. Remote US \/ Global B2B/i)).toBeInTheDocument();
     expect(screen.getByText(/4\. Part-Time \/ Freelance/i)).toBeInTheDocument();
     expect(screen.getByText(/X-Ray: Greenhouse ATS Boards/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remote B2B only' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(/Onsite, Hybrid & Local Remote/i)).toBeNull();
+    expect(screen.getByText(/LinkedIn US \/ Global — Remote B2B/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'All 4 Strategies' }));
+    expect(screen.getByText(/Onsite, Hybrid & Local Remote/i)).toBeInTheDocument();
     expect(screen.getByText(/Open in Google X-Ray/i)).toBeInTheDocument();
     expect(screen.getByText(/Import & AI Score/i)).toBeInTheDocument();
   });

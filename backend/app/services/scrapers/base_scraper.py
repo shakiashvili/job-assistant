@@ -1,4 +1,5 @@
 import asyncio
+from contextvars import ContextVar
 from datetime import datetime, UTC
 import logging
 import re
@@ -8,6 +9,14 @@ import httpx
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
+source_errors: ContextVar[Optional[set[str]]] = ContextVar("source_errors", default=None)
+
+
+def record_failure(reason: str) -> None:
+    errors = source_errors.get()
+    if errors is not None:
+        errors.add(reason)
+
 
 _SHARED_SSL_CONTEXT: Optional[ssl.SSLContext] = None
 
@@ -781,6 +790,8 @@ def classify_georgia_b2b_suitability(
     portal: str = "generic",
     market: str = "GLOBAL_REMOTE",
     salary_currency: Optional[str] = None,
+    workplace: str = "",
+    employment: str = "",
 ) -> Dict[str, Any]:
     """
     Classifies whether a vacancy fits a Georgia-based job seeker locally (GEL / Tbilisi / Georgia)
@@ -788,7 +799,7 @@ def classify_georgia_b2b_suitability(
     """
     p_low = (portal or "").lower()
     m_up = (market or "").upper()
-    blob = f"{title} {location_text} {description[:2500]}".lower()
+    blob = _employer_text(f"{title}\n{location_text}\n{description}").lower()
 
     ge_local_portals = {
         "jobs.ge",
@@ -800,18 +811,11 @@ def classify_georgia_b2b_suitability(
         "myjobs.ge",
         "ge_direct_careers",
     }
-    if p_low in ge_local_portals or m_up in ("GE_DOMESTIC", "GE_PUBLIC") or (salary_currency or "").upper() == "GEL":
-        is_remote_flag = bool(re.search(r"\b(remote|დისტანციურ|სახლიდან|hybrid)\b", blob))
-        return {
-            "contract_mode": "GE_LOCAL",
-            "geo_eligibility": "Georgia Local",
-            "georgia_eligible": True,
-            "b2b_ready": bool(is_remote_flag or "b2b" in blob or "contract" in blob),
-            "eligibility_note": "Georgian Local Market (GEL / Labor or Contractor)",
-        }
-
     # Check explicit foreign residency / work-authorization hard locks
     hard_region_locks = [
+        r"\b(?:uk|canada|germany|usa|france|spain|united kingdom) (?:residents? )?only\b",
+        r"\bremote (?:only )?(?:within|in) (?:the )?(?:uk|us|usa|united states|canada|poland|germany|eu)\b",
+
         r"\bus[\s-]only\b",
         r"\bunited states only\b",
         r"\bpoland only\b",
@@ -825,40 +829,96 @@ def classify_georgia_b2b_suitability(
         r"\bno visa sponsorship\b.*\bus citizens?\b",
         r"\bw-?2 only\b",
     ]
-    explicit_ge_or_worldwide = bool(
-        is_georgia_country_location(blob)
-        or re.search(
-            r"\b(worldwide|anywhere|global remote|work from anywhere|caucasus|utc\+?4|gmt\+?4)\b",
-            blob,
-        )
-    )
-    if any(re.search(pat, blob) for pat in hard_region_locks) and not explicit_ge_or_worldwide:
-        return {
-            "contract_mode": "REGION_LOCKED",
-            "geo_eligibility": "Region Restricted",
-            "georgia_eligible": False,
-            "b2b_ready": False,
-            "eligibility_note": "Residency or local work permit restriction detected",
-        }
-
-    is_europe_scoped = bool(re.search(r"\b(emea|europe|cet|cest|eet|eu remote|europe remote)\b", blob)) and not explicit_ge_or_worldwide
-    is_b2b_signal = bool(
-        re.search(
-            r"\b(b2b|contractor|freelance|independent contractor|consultant|eur|usd|worldwide|emea|europe|remote)\b",
-            blob,
-        )
-    ) or m_up in ("GLOBAL_REMOTE", "INT_REMOTE", "EU_REMOTE")
+    restricted = any(re.search(pattern, blob) for pattern in hard_region_locks) or bool(re.search(
+        r"\bus work authori[sz]ation required\b|atlanta,?\s+(?:ga|georgia)\b|"
+        r"მხოლოდ (?:ევროკავშირის|გერმანიის|აშშ-ის) რეზიდენტ", blob))
+    local = p_low in ge_local_portals or m_up in ("GE_DOMESTIC", "GE_PUBLIC") or salary_currency == "GEL"
+    hiring_text = re.sub(
+        r"\b(?:customers?|clients?|offices?|partners?|users?|teams?) (?:around the world|worldwide)\b",
+        "", blob)
+    worldwide = bool(re.search(r"\b(worldwide|global remote|work from anywhere|მსოფლიოს ნებისმიერი წერტილიდან)\b", hiring_text))
+    ge = worldwide or is_georgia_country_location(location_text) or bool(re.search(
+        r"(?:remote (?:from|in)|open to|hiring in|based in|work from) georgia\b|საქართველოდან", blob))
+    regional = bool(re.search(r"\b(?:emea|europe|cet|cest|eet|ევროპა)\b", blob))
+    travel = travel_required(blob)
+    mode = workplace or infer_remote_type(False, location_text, blob)
+    negative = bool(employment in {"EMPLOYEE", "PERMANENT"} or _NO_CONTRACT.search(blob) or re.search(
+        r"contractors not accepted|permanent (?:full[- ]time )?employee|კონტრაქტორები არ მიიღებიან", blob))
+    contract = employment == "CONTRACT_B2B" or has_contractor_evidence(blob)
+    conflict = bool(re.search(r"\b(?:not remote|non-remote|no remote|on-?site only|hybrid schedule|hybrid work arrangement|hybrid only)\b", blob))
+    if mode == "REMOTE" and not travel and re.search(
+        r"\b(?:hybrid|on-?site|in-office) (?:role|position|job|work|schedule)\b", _TECH_HYBRID_PATTERN.sub("", blob)
+    ):
+        conflict = True
+    query = "matched query:" in (title + description).lower()
+    ready = mode == "REMOTE" and contract and not (negative or restricted or travel or conflict or query)
+    eligible = ge and not (restricted or travel or conflict)
+    reasons = []
+    if restricted:
+        reasons.append("REGION_RESTRICTED")
+    elif not ge:
+        reasons.append("GEORGIA_UNCONFIRMED")
+    if travel:
+        reasons.append("OFFICE_ONBOARDING")
+    if conflict or mode != "REMOTE":
+        reasons.append("WORKPLACE_" + ("CONFLICT" if conflict else mode))
+    if negative:
+        reasons.append("EMPLOYEE_ONLY")
+    elif query or not contract:
+        reasons.append("CONTRACT_UNCONFIRMED")
+    hours = next((label for label, pattern in (
+        ("FULL_TIME", r"full[ _-]time|სრული განაკვეთ"),
+        ("PART_TIME", r"part[ _-]time|ნახევარ განაკვეთ"),
+    ) if re.search(pattern, blob + " " + employment.lower())), "UNKNOWN")
     return {
-        "contract_mode": "REMOTE_B2B",
-        "geo_eligibility": "Europe Remote" if is_europe_scoped else "Global Remote",
-        "georgia_eligible": True,
-        "b2b_ready": is_b2b_signal,
-        "eligibility_note": (
-            "Europe / EMEA Remote B2B Eligible from Georgia (UTC+4)"
-            if is_europe_scoped
-            else "Global Remote B2B Eligible from Georgia (UTC+4 / Independent Contractor)"
-        ),
+        "contract_mode": "REGION_LOCKED" if restricted else "REMOTE_B2B" if ready else "GE_LOCAL" if local else "UNCONFIRMED",
+        "geo_eligibility": "Region Restricted" if restricted else "Global Remote" if worldwide else
+                           "Georgia Local" if ge else "Europe Remote" if regional else "Unconfirmed",
+        "georgia_eligible": eligible,
+        "hiring_geography": "RESTRICTED" if restricted else "ELIGIBLE" if eligible else "UNKNOWN",
+        "b2b_ready": ready,
+        "working_hours": hours,
+        "engagement": "EMPLOYEE" if negative else "CONTRACTOR" if contract and not query else "UNKNOWN",
+        "reason_codes": reasons,
+        "needs_review": not (restricted or negative or conflict or mode in ("HYBRID", "ONSITE")) and not (ready and eligible),
+        "eligibility_note": " · ".join(code.replace("_", " ").capitalize() for code in reasons)
+                            or "Remote contractor · Georgia eligible",
     }
+
+
+def travel_required(blob: str) -> bool:
+    return bool(re.search(r"(?:on-?site|office) onboarding|mandatory office|office attendance required|ოფისში სავალდებულო", blob))
+
+
+def _employer_text(text: str) -> str:
+    return re.sub(r"(?im)matched query:.*$", "", text)
+
+
+def posting_policy(data: Dict[str, Any]) -> Dict[str, Any]:
+    result = classify_georgia_b2b_suitability(
+        title=data.get("title") or "", description=data.get("description_raw") or "",
+        location_text=", ".join(filter(None, (data.get("city"), data.get("country"),
+                                             (data.get("source_evidence") or {}).get("location")))),
+        portal=data.get("portal") or "", market=data.get("market") or "",
+        salary_currency=data.get("salary_currency"), workplace=data.get("remote_type") or "UNKNOWN",
+        employment=data.get("employment_type") or "UNKNOWN",
+    )
+    result["evidence"] = [sentence.strip() for sentence in re.split(r"(?<=[.!?])\s+|\n",
+        _employer_text(data.get("description_raw") or "")) if re.search(
+        r"remote|contract|employee|b2b|office|residen|authori[sz]ation|worldwide|emea|georgia|years?|"
+        r"დისტანციურ|ოფის|კონტრაქტ|საქართველო|წლი", sentence, re.I)]
+    return result
+
+
+_NO_CONTRACT = re.compile(r"\b(?:no (?:contractors?|b2b|c2c|freelance)|w-?2 only|employees? only)\b", re.I)
+_CONTRACT_SIGNAL = re.compile(
+    r"\b(?:contractors?|freelanc(?:e|er)|b2b (?:contracts?|agreement|basis)|contract \(b2b|contract b2b|remote b2b(?! sales| marketing)|b2b remote|დამოუკიდებელი კონტრაქტორი|ფრილანსერი)\b",
+    re.I,
+)
+
+
+def has_contractor_evidence(text: str) -> bool:
+    return not _NO_CONTRACT.search(text) and bool(_CONTRACT_SIGNAL.search(_employer_text(text)))
 
 
 def infer_employment_type(
@@ -868,20 +928,24 @@ def infer_employment_type(
 ) -> str:
     """Normalizes portal employment/contract fields into FULL_TIME, CONTRACT_B2B, PART_TIME, or INTERNSHIP."""
     raw = str(raw_type or "").strip().lower()
-    blob = f"{raw} {title} {description[:500]}".lower()
+    blob = _employer_text(f"{raw} {title} {description}").lower()
     if any(tok in raw for tok in ("intern", "trainee", "apprentice")) or re.search(
         r"\b(intern|internship|trainee|სტაჟირ|სტაჟიორ)\b", title.lower()
     ):
         return "INTERNSHIP"
-    if any(tok in raw for tok in ("contract", "b2b", "freelance", "consultant", "temporary")) or re.search(
-        r"\b(b2b|contractor|contract\s+role|freelance|independent\s+contractor)\b", blob
+    if has_contractor_evidence(blob) or (
+        not _NO_CONTRACT.search(blob) and raw in {"b2b", "contract_b2b", "independent_contractor"}
     ):
         return "CONTRACT_B2B"
+    if raw in {"contract", "temporary", "fixed_term", "fixed-term"}:
+        return "CONTRACT"
     if any(tok in raw for tok in ("part_time", "part-time", "part time")) or re.search(
         r"\b(part[\s-]time|half[\s-]time|ნახევარ\s+განაკვეთ)\b", blob
     ):
         return "PART_TIME"
-    return "FULL_TIME"
+    if re.search(r"full[ _-]time|სრული განაკვეთ", blob):
+        return "FULL_TIME"
+    return "UNKNOWN"
 
 
 def infer_remote_type(
@@ -894,23 +958,31 @@ def infer_remote_type(
     wp = str(explicit_workplace or "").strip().lower()
     if wp in ("hybrid", "partially_remote"):
         return "HYBRID"
-    if wp in ("onsite", "on-site", "in_office"):
+    if wp in ("onsite", "on-site", "in_office", "office", "in-office", "on_site"):
         return "ONSITE"
-    cleaned_blob = _TECH_HYBRID_PATTERN.sub("", f"{location_text} {description[:400]}".lower())
+    cleaned_blob = _TECH_HYBRID_PATTERN.sub("", _employer_text(f"{location_text} {description}").lower())
     has_hybrid = bool(
         re.search(r"ჰიბრიდ[ა-ჰ]*", cleaned_blob)
         or any(re.search(p, cleaned_blob) for p in HYBRID_WORK_PATTERNS)
     )
+    if re.search(r"\b(?:on[- ]?site only|in[- ]office only|not remote|no remote|non-remote)\b", cleaned_blob):
+        return "ONSITE"
     if wp == "remote" or is_remote:
         if has_hybrid:
             return "HYBRID"
         return "REMOTE"
     if has_hybrid:
         return "HYBRID"
-    return "ONSITE"
+    if re.search(r"\b(?:on-?site|office based|in-office|ოფისში)\b", cleaned_blob) and not travel_required(cleaned_blob):
+        return "ONSITE"
+    if re.search(r"\bremote\b|დისტანციურ|სახლიდან", _employer_text(cleaned_blob)):
+        return "REMOTE"
+    return "UNKNOWN"
 
 
 class BasePortalScraper:
+    retry_seconds: int = 0
+    last_http_status: int = 0
     portal_name: str = "custom"
     market: str = "GLOBAL_REMOTE"
     rate_limit_delay_sec: float = 0.05
@@ -970,11 +1042,17 @@ class BasePortalScraper:
                         for _hop in range(5):
                             validate_safe_external_url(current_url, require_dns=True)
                             response = await client.get(current_url)
+                            self.last_http_status = response.status_code
                             if response.status_code in (301, 302, 303, 307, 308):
                                 loc = response.headers.get("location", "")
                                 if not loc:
                                     return None
-                                current_url = urljoin(current_url, loc)
+                                redirect = urljoin(current_url, loc)
+                                if getattr(self, "watch", False):
+                                    from urllib.parse import urlsplit
+                                    if urlsplit(redirect).netloc != urlsplit(url).netloc or urlsplit(redirect).scheme != "https":
+                                        raise ValueError("Unsupported board redirect")
+                                current_url = redirect
                                 continue
                             break
                 if response is None:
@@ -982,18 +1060,36 @@ class BasePortalScraper:
                 if response.status_code == 200:
                     return response
                 if response.status_code in (401, 403, 404):
+                    record_failure("blocked" if response.status_code != 404 else "not_found")
                     logger.debug("[%s] HTTP %d on %s — skipping retry", self.portal_name, response.status_code, url)
+                    return None
+                if response.status_code in (429, 503) and getattr(self, "watch", False):
+                    from email.utils import parsedate_to_datetime
+                    import time as clock
+                    value = response.headers.get("Retry-After", "").strip()
+                    try:
+                        self.retry_seconds = int(value) if value.isdigit() else max(
+                            1, int(parsedate_to_datetime(value).timestamp() - clock.time()) + 1)
+                    except (ValueError, TypeError, OverflowError):
+                        self.retry_seconds = 1800
+                    record_failure("rate_limited" if response.status_code == 429 else "unavailable")
                     return None
                 if response.status_code in (429, 503) and attempt < self.max_retries:
                     retry_after = response.headers.get("Retry-After", "")
+                    if retry_after.isdigit() and int(retry_after) > 3:
+                        record_failure("rate_limited" if response.status_code == 429 else "unavailable")
+                        return None
                     wait_s = min(3.0, float(retry_after)) if retry_after.isdigit() else min(2.5, 0.6 * attempt)
                     await asyncio.sleep(wait_s)
                     continue
+                record_failure("rate_limited" if response.status_code == 429 else "unavailable")
                 logger.debug("[%s] HTTP %d on %s (attempt %d)", self.portal_name, response.status_code, url, attempt)
             except ValueError as ssrf_err:
                 logger.warning("[%s] Blocked unsafe redirect for %s: %s", self.portal_name, url, ssrf_err)
                 return None
             except Exception as e:
+                if attempt == self.max_retries:
+                    record_failure("timeout" if isinstance(e, httpx.TimeoutException) else "network_error")
                 logger.debug("[%s] Network fetch attempt %d failed for %s: %s", self.portal_name, attempt, url, e)
         return None
 
@@ -1021,6 +1117,7 @@ class BasePortalScraper:
         try:
             return resp.json()
         except Exception as exc:
+            record_failure("parser_error")
             logger.debug("[%s] Invalid JSON from %s: %s", self.portal_name, url, exc)
             return None
 
